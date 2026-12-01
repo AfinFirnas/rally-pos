@@ -85,7 +85,6 @@ interface MerchantPosTerminalProps {
 type WorkspaceTab = 'catalog' | 'keypad';
 
 type CashSelection =
-  | { kind: 'none' }
   | { kind: 'exact' }
   | { kind: 'preset'; amountIdr: number }
   | { kind: 'other'; amountIdr: number };
@@ -159,24 +158,19 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const cartTotal = useMemo(() => cartTotalIdr(cart), [cart]);
   const cartItemCount = useMemo(() => cart.reduce((sum, l) => sum + l.quantity, 0), [cart]);
 
-  // Tender helper (UI only). "Uang Pas" follows the total; a round-up preset
-  // is dropped when the total changes (the presets themselves change).
+  // Tender helper (UI only). Cash defaults to "Uang Pas" (exact, follows the
+  // total); a round-up preset falls back to it when the total changes.
   const [tenderMethod, setTenderMethod] = useState<TenderMethod>('qris');
-  const [cashSelection, setCashSelection] = useState<CashSelection>({ kind: 'none' });
+  const [cashSelection, setCashSelection] = useState<CashSelection>({ kind: 'exact' });
   useEffect(() => {
-    setCashSelection((prev) => (prev.kind === 'preset' ? { kind: 'none' } : prev));
+    setCashSelection((prev) => (prev.kind === 'preset' ? { kind: 'exact' } : prev));
   }, [cartTotal]);
-  const cashTenderedIdr =
-    cashSelection.kind === 'none'
-      ? null
-      : cashSelection.kind === 'exact'
-        ? cartTotal
-        : cashSelection.amountIdr;
+  const cashTenderedIdr = cashSelection.kind === 'exact' ? cartTotal : cashSelection.amountIdr;
   const cashChange = useMemo(
-    () => (cashTenderedIdr === null ? null : computeChange(cartTotal, cashTenderedIdr)),
+    () => computeChange(cartTotal, cashTenderedIdr),
     [cartTotal, cashTenderedIdr]
   );
-  const isCashShort = tenderMethod === 'cash' && (cashChange?.shortIdr ?? 0) > 0;
+  const isCashShort = tenderMethod === 'cash' && cashChange.shortIdr > 0;
 
   // Scanned / Selected Buyer State
   const [selectedParticipantId, setSelectedParticipantId] = useState<string | null>(null);
@@ -390,7 +384,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const clearCart = () => {
     void soundFeedback.playTapTick();
     setCart([]);
-    setCashSelection({ kind: 'none' });
+    setCashSelection({ kind: 'exact' });
   };
 
   // Handle Buyer Selection via QR Scan or Manual Lookup
@@ -554,9 +548,9 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     const chargeIdr = cartTotalIdr(checkoutItems);
     const tenderNote =
       tenderMethod === 'cash'
-        ? cashChange && cashTenderedIdr !== null
-          ? ` • Cash ${formatIdr(cashTenderedIdr)}, kembalian ${formatIdr(cashChange.changeIdr)}`
-          : ' • Cash'
+        ? cashSelection.kind === 'exact'
+          ? ' • Cash (uang pas)'
+          : ` • Cash ${formatIdr(cashTenderedIdr)}, kembalian ${formatIdr(cashChange.changeIdr)}`
         : ' • QRIS';
 
     setCheckoutBusy(true);
@@ -713,7 +707,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       setSelectedParticipantId(null);
       // Next sale starts clean: default tender, no cash amount picked.
       setTenderMethod('qris');
-      setCashSelection({ kind: 'none' });
+      setCashSelection({ kind: 'exact' });
     }
 
     async function applyLocalTransactionState(
@@ -856,7 +850,14 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       ) {
         return;
       }
-      if (voidTargetTx || hiddenBountyAlert || confirmStep) return;
+      if (confirmStep) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setConfirmStep(null);
+        }
+        return;
+      }
+      if (voidTargetTx || hiddenBountyAlert) return;
 
       if (/^[0-9]$/.test(e.key)) {
         e.preventDefault();
@@ -1006,9 +1007,6 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         </div>
 
         <div className="flex items-center gap-2">
-          <span className="hidden text-[11px] text-slate-500 md:inline">
-            Stamp min {formatIdr(event.min_stamp_spend_idr)}
-          </span>
           {/* IndexedDB Offline Queue Badge */}
           {offlineStatus.badgeState === 'offline_queued' ? (
             <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-xs font-semibold text-amber-200">
@@ -1360,7 +1358,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               </button>
             </div>
 
-            <ul aria-label="Cart lines" className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
+            <ul aria-label="Cart lines" className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto pr-2">
               {cart.length === 0 ? (
                 <li className="flex h-full min-h-[80px] items-center justify-center rounded-xl border border-dashed border-slate-800 text-center text-xs text-slate-500">
                   Tap catalog items or add a custom amount.
@@ -1459,8 +1457,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-2.5 py-1.5 text-xs">
                 {tenderMethod === 'qris' ? (
                   <span className="truncate text-slate-400">Buyer scans QRIS, you confirm payment.</span>
-                ) : cashChange === null || cartTotal === 0 ? (
-                  <span className="truncate text-slate-500">Pick cash received</span>
+                ) : cartTotal === 0 ? (
+                  <span className="truncate text-slate-500">Exact cash (or pick bill)</span>
+                ) : cashSelection.kind === 'exact' ? (
+                  <>
+                    <span className="truncate font-semibold text-amber-200">Uang pas</span>
+                    <span className="truncate text-[11px] text-slate-400">no change · or pick bill</span>
+                  </>
                 ) : cashChange.shortIdr > 0 ? (
                   <>
                     <span className="font-semibold text-rose-300">Kurang</span>
@@ -1480,7 +1483,9 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             </div>
 
             {tenderMethod === 'cash' && cartTotal > 0 && (
-              <div className="mt-1.5 grid grid-cols-5 gap-1.5">
+              // Uang Pas + 2 round-ups on laptops (3 on wide screens), and an
+              // "Other" field wide enough for "Rp 1.000.000".
+              <div className="mt-1.5 grid grid-cols-[repeat(3,minmax(0,1fr))_minmax(8rem,1.35fr)] gap-1.5 2xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(8rem,1.35fr)]">
                 {cashPresets(cartTotal).map((preset, index) => {
                   const active =
                     index === 0
@@ -1499,6 +1504,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         )
                       }
                       className={`truncate rounded-lg border px-1 py-1.5 text-[11px] font-bold transition ${
+                        index === 3 ? 'hidden 2xl:block' : ''
+                      } ${
                         active
                           ? 'border-amber-400 bg-amber-500/20 text-amber-200'
                           : 'border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800'
@@ -1510,12 +1517,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 })}
                 <IdrInput
                   aria-label="Other cash amount"
-                  placeholder="Other cash..."
+                  placeholder="Other cash"
                   value={cashSelection.kind === 'other' ? cashSelection.amountIdr : null}
                   onValueChange={(v) =>
-                    setCashSelection(v && v > 0 ? { kind: 'other', amountIdr: v } : { kind: 'none' })
+                    setCashSelection(v && v > 0 ? { kind: 'other', amountIdr: v } : { kind: 'exact' })
                   }
-                  className={`col-span-1 bg-slate-950 ${
+                  className={`min-w-0 bg-slate-950 ${
                     cashSelection.kind === 'other' ? 'border-amber-400' : ''
                   }`}
                   inputClassName="py-1.5 text-[11px]"
@@ -1678,9 +1685,18 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               ) : (
                 <AlertTriangle className="h-5 w-5" />
               )}
-              <h3 id="charge-confirm-title" className="text-base font-bold text-white">
+              <h3 id="charge-confirm-title" className="flex-1 text-base font-bold text-white">
                 {confirmStep === 'qris' ? 'Awaiting QRIS Payment' : 'Confirm Large Charge'}
               </h3>
+              <button
+                type="button"
+                onClick={() => setConfirmStep(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                aria-label="Back to cart"
+                title="Back to cart (Esc)"
+              >
+                <X className="h-4 w-4" />
+              </button>
             </div>
             <p className="mt-1.5 text-xs text-slate-300">
               {confirmStep === 'qris' ? (
@@ -1742,16 +1758,28 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             )}
 
             <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+              {/* Back keeps the current tender (e.g. to add a forgotten item). */}
               <button
                 type="button"
-                onClick={() => {
-                  if (confirmStep === 'qris') setTenderMethod('cash');
-                  setConfirmStep(null);
-                }}
+                onClick={() => setConfirmStep(null)}
                 className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800"
               >
-                {confirmStep === 'qris' ? 'Cancel / Switch to Cash' : 'Back to Cart'}
+                Back to Cart
               </button>
+              {confirmStep === 'qris' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTenderMethod('cash');
+                    setCashSelection({ kind: 'exact' });
+                    setConfirmStep(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/10"
+                >
+                  <Banknote className="h-3.5 w-3.5" />
+                  Switch to Cash
+                </button>
+              )}
               <button
                 type="button"
                 autoFocus

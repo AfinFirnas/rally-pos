@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   Award,
   Calendar,
+  CalendarCheck,
   CheckCircle2,
   Crown,
   Flame,
@@ -11,9 +12,11 @@ import {
   QrCode,
   ShoppingBag,
   Sparkles,
+  Stamp,
   Store,
   TrendingUp,
   Trophy,
+  Wallet,
   Zap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
@@ -365,24 +368,25 @@ export const GlobalProfilePage: React.FC = () => {
           </span>
         </div>
 
+        {/* Same card anatomy as Lifetime Merchant Stats: icon + ALL-CAPS label */}
         <div className="grid gap-4 sm:grid-cols-3">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-            <p className="text-xs font-semibold text-slate-400">
-              Total Spent (Private)
-            </p>
-            <p className="mt-2 font-mono text-2xl font-extrabold text-white tabular-nums">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <Wallet className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Total Spent (Private)</span>
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-white tabular-nums">
               {formatIdr(profileStats.lifetimeActualSpentIdr)}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
-              Personal Spend Summary &middot; Private across all events
-            </p>
+            <p className="mt-1 text-xs text-slate-400">Across all attended events</p>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-            <p className="text-xs font-semibold text-slate-400">
-              Events Attended
-            </p>
-            <p className="mt-2 font-mono text-2xl font-extrabold text-indigo-300 tabular-nums">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <CalendarCheck className="h-3.5 w-3.5 text-sky-400" />
+              <span>Events Attended</span>
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-indigo-300 tabular-nums">
               {profileStats.eventsAttendedCount}
             </p>
             <p className="mt-1 text-xs text-slate-400">
@@ -390,11 +394,12 @@ export const GlobalProfilePage: React.FC = () => {
             </p>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Unique Booths Stamped
-            </p>
-            <p className="mt-2 text-2xl font-extrabold text-emerald-300">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <Stamp className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Unique Booths Stamped</span>
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-emerald-300 tabular-nums">
               {profileStats.uniqueBoothsStampedCount}
             </p>
             <p className="mt-1 text-xs text-slate-400">

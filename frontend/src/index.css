@@ -3,11 +3,50 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    /* Native form controls and scrollbars render in their dark variants. */
+    color-scheme: dark;
+  }
+
   html,
   body {
     background-color: #020617;
     color: #f8fafc;
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  /*
+   * Slim dark scrollbars everywhere (Chromium / Safari). scrollbar-width and
+   * scrollbar-color are deliberately NOT set here: in Chrome 121+ either one
+   * makes the browser ignore these ::-webkit-scrollbar rules.
+   */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+  ::-webkit-scrollbar-track,
+  ::-webkit-scrollbar-corner {
+    background: transparent;
+  }
+  ::-webkit-scrollbar-thumb {
+    background-color: rgba(148, 163, 184, 0.25);
+    border-radius: 9999px;
+  }
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: rgba(148, 163, 184, 0.48);
+  }
+  ::-webkit-scrollbar-button {
+    display: none;
+    width: 0;
+    height: 0;
+  }
+
+  /* Firefox has no ::-webkit-scrollbar; only it supports -moz-appearance. */
+  @supports (-moz-appearance: none) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+    }
   }
 }
 
