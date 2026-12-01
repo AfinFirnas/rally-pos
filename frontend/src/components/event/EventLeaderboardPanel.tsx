@@ -12,11 +12,11 @@ import {
 } from 'lucide-react';
 import { computeLeaderboardStanding, formatIdr } from '../../lib/ledgerEngine';
 import { apiClient } from '../../services/apiClient';
-import type { DemoSeedDataset, Event, LeaderboardEntry } from '../../types/types';
+import type { ClientDataset, Event, LeaderboardEntry } from '../../types/types';
 
 interface EventLeaderboardPanelProps {
   event: Event;
-  dataset: DemoSeedDataset;
+  dataset: ClientDataset;
   currentParticipantId?: string | null;
 }
 

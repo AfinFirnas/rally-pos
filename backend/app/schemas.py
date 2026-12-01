@@ -4,11 +4,24 @@ from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AliasChoices,
+    BaseModel,
+    ConfigDict,
+    Field,
+    computed_field,
+    field_validator,
+    model_validator,
+)
+
+from .roles import MERCHANT, ORGANIZER
 
 ViewMode = Literal["buyer", "merchant"]
 EventStatus = Literal["draft", "active", "archived"]
+# Ticket codes an organizer can create; stored tickets may reference any user_types.code.
 TicketRoleType = Literal["buyer", "merchant"]
+# user_types.code (system: buyer, merchant, organizer, staff; custom codes allowed).
+UserTypeCode = str
 StampType = Literal["checkin", "booth"]
 TransactionStatus = Literal["completed", "voided"]
 ChatSenderRole = Literal["organizer", "buyer", "merchant"]
@@ -56,13 +69,23 @@ class ApiBaseModel(BaseModel):
 # ============================================================================
 
 
+class EventRoleOut(ApiBaseModel):
+    """An event-scoped role assignment (user_role_assignments.event_id IS NOT NULL)."""
+
+    event_id: str
+    role: UserTypeCode
+
+
 class UserOut(ApiBaseModel):
     id: str
     email: str
     username: str
     password_hash: str = ""
-    is_merchant: bool
-    is_admin: bool
+    # Global roles from user_role_assignments (event_id IS NULL). Required on
+    # purpose: a row loaded without attach_roles() must fail loudly, never
+    # serialize as an unprivileged user.
+    roles: list[UserTypeCode]
+    event_roles: list[EventRoleOut] = Field(default_factory=list)
     active_view_mode: ViewMode
     lifetime_actual_spent_idr: int = 0
     lifetime_sales_idr: int = 0
@@ -86,6 +109,17 @@ class UserOut(ApiBaseModel):
     def _redact_hash(cls, v: Any) -> str:
         # Never expose real password hashes over HTTP API
         return "" if v is not None else ""
+
+    # Derived from `roles` for clients that still read the Phase 1 booleans.
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def is_merchant(self) -> bool:
+        return MERCHANT in self.roles
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def is_admin(self) -> bool:
+        return ORGANIZER in self.roles
 
 
 class EventOut(ApiBaseModel):
@@ -126,7 +160,7 @@ class TicketUidOut(ApiBaseModel):
     id: str
     event_id: str
     uid_code: str
-    role_type: TicketRoleType
+    role_type: UserTypeCode
     claimed_by_user_id: str | None = None
     claimed_at: str | None = None
     created_at: str
@@ -440,7 +474,7 @@ class CheckInRequest(BaseModel):
 
 class CheckInResponse(BaseModel):
     event: EventOut
-    role_type: TicketRoleType
+    role_type: UserTypeCode
     participant: EventParticipantOut
     tenant: TenantOut | None = None
     tenant_event: TenantEventOut | None = None

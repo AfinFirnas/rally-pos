@@ -1,9 +1,10 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Html5Qrcode } from 'html5-qrcode';
 import {
   AlertOctagon,
   AlertTriangle,
   Award,
+  Banknote,
   Camera,
   CameraOff,
   CheckCircle2,
@@ -11,11 +12,17 @@ import {
   Delete,
   Flashlight,
   Gift,
+  Keyboard,
+  LayoutGrid,
   Lock,
+  Minus,
+  Plus,
   QrCode,
   RotateCcw,
   Search,
   ShieldAlert,
+  ShoppingCart,
+  Smartphone,
   Sparkles,
   Volume2,
   VolumeX,
@@ -24,22 +31,42 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
-  buildCheckoutItems,
   calculateDualIdrCheckout,
-  cartTotalIdr,
   countTotalBuyers,
   extractEventQrCode,
   formatIdr,
   validateAntiFraudAndCooldown,
 } from '../../lib/ledgerEngine';
+import {
+  addCatalogItem,
+  addCustomAmount,
+  addToKeypadDraft,
+  appendKeypadDigits,
+  backspaceKeypad,
+  cartLineKey,
+  cartTotalIdr,
+  cashPresets,
+  changeLineQuantity,
+  checkoutConfirmationStep,
+  computeChange,
+  describeFlagReasons,
+  HIGH_VALUE_CONFIRM_IDR,
+  requiresHighValueConfirmation,
+  toCheckoutItems,
+  type CartLine,
+  type TenderMethod,
+} from '../../lib/posCart';
+import { EVENT_TIME_ZONE_LABEL, formatEventClock } from '../../lib/boothAnalytics';
 import { upsertById } from '../../lib/booths';
 import { TransactionItemsList } from '../TransactionItemsList';
+import { IdrInput } from '../IdrInput';
+import { loadQrisImage } from '../../lib/qrisImage';
 import { generateClientTxId, offlineQueue } from '../../lib/offlineQueue';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { apiClient } from '../../services/apiClient';
 import type {
   CheckoutItemInput,
-  DemoSeedDataset,
+  ClientDataset,
   Event,
   EventBooth,
   EventParticipant,
@@ -51,11 +78,21 @@ interface MerchantPosTerminalProps {
   event: Event;
   /** This event's booth (tenant_events) joined with its global brand. */
   booth: EventBooth;
-  dataset: DemoSeedDataset;
-  onDatasetChange: (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => void;
+  dataset: ClientDataset;
+  onDatasetChange: (updater: (prev: ClientDataset) => ClientDataset) => void;
 }
 
-const QUICK_ADD_AMOUNTS = [10_000, 25_000, 50_000, 100_000] as const;
+type WorkspaceTab = 'catalog' | 'keypad';
+
+type CashSelection =
+  | { kind: 'exact' }
+  | { kind: 'preset'; amountIdr: number }
+  | { kind: 'other'; amountIdr: number };
+
+const KEYPAD_QUICK_ADDS = [10_000, 25_000, 50_000, 100_000] as const;
+const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0'] as const;
+/** Below this the locked terminal would get cramped; the page scrolls instead. */
+const MIN_TERMINAL_HEIGHT_PX = 420;
 
 function createUuid(): string {
   if (typeof globalThis.crypto?.randomUUID === 'function') {
@@ -75,6 +112,36 @@ function formatSecondsMmSs(totalSeconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+/**
+ * On lg+ screens, returns the height that makes `ref` end at the bottom of the
+ * viewport (measured from its position in the document, so scrolling never
+ * changes it). Re-measured only on resize, never while the cashier works.
+ */
+function useViewportFillHeight(ref: React.RefObject<HTMLElement>, minPx: number): number | null {
+  const [height, setHeight] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(min-width: 1024px)');
+    const measure = () => {
+      const el = ref.current;
+      if (!el || !mq.matches) {
+        setHeight(null);
+        return;
+      }
+      const docTop = el.getBoundingClientRect().top + window.scrollY;
+      setHeight(Math.max(minPx, Math.floor(window.innerHeight - docTop - 16)));
+    };
+    measure();
+    window.addEventListener('resize', measure);
+    mq.addEventListener('change', measure);
+    return () => {
+      window.removeEventListener('resize', measure);
+      mq.removeEventListener('change', measure);
+    };
+  }, [ref, minPx]);
+  return height;
+}
+
 export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   event,
   booth,
@@ -83,11 +150,27 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
 }) => {
   const { currentUser, offlineStatus } = useApp();
 
-  // Amount & Keranjang (cashier cart) State - kept in React state for fast/offline checkout
-  const [amountIdr, setAmountIdr] = useState<number>(0);
-  const [itemCart, setItemCart] = useState<CheckoutItemInput[]>([]);
-  const cartTotal = useMemo(() => cartTotalIdr(itemCart), [itemCart]);
-  const isAmountBelowCart = amountIdr < cartTotal;
+  // Keranjang (cart) is the only source of the charge amount. The keypad edits
+  // a separate draft that joins the cart solely via "+ Add Custom".
+  const [cart, setCart] = useState<CartLine[]>([]);
+  const [keypadDraftIdr, setKeypadDraftIdr] = useState<number>(0);
+  const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('catalog');
+  const cartTotal = useMemo(() => cartTotalIdr(cart), [cart]);
+  const cartItemCount = useMemo(() => cart.reduce((sum, l) => sum + l.quantity, 0), [cart]);
+
+  // Tender helper (UI only). Cash defaults to "Uang Pas" (exact, follows the
+  // total); a round-up preset falls back to it when the total changes.
+  const [tenderMethod, setTenderMethod] = useState<TenderMethod>('qris');
+  const [cashSelection, setCashSelection] = useState<CashSelection>({ kind: 'exact' });
+  useEffect(() => {
+    setCashSelection((prev) => (prev.kind === 'preset' ? { kind: 'exact' } : prev));
+  }, [cartTotal]);
+  const cashTenderedIdr = cashSelection.kind === 'exact' ? cartTotal : cashSelection.amountIdr;
+  const cashChange = useMemo(
+    () => computeChange(cartTotal, cashTenderedIdr),
+    [cartTotal, cashTenderedIdr]
+  );
+  const isCashShort = tenderMethod === 'cash' && cashChange.shortIdr > 0;
 
   // Scanned / Selected Buyer State
   const [selectedParticipantId, setSelectedParticipantId] = useState<string | null>(null);
@@ -109,6 +192,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const [borderFlash, setBorderFlash] = useState<'emerald' | 'crimson' | null>(null);
   const [soundMuted, setSoundMuted] = useState<boolean>(() => soundFeedback.getMuted());
   const [checkoutBusy, setCheckoutBusy] = useState(false);
+  // Confirmation step before a charge is committed (QRIS always, cash >= Rp 2 jt).
+  const [confirmStep, setConfirmStep] = useState<'qris' | 'high_value' | null>(null);
   const [lastReceiptBanner, setLastReceiptBanner] = useState<{
     type: 'success' | 'error' | 'offline';
     title: string;
@@ -118,6 +203,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     buyerName: string;
     bonusIdr: number;
   } | null>(null);
+
+  // Success toasts clear themselves; errors stay until the cashier dismisses them.
+  useEffect(() => {
+    if (!lastReceiptBanner || lastReceiptBanner.type === 'error') return;
+    const id = window.setTimeout(() => setLastReceiptBanner(null), 7000);
+    return () => window.clearTimeout(id);
+  }, [lastReceiptBanner]);
 
   // 1-second ticking clock for live 180s cooldown & bounty countdowns
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -131,6 +223,14 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const [voidPinInput, setVoidPinInput] = useState('');
   const [voidError, setVoidError] = useState<string | null>(null);
   const [voidBusy, setVoidBusy] = useState(false);
+
+  const qrisImageUrl = useMemo(
+    () => (confirmStep === 'qris' ? loadQrisImage(booth.tenant_id) : null),
+    [confirmStep, booth.tenant_id]
+  );
+
+  const terminalRef = useRef<HTMLDivElement>(null);
+  const terminalHeight = useViewportFillHeight(terminalRef, MIN_TERMINAL_HEIGHT_PX);
 
   const userNameMap = useMemo(
     () => new Map(dataset.users.map((u) => [u.id, u.username])),
@@ -150,12 +250,26 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     [dataset.tenant_items, booth.tenant_id]
   );
 
+  const cartQuantityByItemId = useMemo(
+    () =>
+      new Map(
+        cart
+          .filter((l) => l.tenant_item_id !== null)
+          .map((l) => [l.tenant_item_id as string, l.quantity])
+      ),
+    [cart]
+  );
+
   const boothTransactions = useMemo(
     () =>
       dataset.transactions
         .filter((tx) => tx.event_id === event.id && tx.tenant_event_id === booth.id)
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
     [dataset.transactions, event.id, booth.id]
+  );
+  const boothVoidedCount = useMemo(
+    () => boothTransactions.filter((tx) => tx.status === 'voided').length,
+    [boothTransactions]
   );
 
   const selectedParticipant = useMemo(
@@ -179,7 +293,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       .slice(0, 5);
   }, [manualQuery, eventParticipants, userNameMap]);
 
-  // Live cooldown & anti-fraud preview for currently selected buyer
+  // Live cooldown & anti-fraud preview for the selected buyer and current cart
   const selectedBuyerGuardrail = useMemo(() => {
     if (!selectedParticipant) return null;
     const recentBuyerTxs = dataset.transactions.filter(
@@ -189,7 +303,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     return validateAntiFraudAndCooldown({
       participantId: selectedParticipant.id,
       tenantEventId: booth.id,
-      actualAmountIdr: Math.max(1, amountIdr),
+      actualAmountIdr: Math.max(1, cartTotal),
       recentParticipantTransactions: recentBuyerTxs,
       recentTenantTransactions: boothTransactions,
       now: nowMs,
@@ -199,10 +313,21 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     dataset.transactions,
     event.id,
     booth.id,
-    amountIdr,
+    cartTotal,
     boothTransactions,
     nowMs,
   ]);
+  const anomalyLabels = useMemo(
+    () => describeFlagReasons(selectedBuyerGuardrail?.flagReasons ?? []),
+    [selectedBuyerGuardrail]
+  );
+
+  const canCharge =
+    Boolean(selectedParticipant) &&
+    cartTotal > 0 &&
+    !checkoutBusy &&
+    !isCashShort &&
+    !selectedBuyerGuardrail?.cooldownBlocked;
 
   const triggerBorderFlash = useCallback((color: 'emerald' | 'crimson') => {
     setBorderFlash(color);
@@ -217,53 +342,49 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     setSoundMuted(next);
   };
 
-  // Amount Keypad Helpers
+  // Keypad draft helpers (never touch the cart)
   const appendDigit = useCallback((digits: string) => {
     void soundFeedback.playTapTick();
-    setAmountIdr((prev) => {
-      const nextStr = `${prev === 0 ? '' : prev}${digits}`;
-      const parsed = Number.parseInt(nextStr, 10);
-      if (!Number.isSafeInteger(parsed) || parsed > 999_999_999) return prev;
-      return parsed;
-    });
+    setKeypadDraftIdr((prev) => appendKeypadDigits(prev, digits));
   }, []);
 
   const backspaceDigit = useCallback(() => {
     void soundFeedback.playTapTick();
-    setAmountIdr((prev) => Math.floor(prev / 10));
+    setKeypadDraftIdr((prev) => backspaceKeypad(prev));
   }, []);
 
-  const clearTransactionAmount = useCallback(() => {
+  const clearKeypadDraft = useCallback(() => {
     void soundFeedback.playTapTick();
-    setAmountIdr(0);
-    setItemCart([]);
+    setKeypadDraftIdr(0);
   }, []);
 
-  const addQuickAmount = useCallback((deltaIdr: number) => {
+  const addQuickAmountToDraft = useCallback((deltaIdr: number) => {
     void soundFeedback.playTapTick();
-    setAmountIdr((prev) => Math.min(999_999_999, prev + deltaIdr));
+    setKeypadDraftIdr((prev) => addToKeypadDraft(prev, deltaIdr));
   }, []);
 
+  const commitKeypadDraft = useCallback(() => {
+    if (keypadDraftIdr <= 0) return;
+    void soundFeedback.playTapTick();
+    setCart((prev) => addCustomAmount(prev, keypadDraftIdr));
+    setKeypadDraftIdr(0);
+  }, [keypadDraftIdr]);
+
+  // Cart helpers
   const tapCatalogItem = (item: (typeof activeCatalogItems)[number]) => {
     void soundFeedback.playTapTick();
-    setAmountIdr((prev) => Math.min(999_999_999, prev + item.price_idr));
-    setItemCart((prev) => {
-      const existing = prev.find((c) => c.tenant_item_id === item.id);
-      if (existing) {
-        return prev.map((c) =>
-          c.tenant_item_id === item.id ? { ...c, quantity: c.quantity + 1 } : c
-        );
-      }
-      return [
-        ...prev,
-        {
-          tenant_item_id: item.id,
-          item_name: item.item_name,
-          quantity: 1,
-          unit_price_idr: item.price_idr,
-        },
-      ];
-    });
+    setCart((prev) => addCatalogItem(prev, item));
+  };
+
+  const stepCartLine = (key: string, delta: number) => {
+    void soundFeedback.playTapTick();
+    setCart((prev) => changeLineQuantity(prev, key, delta));
+  };
+
+  const clearCart = () => {
+    void soundFeedback.playTapTick();
+    setCart([]);
+    setCashSelection({ kind: 'exact' });
   };
 
   // Handle Buyer Selection via QR Scan or Manual Lookup
@@ -297,7 +418,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       const check = validateAntiFraudAndCooldown({
         participantId: matchByCode.id,
         tenantEventId: booth.id,
-        actualAmountIdr: Math.max(1, amountIdr),
+        actualAmountIdr: Math.max(1, cartTotal),
         recentParticipantTransactions: recentTxs,
       });
 
@@ -319,7 +440,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       event.id,
       dataset.transactions,
       booth.id,
-      amountIdr,
+      cartTotal,
       triggerBorderFlash,
       userNameMap,
     ]
@@ -419,20 +540,18 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
 
   // Complete Dual-IDR Checkout (Online RPC / Demo Engine + IndexedDB Offline Queue)
   const handleCompleteCheckout = useCallback(async () => {
-    if (!selectedParticipant || amountIdr <= 0 || checkoutBusy) return;
+    setConfirmStep(null);
+    if (!selectedParticipant || cartTotal <= 0 || checkoutBusy) return;
 
-    // Keranjang lines + one "Custom Amount" line for any keypad/quick-add remainder.
-    const checkoutItems = buildCheckoutItems(itemCart, amountIdr);
-    if (!checkoutItems) {
-      await soundFeedback.playErrorTone();
-      triggerBorderFlash('crimson');
-      setLastReceiptBanner({
-        type: 'error',
-        title: 'Amount Below Cart Total',
-        detail: `The cart totals ${formatIdr(cartTotal)}. Raise the amount or clear the cart.`,
-      });
-      return;
-    }
+    // The receipt is exactly the cart: line subtotals always equal the charge.
+    const checkoutItems = toCheckoutItems(cart);
+    const chargeIdr = cartTotalIdr(checkoutItems);
+    const tenderNote =
+      tenderMethod === 'cash'
+        ? cashSelection.kind === 'exact'
+          ? ' • Cash (uang pas)'
+          : ` • Cash ${formatIdr(cashTenderedIdr)}, kembalian ${formatIdr(cashChange.changeIdr)}`
+        : ' • QRIS';
 
     setCheckoutBusy(true);
     setLookupError(null);
@@ -452,7 +571,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       );
 
       const calc = calculateDualIdrCheckout({
-        actualAmountIdr: amountIdr,
+        actualAmountIdr: chargeIdr,
         event,
         participant: selectedParticipant,
         booth,
@@ -502,7 +621,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         setLastReceiptBanner({
           type: 'offline',
           title: `Queued Offline (${formatIdr(calc.actualAmountIdr)})`,
-          detail: `Saved to IndexedDB for ${buyerName}. Will auto-sync when connection returns.`,
+          detail: `Saved to IndexedDB for ${buyerName}${tenderNote}. Will auto-sync when connection returns.`,
         });
         resetCheckoutInputs();
         return;
@@ -513,7 +632,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         event_id: event.id,
         tenant_event_id: booth.id,
         buyer_qr_code: selectedParticipant.qr_code,
-        actual_amount_idr: amountIdr,
+        actual_amount_idr: chargeIdr,
         items: checkoutItems,
       });
 
@@ -567,7 +686,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           checkoutRes.transaction.multiplier_applied > 1
             ? ` @ ${checkoutRes.transaction.multiplier_applied}x`
             : ''
-        })${checkoutRes.unlocked_stamp ? ' • Booth Stamp Unlocked!' : ''}`,
+        })${checkoutRes.unlocked_stamp ? ' • Booth Stamp Unlocked!' : ''}${tenderNote}`,
       });
       resetCheckoutInputs();
     } catch (err) {
@@ -583,9 +702,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     }
 
     function resetCheckoutInputs() {
-      setAmountIdr(0);
-      setItemCart([]);
+      setCart([]);
+      setKeypadDraftIdr(0);
       setSelectedParticipantId(null);
+      // Next sale starts clean: default tender, no cash amount picked.
+      setTenderMethod('qris');
+      setCashSelection({ kind: 'exact' });
     }
 
     async function applyLocalTransactionState(
@@ -685,8 +807,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     }
   }, [
     selectedParticipant,
-    amountIdr,
+    cart,
+    cartTotal,
     checkoutBusy,
+    tenderMethod,
+    cashChange,
+    cashTenderedIdr,
     dataset.transactions,
     dataset.stamps,
     event,
@@ -694,12 +820,25 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     boothTransactions,
     triggerBorderFlash,
     userNameMap,
-    itemCart,
-    cartTotal,
     onDatasetChange,
   ]);
 
-  // Physical Keyboard Numpad Support (0-9, Backspace, Escape -> Clear, Enter -> Submit)
+  /**
+   * Charge button / Enter. QRIS waits in "Awaiting QRIS Payment" until the
+   * cashier confirms it landed; cash is 1-click unless it is a high-value sale.
+   */
+  const requestCheckout = useCallback(() => {
+    if (!canCharge) return;
+    const step = checkoutConfirmationStep(tenderMethod, cartTotal);
+    if (step) {
+      setConfirmStep(step);
+      return;
+    }
+    void handleCompleteCheckout();
+  }, [canCharge, tenderMethod, cartTotal, handleCompleteCheckout]);
+
+  // Physical keyboard: digits / Backspace / Esc edit the keypad draft only.
+  // Enter adds a pending draft to the cart, otherwise it starts the charge.
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
@@ -711,20 +850,33 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       ) {
         return;
       }
+      if (confirmStep) {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setConfirmStep(null);
+        }
+        return;
+      }
       if (voidTargetTx || hiddenBountyAlert) return;
 
       if (/^[0-9]$/.test(e.key)) {
         e.preventDefault();
+        setWorkspaceTab('keypad');
         appendDigit(e.key);
       } else if (e.key === 'Backspace') {
         e.preventDefault();
         backspaceDigit();
       } else if (e.key === 'Escape') {
         e.preventDefault();
-        clearTransactionAmount();
-      } else if (e.key === 'Enter' && selectedParticipant && amountIdr > 0) {
-        e.preventDefault();
-        void handleCompleteCheckout();
+        clearKeypadDraft();
+      } else if (e.key === 'Enter') {
+        if (keypadDraftIdr > 0) {
+          e.preventDefault();
+          commitKeypadDraft();
+        } else if (canCharge) {
+          e.preventDefault();
+          requestCheckout();
+        }
       }
     };
 
@@ -733,12 +885,14 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   }, [
     appendDigit,
     backspaceDigit,
-    clearTransactionAmount,
-    handleCompleteCheckout,
-    selectedParticipant,
-    amountIdr,
+    clearKeypadDraft,
+    commitKeypadDraft,
+    requestCheckout,
+    keypadDraftIdr,
+    canCharge,
     voidTargetTx,
     hiddenBountyAlert,
+    confirmStep,
   ]);
 
   // Organizer-PIN-Protected Transaction Void
@@ -804,8 +958,35 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         />
       )}
 
+      {/* Feedback toast: fixed, so it never pushes the terminal around */}
+      {lastReceiptBanner && (
+        <div
+          role={lastReceiptBanner.type === 'error' ? 'alert' : 'status'}
+          className={`fixed right-4 top-20 z-40 flex w-[min(24rem,calc(100vw-2rem))] items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs shadow-2xl backdrop-blur ${
+            lastReceiptBanner.type === 'success'
+              ? 'border-emerald-500/40 bg-emerald-950/90 text-emerald-100'
+              : lastReceiptBanner.type === 'offline'
+                ? 'border-amber-500/40 bg-amber-950/90 text-amber-100'
+                : 'border-rose-500/40 bg-rose-950/90 text-rose-100'
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="text-sm font-bold">{lastReceiptBanner.title}</p>
+            <p className="opacity-90">{lastReceiptBanner.detail}</p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setLastReceiptBanner(null)}
+            className="rounded p-1 hover:bg-black/20"
+            aria-label="Dismiss notification"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
       {/* POS Header Status Strip */}
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/90 px-4 py-3">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/90 px-4 py-2.5 lg:mb-2 lg:rounded-xl lg:px-3 lg:py-1">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="rounded-lg bg-emerald-500/20 px-2.5 py-1 font-mono text-xs font-bold text-emerald-300">
             {booth.booth_number}
@@ -842,7 +1023,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           <button
             type="button"
             onClick={toggleSoundMute}
-            className="rounded-xl border border-slate-700 bg-slate-800 p-2 text-slate-300 hover:text-white"
+            className="rounded-xl border border-slate-700 bg-slate-800 p-2 text-slate-300 hover:text-white lg:p-1.5"
             title={soundMuted ? 'Unmute POS Chimes' : 'Mute POS Chimes'}
             aria-label={soundMuted ? 'Unmute POS Chimes' : 'Mute POS Chimes'}
           >
@@ -851,458 +1032,771 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         </div>
       </div>
 
-      {/* Feedback Banner */}
-      {lastReceiptBanner && (
-        <div
-          className={`mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs ${
-            lastReceiptBanner.type === 'success'
-              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-100'
-              : lastReceiptBanner.type === 'offline'
-                ? 'border-amber-500/40 bg-amber-500/15 text-amber-100'
-                : 'border-rose-500/40 bg-rose-500/15 text-rose-100'
-          }`}
-        >
-          <div>
-            <p className="text-sm font-bold">{lastReceiptBanner.title}</p>
-            <p className="opacity-90">{lastReceiptBanner.detail}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setLastReceiptBanner(null)}
-            className="rounded p-1 hover:bg-black/20"
-            aria-label="Dismiss notification"
+      {/* Terminal: fills the viewport on lg+, columns scroll internally */}
+      <div
+        ref={terminalRef}
+        style={terminalHeight ? { height: terminalHeight } : undefined}
+        className="grid gap-4 lg:grid-cols-12 lg:gap-3"
+      >
+        {/* LEFT: Catalog | Keypad workspace */}
+        <section className="flex min-h-0 flex-col rounded-2xl border border-slate-800 bg-slate-900/90 p-3 shadow-xl lg:col-span-7">
+          <div
+            role="tablist"
+            aria-label="POS input mode"
+            className="grid shrink-0 grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1"
           >
-            <X className="h-4 w-4" />
-          </button>
-        </div>
-      )}
-
-      {/* Split-Screen POS Workspace (Desktop 12-Col, Stacked on Mobile) */}
-      <div className="grid gap-6 lg:grid-cols-12">
-        {/* LEFT COLUMN: IDR Display, Quick-Tap Catalog & Numpad */}
-        <div className="space-y-4 lg:col-span-6">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-xl">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span className="font-semibold uppercase tracking-wider">
-                Transaction Amount (IDR)
-              </span>
-              <span>Stamp min: {formatIdr(event.min_stamp_spend_idr)}</span>
-            </div>
-
-            <div className="mt-2 flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950 px-4 py-4">
-              <span className="font-mono text-3xl font-extrabold tracking-tight text-white sm:text-4xl">
-                {formatIdr(amountIdr)}
-              </span>
-              <button
-                type="button"
-                onClick={clearTransactionAmount}
-                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-xs font-semibold text-slate-300 hover:bg-slate-700"
-              >
-                Clear (Esc)
-              </button>
-            </div>
-
-            {/* Stamp Eligibility Pill */}
-            <div className="mt-2 flex items-center justify-between text-xs">
-              {amountIdr >= event.min_stamp_spend_idr ? (
-                <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Qualifies for Booth Stamp
-                </span>
-              ) : (
-                <span className="text-slate-400">
-                  Add {formatIdr(event.min_stamp_spend_idr - amountIdr)} more to unlock buyer
-                  stamp
-                </span>
-              )}
-              <span className="text-slate-500">Keyboard 0–9 supported</span>
-            </div>
-
-            {/* Active Catalog Basket Chips */}
-            {itemCart.length > 0 && (
-              <div className="mt-3 flex flex-wrap gap-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
-                {itemCart.map((c) => (
-                  <span
-                    key={c.tenant_item_id ?? c.item_name}
-                    className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/20 px-2 py-1 text-[11px] font-semibold text-indigo-200"
-                  >
-                    {c.quantity}&times; {c.item_name}
-                  </span>
-                ))}
-                {amountIdr > cartTotal && (
-                  <span className="inline-flex items-center rounded-lg bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300">
-                    + Custom Amount {formatIdr(amountIdr - cartTotal)}
-                  </span>
-                )}
-                {isAmountBelowCart && (
-                  <span role="alert" className="w-full text-[11px] font-semibold text-rose-300">
-                    Amount is below the cart total ({formatIdr(cartTotal)}). Raise it or clear the cart.
-                  </span>
-                )}
-              </div>
-            )}
-
-            {/* Quick-Add IDR Presets */}
-            <div className="mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-              {QUICK_ADD_AMOUNTS.map((val) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => addQuickAmount(val)}
-                  className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 py-2 text-xs font-bold text-indigo-200 transition hover:bg-indigo-500/20 active:scale-95"
-                >
-                  +{formatIdr(val)}
-                </button>
-              ))}
-            </div>
-
-            {/* 1-Tap Booth Merchandise Catalog */}
-            {activeCatalogItems.length > 0 && (
-              <div className="mt-4">
-                <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Quick-Tap Booth Items
-                </p>
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
-                  {activeCatalogItems.map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => tapCatalogItem(item)}
-                      className="flex flex-col items-start rounded-xl border border-slate-800 bg-slate-950/80 p-2.5 text-left transition hover:border-emerald-500/50 hover:bg-slate-800 active:scale-95"
-                    >
-                      <span className="line-clamp-1 text-xs font-semibold text-white">
-                        {item.item_name}
-                      </span>
-                      <span className="mt-0.5 font-mono text-xs font-bold text-emerald-300">
-                        {formatIdr(item.price_idr)}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            {/* Touch Numpad */}
-            <div className="mt-4 grid grid-cols-3 gap-2">
-              {['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0'].map((key) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => appendDigit(key)}
-                  className="rounded-xl border border-slate-800 bg-slate-950 py-3 font-mono text-lg font-bold text-white transition hover:bg-slate-800 active:scale-95"
-                >
-                  {key}
-                </button>
-              ))}
-              <button
-                type="button"
-                onClick={backspaceDigit}
-                className="flex items-center justify-center rounded-xl border border-slate-800 bg-slate-950 py-3 text-slate-300 transition hover:bg-slate-800 active:scale-95"
-                aria-label="Backspace digit"
-              >
-                <Delete className="h-5 w-5" />
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* RIGHT COLUMN: Camera QR Scanner, Buyer Checkout & Live Order Feed */}
-        <div className="space-y-4 lg:col-span-6">
-          {/* Buyer QR Scanner & Manual Lookup Card */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-xl">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <QrCode className="h-5 w-5 text-emerald-400" />
-                <h2 className="text-base font-bold text-white">Scan Buyer QR Badge</h2>
-              </div>
-
-              <div className="flex items-center gap-2">
-                {scannerActive && (
-                  <button
-                    type="button"
-                    disabled={!torchSupported}
-                    onClick={() => void handleToggleTorch()}
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                      torchOn
-                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                        : 'border-slate-700 bg-slate-800 text-slate-300 disabled:opacity-40'
-                    }`}
-                    title={
-                      torchSupported
-                        ? 'Toggle Flashlight / Torch'
-                        : 'Flashlight unavailable on this camera'
-                    }
-                  >
-                    <Flashlight className="h-3.5 w-3.5" />
-                    <span>{torchOn ? 'Torch On' : 'Torch'}</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() =>
-                    scannerActive ? void stopCameraScanner() : void startCameraScanner()
-                  }
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-bold text-white transition ${
-                    scannerActive
-                      ? 'bg-rose-600 hover:bg-rose-500'
-                      : 'bg-indigo-600 hover:bg-indigo-500'
-                  }`}
-                >
-                  {scannerActive ? (
-                    <>
-                      <CameraOff className="h-3.5 w-3.5" />
-                      Stop Camera
-                    </>
-                  ) : (
-                    <>
-                      <Camera className="h-3.5 w-3.5" />
-                      Open Camera Scanner
-                    </>
-                  )}
-                </button>
-              </div>
-            </div>
-
-            {cameraError && (
-              <div className="mt-3 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
-                {cameraError}
-              </div>
-            )}
-
-            {/* Live Camera Preview Mount */}
-            {scannerActive && (
-              <div className="mt-3 overflow-hidden rounded-xl border border-indigo-500/40 bg-black">
-                <div id={scannerMountId} className="w-full" />
-              </div>
-            )}
-
-            {/* Manual QR / Username Fallback Search */}
-            <div className="mt-4">
-              <div className="relative">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                <input
-                  type="text"
-                  value={manualQuery}
-                  onChange={(e) => {
-                    setManualQuery(e.target.value);
-                    setLookupError(null);
-                  }}
-                  placeholder="Manual fallback: search Username or EV-XXXXXX..."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                />
-              </div>
-
-              {lookupError && (
-                <p className="mt-1.5 text-xs font-medium text-rose-300">{lookupError}</p>
-              )}
-
-              {searchCandidates.length > 0 && (
-                <div className="mt-2 divide-y divide-slate-800 rounded-xl border border-slate-800 bg-slate-950">
-                  {searchCandidates.map((cand: EventParticipant) => (
-                    <button
-                      key={cand.id}
-                      type="button"
-                      onClick={() => void selectBuyerByCodeOrId(cand.qr_code)}
-                      className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-slate-800"
-                    >
-                      <span className="font-semibold text-white">
-                        {userNameMap.get(cand.user_id) ?? 'Attendee'}
-                      </span>
-                      <span className="font-mono font-bold text-indigo-300">
-                        {cand.qr_code}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Selected Buyer Summary & Cooldown Countdown */}
-            {selectedParticipant && (
-              <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/80 p-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <p className="text-xs text-slate-400">Selected Buyer</p>
-                    <p className="text-base font-bold text-white">
-                      {selectedParticipantUsername}{' '}
-                      <span className="ml-1 font-mono text-xs text-indigo-300">
-                        ({selectedParticipant.qr_code})
-                      </span>
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedParticipantId(null)}
-                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-                    aria-label="Clear selected buyer"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-
-                {selectedBuyerGuardrail?.cooldownBlocked ? (
-                  <div className="mt-3 flex items-center justify-between rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
-                    <div className="flex items-center gap-2 font-semibold">
-                      <Clock className="h-4 w-4 text-rose-400" />
-                      <span>Same-Booth 3-Min Cooldown Active</span>
-                    </div>
-                    <span className="font-mono text-sm font-extrabold text-rose-300">
-                      {formatSecondsMmSs(selectedBuyerGuardrail.remainingCooldownSeconds)}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-emerald-300">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>Ready for checkout</span>
-                    {selectedBuyerGuardrail?.isFlagged && (
-                      <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-2 py-0.5 text-[11px] font-semibold text-amber-200">
-                        <AlertTriangle className="h-3 w-3" />
-                        Will flag rapid-fire anomaly
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Primary Charge Button */}
             <button
               type="button"
-              disabled={
-                !selectedParticipant ||
-                amountIdr <= 0 ||
-                isAmountBelowCart ||
-                checkoutBusy ||
-                Boolean(selectedBuyerGuardrail?.cooldownBlocked)
-              }
-              onClick={() => void handleCompleteCheckout()}
-              className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-indigo-600 px-4 py-3.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-500/20 transition hover:from-emerald-500 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
+              role="tab"
+              aria-selected={workspaceTab === 'catalog'}
+              onClick={() => setWorkspaceTab('catalog')}
+              className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                workspaceTab === 'catalog'
+                  ? 'bg-emerald-600 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
             >
-              <span>
-                {checkoutBusy
-                  ? 'Processing...'
-                  : selectedParticipant
-                    ? `Complete Sale • ${formatIdr(amountIdr)}`
-                    : 'Scan or Select Buyer to Charge'}
-              </span>
+              <LayoutGrid className="h-3.5 w-3.5" />
+              Catalog ({activeCatalogItems.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={workspaceTab === 'keypad'}
+              onClick={() => setWorkspaceTab('keypad')}
+              className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                workspaceTab === 'keypad'
+                  ? 'bg-indigo-600 text-white shadow'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Keyboard className="h-3.5 w-3.5" />
+              Keypad
+              {keypadDraftIdr > 0 && (
+                <span className="rounded bg-black/30 px-1.5 font-mono text-[10px]">
+                  {formatIdr(keypadDraftIdr)}
+                </span>
+              )}
             </button>
           </div>
 
-          {/* Live Booth Order Feed (with PIN-Protected Voids) */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-xl">
-            <div className="flex items-center justify-between gap-2">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-slate-300">
-                Booth Live Order Feed ({boothTransactions.length})
-              </h3>
-              <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
-                <Lock className="h-3 w-3" />
-                Voids require Organizer PIN
-              </span>
+          {workspaceTab === 'catalog' ? (
+            <div className="mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
+              {activeCatalogItems.length === 0 ? (
+                <div className="flex h-full min-h-[160px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-400">
+                  <p>No active menu items yet.</p>
+                  <p className="mt-1">
+                    Add items in <strong>Booth Setup</strong>, or switch to{' '}
+                    <button
+                      type="button"
+                      onClick={() => setWorkspaceTab('keypad')}
+                      className="font-semibold text-indigo-300 hover:underline"
+                    >
+                      Keypad
+                    </button>{' '}
+                    for a custom amount.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+                  {activeCatalogItems.map((item) => {
+                    const inCart = cartQuantityByItemId.get(item.id) ?? 0;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={() => tapCatalogItem(item)}
+                        className={`relative flex min-h-[64px] flex-col items-start justify-between rounded-xl border p-2.5 text-left transition active:scale-95 ${
+                          inCart > 0
+                            ? 'border-emerald-500/60 bg-emerald-500/10'
+                            : 'border-slate-800 bg-slate-950/80 hover:border-emerald-500/50 hover:bg-slate-800'
+                        }`}
+                      >
+                        <span className="line-clamp-2 pr-6 text-xs font-semibold text-white">
+                          {item.item_name}
+                        </span>
+                        <span className="mt-1 font-mono text-xs font-bold text-emerald-300">
+                          {formatIdr(item.price_idr)}
+                        </span>
+                        {inCart > 0 && (
+                          <span className="absolute right-1.5 top-1.5 rounded-full bg-emerald-500 px-1.5 font-mono text-[10px] font-bold text-slate-950">
+                            {inCart}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          ) : (
+            // Keypad fills the column: the digit grid stretches to the space left,
+            // so nothing inside it needs to scroll on a laptop screen.
+            <div className="mt-2 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+              <div className="sticky top-0 z-10 shrink-0 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                    title="Typed amounts join the cart as their own line and never change items already in it."
+                  >
+                    Custom Amount (draft)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={clearKeypadDraft}
+                    disabled={keypadDraftIdr === 0}
+                    className="rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-700 disabled:opacity-40"
+                  >
+                    Clear (Esc)
+                  </button>
+                </div>
+                <p className="font-mono text-2xl font-extrabold leading-tight tracking-tight text-white">
+                  {formatIdr(keypadDraftIdr)}
+                </p>
+              </div>
+
+              <div className="grid shrink-0 grid-cols-4 gap-1.5">
+                {KEYPAD_QUICK_ADDS.map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => addQuickAmountToDraft(val)}
+                    className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 py-1.5 text-[11px] font-bold text-indigo-200 transition hover:bg-indigo-500/20 active:scale-95"
+                  >
+                    +{formatIdr(val)}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid min-h-[168px] flex-1 grid-cols-3 grid-rows-4 gap-1.5">
+                {KEYPAD_KEYS.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => appendDigit(key)}
+                    className="flex min-h-[38px] items-center justify-center rounded-xl border border-slate-800 bg-slate-950 font-mono text-lg font-bold text-white transition hover:bg-slate-800 active:scale-95"
+                  >
+                    {key}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  onClick={backspaceDigit}
+                  className="flex min-h-[38px] items-center justify-center rounded-xl border border-slate-800 bg-slate-950 text-slate-300 transition hover:bg-slate-800 active:scale-95"
+                  aria-label="Backspace digit"
+                >
+                  <Delete className="h-5 w-5" />
+                </button>
+              </div>
+
+              <button
+                type="button"
+                onClick={commitKeypadDraft}
+                disabled={keypadDraftIdr <= 0}
+                className="flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Plus className="h-4 w-4" />
+                Add Custom {keypadDraftIdr > 0 ? formatIdr(keypadDraftIdr) : ''} (Enter)
+              </button>
+            </div>
+          )}
+        </section>
+
+        {/* RIGHT: Buyer, Cart Receipt, Tender & Charge */}
+        <section className="flex min-h-0 flex-col gap-2.5 lg:col-span-5 lg:overflow-y-auto lg:pr-1">
+          {/* Buyer: one compact row (search or selected buyer) + Scan QR */}
+          <div className="shrink-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-2.5 shadow-xl">
+            <div className="flex items-center gap-2">
+              {selectedParticipant ? (
+                <div className="min-w-0 flex-1 rounded-xl border border-slate-800 bg-slate-950/80 px-2.5 py-1">
+                  <p className="truncate text-sm font-bold text-white">
+                    <QrCode className="mr-1 inline h-3.5 w-3.5 text-emerald-400" />
+                    {selectedParticipantUsername}{' '}
+                    <span className="font-mono text-xs text-indigo-300">
+                      ({selectedParticipant.qr_code})
+                    </span>
+                  </p>
+                  {selectedBuyerGuardrail?.cooldownBlocked ? (
+                    <p className="flex items-center gap-1 text-[11px] font-semibold text-rose-300">
+                      <Clock className="h-3 w-3" />
+                      Same-booth cooldown{' '}
+                      <span className="font-mono">
+                        {formatSecondsMmSs(selectedBuyerGuardrail.remainingCooldownSeconds)}
+                      </span>
+                    </p>
+                  ) : (
+                    <p className="flex flex-wrap items-center gap-1 text-[11px] text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Ready
+                      {anomalyLabels.length > 0 && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 font-semibold text-amber-200"
+                          title={selectedBuyerGuardrail?.flagDescription ?? undefined}
+                        >
+                          <AlertTriangle className="h-3 w-3" />
+                          Will flag: {anomalyLabels.join(' · ')}
+                        </span>
+                      )}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="relative min-w-0 flex-1">
+                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type="text"
+                    value={manualQuery}
+                    onChange={(e) => {
+                      setManualQuery(e.target.value);
+                      setLookupError(null);
+                    }}
+                    aria-label="Find buyer"
+                    placeholder="Buyer: username or EV-XXXXXX..."
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                  {/* Results overlay the cart instead of pushing it down */}
+                  {searchCandidates.length > 0 && (
+                    <div className="absolute left-0 right-0 top-full z-20 mt-1 divide-y divide-slate-800 rounded-xl border border-slate-700 bg-slate-950 shadow-2xl">
+                      {searchCandidates.map((cand: EventParticipant) => (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() => void selectBuyerByCodeOrId(cand.qr_code)}
+                          className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-slate-800"
+                        >
+                          <span className="font-semibold text-white">
+                            {userNameMap.get(cand.user_id) ?? 'Attendee'}
+                          </span>
+                          <span className="font-mono font-bold text-indigo-300">
+                            {cand.qr_code}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {scannerActive && (
+                <button
+                  type="button"
+                  disabled={!torchSupported}
+                  onClick={() => void handleToggleTorch()}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
+                    torchOn
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-700 bg-slate-800 text-slate-300 disabled:opacity-40'
+                  }`}
+                  title={torchSupported ? 'Toggle Flashlight / Torch' : 'Flashlight unavailable on this camera'}
+                  aria-label="Toggle flashlight"
+                >
+                  <Flashlight className="h-3.5 w-3.5" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => (scannerActive ? void stopCameraScanner() : void startCameraScanner())}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-white transition ${
+                  scannerActive ? 'bg-rose-600 hover:bg-rose-500' : 'bg-indigo-600 hover:bg-indigo-500'
+                }`}
+              >
+                {scannerActive ? (
+                  <>
+                    <CameraOff className="h-3.5 w-3.5" />
+                    Stop
+                  </>
+                ) : (
+                  <>
+                    <Camera className="h-3.5 w-3.5" />
+                    Scan QR
+                  </>
+                )}
+              </button>
+              {selectedParticipant && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedParticipantId(null)}
+                  className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                  aria-label="Clear selected buyer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
 
-            <div className="mt-3 max-h-80 space-y-2 overflow-y-auto pr-1">
-              {boothTransactions.length === 0 ? (
-                <p className="py-6 text-center text-xs text-slate-500">
-                  No orders recorded at this booth yet.
-                </p>
+            {lookupError && <p className="mt-1 text-xs font-medium text-rose-300">{lookupError}</p>}
+            {cameraError && (
+              <div className="mt-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
+                {cameraError}
+              </div>
+            )}
+            {/* Live Camera Preview Mount */}
+            {scannerActive && (
+              <div className="mt-2 overflow-hidden rounded-xl border border-indigo-500/40 bg-black">
+                <div id={scannerMountId} className="w-full" />
+              </div>
+            )}
+          </div>
+
+          {/* Cart Receipt: gets the remaining height (>= ~4 lines), lines scroll inside */}
+          <div className="flex min-h-[260px] flex-1 flex-col rounded-2xl border border-slate-800 bg-slate-900/90 p-3 shadow-xl">
+            <div className="flex shrink-0 items-center justify-between gap-2">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-white">
+                <ShoppingCart className="h-4 w-4 text-emerald-400" />
+                Cart Receipt
+                <span className="text-xs font-semibold text-slate-400">
+                  ({cartItemCount} {cartItemCount === 1 ? 'item' : 'items'})
+                </span>
+              </h3>
+              <button
+                type="button"
+                onClick={clearCart}
+                disabled={cart.length === 0}
+                className="rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-700 disabled:opacity-40"
+              >
+                Clear Cart
+              </button>
+            </div>
+
+            <ul aria-label="Cart lines" className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto pr-2">
+              {cart.length === 0 ? (
+                <li className="flex h-full min-h-[80px] items-center justify-center rounded-xl border border-dashed border-slate-800 text-center text-xs text-slate-500">
+                  Tap catalog items or add a custom amount.
+                </li>
               ) : (
-                boothTransactions.slice(0, 20).map((tx) => {
-                  const part = eventParticipants.find((p) => p.id === tx.participant_id);
-                  const buyerLabel = part
-                    ? userNameMap.get(part.user_id) ?? part.qr_code
-                    : 'Buyer';
-                  const isVoided = tx.status === 'voided';
-
+                cart.map((line) => {
+                  const key = cartLineKey(line);
                   return (
-                    <div
-                      key={tx.id}
-                      className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
-                        isVoided
-                          ? 'border-slate-800/60 bg-slate-950/30 opacity-55'
-                          : 'border-slate-800 bg-slate-950/75'
-                      }`}
+                    <li
+                      key={key}
+                      className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1 text-xs"
                     >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span
-                            className={`font-bold ${
-                              isVoided ? 'line-through text-slate-400' : 'text-white'
-                            }`}
-                          >
-                            {buyerLabel}
-                          </span>
-                          {part && (
-                            <span className="font-mono text-[10px] text-slate-400">
-                              {part.qr_code}
-                            </span>
-                          )}
-                          {tx.multiplier_applied > 1 && !isVoided && (
-                            <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
-                              {tx.multiplier_applied}x
-                            </span>
-                          )}
-                          {tx.hit_hidden_bounty && !isVoided && (
-                            <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-bold text-violet-300">
-                              Bounty
-                            </span>
-                          )}
-                          {tx.is_flagged && (
-                            <span
-                              className="inline-flex items-center gap-0.5 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-300"
-                              title={tx.flag_reason ?? 'Flagged anomaly'}
-                            >
-                              <ShieldAlert className="h-3 w-3" />
-                              Flagged
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-0.5 text-[11px] text-slate-400">
-                          {new Date(tx.created_at).toLocaleTimeString('id-ID', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          })}
-                          {isVoided && ' • VOIDED'}
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate font-semibold leading-tight text-white">{line.item_name}</p>
+                        <p className="font-mono text-[10px] leading-tight text-slate-400">
+                          {formatIdr(line.unit_price_idr)}
                         </p>
-                        <TransactionItemsList
-                          items={tx.items}
-                          voided={isVoided}
-                          className="mt-1"
-                        />
                       </div>
-
-                      <div className="flex items-center gap-2.5 shrink-0">
-                        <span
-                          className={`font-mono text-sm font-extrabold ${
-                            isVoided ? 'line-through text-slate-500' : 'text-emerald-300'
-                          }`}
+                      <div className="flex shrink-0 items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => stepCartLine(key, -1)}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                          aria-label={`Remove one ${line.item_name}`}
                         >
-                          {formatIdr(tx.actual_amount_idr)}
+                          <Minus className="h-3.5 w-3.5" />
+                        </button>
+                        <span className="w-7 text-center font-mono text-sm font-bold text-white">
+                          {line.quantity}
                         </span>
-
-                        {!isVoided && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setVoidTargetTx(tx);
-                              setVoidPinInput('');
-                              setVoidError(null);
-                            }}
-                            className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/25"
-                          >
-                            <RotateCcw className="h-3 w-3" />
-                            Void
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => stepCartLine(key, +1)}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700 bg-slate-800 text-slate-200 hover:bg-slate-700"
+                          aria-label={`Add one ${line.item_name}`}
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                        </button>
                       </div>
-                    </div>
+                      <span className="w-24 shrink-0 text-right font-mono font-bold text-emerald-300">
+                        {formatIdr(line.unit_price_idr * line.quantity)}
+                      </span>
+                    </li>
                   );
                 })
               )}
+            </ul>
+
+            <div className="mt-2 flex shrink-0 items-end justify-between gap-2 border-t border-slate-800 pt-2">
+              <div className="text-[11px]">
+                <p className="font-semibold uppercase tracking-wider text-slate-400">Total</p>
+                {cartTotal === 0 ? null : cartTotal >= event.min_stamp_spend_idr ? (
+                  <p className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+                    <CheckCircle2 className="h-3 w-3" />
+                    Booth stamp
+                  </p>
+                ) : (
+                  <p className="text-slate-400">
+                    +{formatIdr(event.min_stamp_spend_idr - cartTotal)} for a stamp
+                  </p>
+                )}
+              </div>
+              <span className="font-mono text-2xl font-extrabold text-white">
+                {formatIdr(cartTotal)}
+              </span>
+            </div>
+          </div>
+
+          {/* Tender: QRIS | Cash, kembalian beside the toggle, bills in one row */}
+          <div className="shrink-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-2 shadow-xl">
+            <div className="flex items-center gap-2">
+              <div className="grid w-44 shrink-0 grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
+                <button
+                  type="button"
+                  aria-pressed={tenderMethod === 'qris'}
+                  onClick={() => setTenderMethod('qris')}
+                  className={`flex min-h-[30px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                    tenderMethod === 'qris' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Smartphone className="h-3.5 w-3.5" />
+                  QRIS
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={tenderMethod === 'cash'}
+                  onClick={() => setTenderMethod('cash')}
+                  className={`flex min-h-[30px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                    tenderMethod === 'cash' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                  }`}
+                >
+                  <Banknote className="h-3.5 w-3.5" />
+                  Cash
+                </button>
+              </div>
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-2.5 py-1.5 text-xs">
+                {tenderMethod === 'qris' ? (
+                  <span className="truncate text-slate-400">Buyer scans QRIS, you confirm payment.</span>
+                ) : cartTotal === 0 ? (
+                  <span className="truncate text-slate-500">Exact cash (or pick bill)</span>
+                ) : cashSelection.kind === 'exact' ? (
+                  <>
+                    <span className="truncate font-semibold text-amber-200">Uang pas</span>
+                    <span className="truncate text-[11px] text-slate-400">no change · or pick bill</span>
+                  </>
+                ) : cashChange.shortIdr > 0 ? (
+                  <>
+                    <span className="font-semibold text-rose-300">Kurang</span>
+                    <span className="font-mono font-extrabold text-rose-300">
+                      {formatIdr(cashChange.shortIdr)}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-semibold text-amber-200">Kembalian</span>
+                    <span className="font-mono text-sm font-extrabold text-amber-300">
+                      {formatIdr(cashChange.changeIdr)}
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {tenderMethod === 'cash' && cartTotal > 0 && (
+              // Uang Pas + 2 round-ups on laptops (3 on wide screens), and an
+              // "Other" field wide enough for "Rp 1.000.000".
+              <div className="mt-1.5 grid grid-cols-[repeat(3,minmax(0,1fr))_minmax(8rem,1.35fr)] gap-1.5 2xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(8rem,1.35fr)]">
+                {cashPresets(cartTotal).map((preset, index) => {
+                  const active =
+                    index === 0
+                      ? cashSelection.kind === 'exact'
+                      : cashSelection.kind === 'preset' &&
+                        cashSelection.amountIdr === preset.amountIdr;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() =>
+                        setCashSelection(
+                          index === 0
+                            ? { kind: 'exact' }
+                            : { kind: 'preset', amountIdr: preset.amountIdr }
+                        )
+                      }
+                      className={`truncate rounded-lg border px-1 py-1.5 text-[11px] font-bold transition ${
+                        index === 3 ? 'hidden 2xl:block' : ''
+                      } ${
+                        active
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                          : 'border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+                <IdrInput
+                  aria-label="Other cash amount"
+                  placeholder="Other cash"
+                  value={cashSelection.kind === 'other' ? cashSelection.amountIdr : null}
+                  onValueChange={(v) =>
+                    setCashSelection(v && v > 0 ? { kind: 'other', amountIdr: v } : { kind: 'exact' })
+                  }
+                  className={`min-w-0 bg-slate-950 ${
+                    cashSelection.kind === 'other' ? 'border-amber-400' : ''
+                  }`}
+                  inputClassName="py-1.5 text-[11px]"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Primary Charge Button */}
+          <button
+            type="button"
+            disabled={!canCharge}
+            onClick={requestCheckout}
+            className="sticky bottom-0 z-10 flex min-h-[48px] w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-indigo-600 px-4 py-2.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-500/20 transition hover:from-emerald-500 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
+          >
+            {checkoutBusy
+              ? 'Processing...'
+              : !selectedParticipant
+                ? 'Scan or Select Buyer to Charge'
+                : cartTotal === 0
+                  ? 'Add Items to Charge'
+                  : isCashShort
+                    ? 'Cash received is short'
+                    : `Charge ${formatIdr(cartTotal)} • ${tenderMethod === 'cash' ? 'Cash' : 'QRIS'}`}
+          </button>
+        </section>
+      </div>
+
+      {/* Live Booth Order Feed (with PIN-Protected Voids) - below the terminal */}
+      <div className="mt-6 rounded-2xl border border-slate-800 bg-slate-900/90 p-5 shadow-xl">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-bold uppercase tracking-wider text-slate-300">
+            Booth Live Order Feed ({boothTransactions.length - boothVoidedCount} orders
+            {boothVoidedCount > 0 ? ` · ${boothVoidedCount} voided` : ''})
+          </h3>
+          <span className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+            <Lock className="h-3 w-3" />
+            Voids require Organizer PIN
+          </span>
+        </div>
+
+        <div className="mt-3 max-h-80 space-y-2 overflow-y-auto pr-1">
+          {boothTransactions.length === 0 ? (
+            <p className="py-6 text-center text-xs text-slate-500">
+              No orders recorded at this booth yet.
+            </p>
+          ) : (
+            boothTransactions.slice(0, 20).map((tx) => {
+              const part = eventParticipants.find((p) => p.id === tx.participant_id);
+              const buyerLabel = part
+                ? userNameMap.get(part.user_id) ?? part.qr_code
+                : 'Buyer';
+              const isVoided = tx.status === 'voided';
+
+              return (
+                <div
+                  key={tx.id}
+                  className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+                    isVoided
+                      ? 'border-slate-800/60 bg-slate-950/30 opacity-55'
+                      : 'border-slate-800 bg-slate-950/75'
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span
+                        className={`font-bold ${
+                          isVoided ? 'line-through text-slate-400' : 'text-white'
+                        }`}
+                      >
+                        {buyerLabel}
+                      </span>
+                      {part && (
+                        <span className="font-mono text-[10px] text-slate-400">
+                          {part.qr_code}
+                        </span>
+                      )}
+                      {tx.multiplier_applied > 1 && !isVoided && (
+                        <span className="rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-300">
+                          {tx.multiplier_applied}x
+                        </span>
+                      )}
+                      {tx.hit_hidden_bounty && !isVoided && (
+                        <span className="rounded bg-violet-500/20 px-1.5 py-0.5 text-[10px] font-bold text-violet-300">
+                          Bounty
+                        </span>
+                      )}
+                      {tx.is_flagged && (
+                        <span
+                          className="inline-flex items-center gap-0.5 rounded bg-rose-500/20 px-1.5 py-0.5 text-[10px] font-bold text-rose-300"
+                          title={tx.flag_reason ?? 'Flagged anomaly'}
+                        >
+                          <ShieldAlert className="h-3 w-3" />
+                          Flagged
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-400">
+                      {formatEventClock(tx.created_at)} {EVENT_TIME_ZONE_LABEL}
+                      {isVoided && ' • VOIDED'}
+                    </p>
+                    <TransactionItemsList
+                      items={tx.items}
+                      voided={isVoided}
+                      className="mt-1"
+                    />
+                  </div>
+
+                  <div className="flex items-center gap-2.5 shrink-0">
+                    <span
+                      className={`font-mono text-sm font-extrabold ${
+                        isVoided ? 'line-through text-slate-500' : 'text-emerald-300'
+                      }`}
+                    >
+                      {formatIdr(tx.actual_amount_idr)}
+                    </span>
+
+                    {!isVoided && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVoidTargetTx(tx);
+                          setVoidPinInput('');
+                          setVoidError(null);
+                        }}
+                        className="inline-flex items-center gap-1 rounded-lg border border-rose-500/35 bg-rose-500/10 px-2 py-1 text-[11px] font-semibold text-rose-300 hover:bg-rose-500/25"
+                      >
+                        <RotateCcw className="h-3 w-3" />
+                        Void
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Charge confirmation: "Awaiting QRIS Payment" or cash high-value check */}
+      {confirmStep && selectedParticipant && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="charge-confirm-title"
+        >
+          <div
+            className={`w-full max-w-sm rounded-2xl border bg-slate-900 p-5 shadow-2xl ${
+              confirmStep === 'qris' ? 'border-sky-400/50' : 'border-amber-400/50'
+            }`}
+          >
+            <div
+              className={`flex items-center gap-2 ${
+                confirmStep === 'qris' ? 'text-sky-300' : 'text-amber-300'
+              }`}
+            >
+              {confirmStep === 'qris' ? (
+                <Smartphone className="h-5 w-5" />
+              ) : (
+                <AlertTriangle className="h-5 w-5" />
+              )}
+              <h3 id="charge-confirm-title" className="flex-1 text-base font-bold text-white">
+                {confirmStep === 'qris' ? 'Awaiting QRIS Payment' : 'Confirm Large Charge'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setConfirmStep(null)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
+                aria-label="Back to cart"
+                title="Back to cart (Esc)"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <p className="mt-1.5 text-xs text-slate-300">
+              {confirmStep === 'qris' ? (
+                <>
+                  Ask <strong>{selectedParticipantUsername}</strong> to scan and pay the exact
+                  amount. Confirm only after the payment shows as received.
+                </>
+              ) : (
+                <>
+                  This sale is at or above {formatIdr(HIGH_VALUE_CONFIRM_IDR)}. Check the cart with{' '}
+                  <strong>{selectedParticipantUsername}</strong> before charging.
+                </>
+              )}
+            </p>
+
+            <p
+              className={`mt-3 text-center font-mono text-3xl font-extrabold ${
+                confirmStep === 'qris' ? 'text-sky-200' : 'text-amber-300'
+              }`}
+            >
+              {formatIdr(cartTotal)}
+            </p>
+
+            {confirmStep === 'qris' &&
+              (qrisImageUrl ? (
+                <img
+                  src={qrisImageUrl}
+                  alt={`${booth.brand_name} QRIS code`}
+                  className="mx-auto mt-3 max-h-56 rounded-xl bg-white p-2"
+                />
+              ) : (
+                <p className="mt-2 text-center text-[11px] text-slate-500">
+                  Show your QRIS standee. Add a QRIS image in Booth Setup to display it here.
+                </p>
+              ))}
+
+            <ul className="mt-3 max-h-36 space-y-0.5 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 text-[11px] text-slate-300">
+              {cart.map((line) => (
+                <li key={cartLineKey(line)} className="flex items-baseline justify-between gap-3">
+                  <span className="min-w-0 truncate">
+                    <span className="font-semibold">{line.quantity}&times;</span> {line.item_name}
+                  </span>
+                  <span className="shrink-0 font-mono">
+                    {formatIdr(line.unit_price_idr * line.quantity)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            {confirmStep === 'qris' && requiresHighValueConfirmation(cartTotal) && (
+              <p className="mt-2 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200">
+                Large sale (≥ {formatIdr(HIGH_VALUE_CONFIRM_IDR)}): double-check the amount received.
+              </p>
+            )}
+            {anomalyLabels.length > 0 && (
+              <p className="mt-2 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200">
+                Will be flagged for organizer review: {anomalyLabels.join(' · ')}
+              </p>
+            )}
+
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
+              {/* Back keeps the current tender (e.g. to add a forgotten item). */}
+              <button
+                type="button"
+                onClick={() => setConfirmStep(null)}
+                className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+              >
+                Back to Cart
+              </button>
+              {confirmStep === 'qris' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setTenderMethod('cash');
+                    setCashSelection({ kind: 'exact' });
+                    setConfirmStep(null);
+                  }}
+                  className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 px-3.5 py-2 text-xs font-semibold text-amber-200 hover:bg-amber-500/10"
+                >
+                  <Banknote className="h-3.5 w-3.5" />
+                  Switch to Cash
+                </button>
+              )}
+              <button
+                type="button"
+                autoFocus
+                disabled={checkoutBusy}
+                onClick={() => void handleCompleteCheckout()}
+                className={`rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-60 ${
+                  confirmStep === 'qris'
+                    ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
+                    : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                }`}
+              >
+                {confirmStep === 'qris' ? 'Confirm QRIS Paid' : `Charge ${formatIdr(cartTotal)}`}
+              </button>
             </div>
           </div>
         </div>
-      </div>
+      )}
 
       {/* Hourly Hidden Bounty Celebratory Alert Modal */}
       {hiddenBountyAlert && (

@@ -1,5 +1,12 @@
 // ============================================================================
-// DEMO MODE STORAGE MIGRATION (mirrors backend migration 001)
+// DEMO MODE STORAGE MIGRATIONS (mirror backend migrations 001 and 002)
+//
+// loadLocalDataset() runs them in order: 001 (Phase 1 booths) then 002
+// (Phase 2 roles). Each detects its own legacy shape and is a no-op otherwise.
+// ============================================================================
+
+// ----------------------------------------------------------------------------
+// 001 - PHASE 1 BOOTH MODEL
 //
 // Older saved Demo Mode datasets (localStorage) used per-event `tenants` rows,
 // `transactions.tenant_id` + `item_summary` JSON, and brand fields on users.
@@ -15,11 +22,15 @@ import type {
   Tenant,
   TenantEvent,
   TenantItem,
+  TicketUid,
   Transaction,
   TransactionItem,
-  User,
+  UserRecord,
+  UserRoleAssignment,
+  UserTypeCode,
 } from '../types/types';
 import { CUSTOM_AMOUNT_ITEM_NAME, withTotalBuyers } from './ledgerEngine';
+import { buildSystemUserTypes } from './roles';
 
 interface LegacyBoothRow {
   id: string;
@@ -59,10 +70,25 @@ type LegacyStamp = Omit<Stamp, 'tenant_event_id'> & {
   tenant_event_id?: string | null;
 };
 
-type LegacyUser = User & { merchant_brand_name?: string | null; merchant_bio?: string | null };
+/** A pre-Phase-2 user row: role booleans instead of user_role_assignments. */
+export type Phase1UserRow = UserRecord & { is_merchant?: boolean; is_admin?: boolean };
+
+type LegacyUser = Phase1UserRow & {
+  merchant_brand_name?: string | null;
+  merchant_bio?: string | null;
+};
+
+/** Phase 1 dataset shape (output of migration 001, input of migration 002). */
+export type Phase1Dataset = Omit<
+  DemoSeedDataset,
+  'users' | 'user_types' | 'user_role_assignments' | 'ticket_uids'
+> & {
+  users: Phase1UserRow[];
+  ticket_uids: Array<Omit<TicketUid, 'role_type'> & { role_type: string }>;
+};
 
 type LooseDataset = Omit<
-  DemoSeedDataset,
+  Phase1Dataset,
   'tenants' | 'tenant_events' | 'transactions' | 'stamps' | 'users'
 > & {
   tenants?: unknown[];
@@ -92,7 +118,7 @@ function toWholeNumber(value: unknown): number | null {
 export function migrateLegacyDemoDataset(
   raw: unknown,
   createId: () => string
-): DemoSeedDataset {
+): Phase1Dataset {
   const ds = raw as LooseDataset;
   const legacyBooths = (ds.tenants ?? []) as LegacyBoothRow[];
 
@@ -232,7 +258,7 @@ export function migrateLegacyDemoDataset(
     return { ...tx, tenant_event_id: tenantEventId, items: lines };
   });
 
-  const users: User[] = ds.users.map(
+  const users: Phase1UserRow[] = ds.users.map(
     ({ merchant_brand_name: _brand, merchant_bio: _bio, ...user }) => user
   );
 
@@ -247,5 +273,84 @@ export function migrateLegacyDemoDataset(
     stamps,
     transactions,
     event_chat_messages: ds.event_chat_messages ?? [],
+  };
+}
+
+// ----------------------------------------------------------------------------
+// 002 - PHASE 2 ROLE MODEL
+//
+//   users.is_merchant / is_admin -> user_role_assignments (merchant / organizer)
+//   every user                   -> global 'buyer' assignment
+//   ticket_uids.role_type        -> user_types.code ('seller' -> 'merchant', ...)
+// ----------------------------------------------------------------------------
+
+/** Same legacy spellings migration 002 maps (lower-cased, trimmed). */
+const LEGACY_TICKET_ROLE_MAP: Readonly<Record<string, UserTypeCode>> = {
+  buyer: 'buyer',
+  attendee: 'buyer',
+  visitor: 'buyer',
+  guest: 'buyer',
+  merchant: 'merchant',
+  seller: 'merchant',
+  vendor: 'merchant',
+  booth: 'merchant',
+  tenant: 'merchant',
+  organizer: 'organizer',
+  organiser: 'organizer',
+  admin: 'organizer',
+  staff: 'staff',
+  crew: 'staff',
+};
+
+/** Maps a legacy ticket role spelling to a user type code, or null if unknown. */
+export function normalizeTicketRole(value: unknown): UserTypeCode | null {
+  if (typeof value !== 'string') return null;
+  return LEGACY_TICKET_ROLE_MAP[value.trim().toLowerCase()] ?? null;
+}
+
+/** True for datasets saved before Phase 2 (no user_role_assignments table). */
+export function isPrePhase2DemoDataset(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const ds = raw as Partial<DemoSeedDataset>;
+  return Array.isArray(ds.users) && !Array.isArray(ds.user_role_assignments);
+}
+
+export function migratePhase2DemoDataset(
+  raw: Phase1Dataset,
+  createId: () => string,
+  nowIso: string = new Date().toISOString()
+): DemoSeedDataset {
+  const assignments: UserRoleAssignment[] = [];
+  const grant = (user: Phase1UserRow, code: UserTypeCode) =>
+    assignments.push({
+      id: createId(),
+      user_id: user.id,
+      user_type_code: code,
+      event_id: null,
+      granted_by_user_id: null,
+      created_at: user.created_at,
+    });
+
+  const users: UserRecord[] = raw.users.map(({ is_merchant, is_admin, ...user }) => {
+    grant(user, 'buyer');
+    if (is_merchant) grant(user, 'merchant');
+    if (is_admin) grant(user, 'organizer');
+    // Demo Mode never had the CHECK constraint; never keep an unbacked merchant view.
+    return is_merchant ? user : { ...user, active_view_mode: 'buyer' };
+  });
+
+  // Unknown spellings cannot abort a browser load like they abort migration
+  // 002, so they fall back to the least-privileged role instead.
+  const ticket_uids: TicketUid[] = raw.ticket_uids.map((t) => ({
+    ...t,
+    role_type: normalizeTicketRole(t.role_type) ?? 'buyer',
+  }));
+
+  return {
+    ...raw,
+    users,
+    ticket_uids,
+    user_types: buildSystemUserTypes(nowIso),
+    user_role_assignments: assignments,
   };
 }

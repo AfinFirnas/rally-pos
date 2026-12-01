@@ -4,6 +4,9 @@
 
 export type ViewMode = 'buyer' | 'merchant';
 export type EventStatus = 'draft' | 'active' | 'archived';
+/** user_types.code. The four system types; the backend also allows custom codes. */
+export type UserTypeCode = 'buyer' | 'merchant' | 'organizer' | 'staff';
+/** Ticket codes an organizer can create (stored tickets may reference any UserTypeCode). */
 export type TicketRoleType = 'buyer' | 'merchant';
 export type StampType = 'checkin' | 'booth';
 export type TransactionStatus = 'completed' | 'voided';
@@ -17,13 +20,37 @@ export const DEFAULT_MEETUP_LOCATIONS = [
   'Food Court',
 ] as const;
 
-export interface User {
+/** Role catalog row (public.user_types). */
+export interface UserType {
+  code: UserTypeCode;
+  display_name: string;
+  description: string;
+  is_system: boolean;
+  created_at: string;
+}
+
+/** public.user_role_assignments: event_id null = global role, set = that event only. */
+export interface UserRoleAssignment {
+  id: string;
+  user_id: string;
+  user_type_code: UserTypeCode;
+  event_id: string | null;
+  granted_by_user_id: string | null;
+  created_at: string;
+}
+
+/** An event-scoped role as exposed on User (e.g. staff for one event). */
+export interface EventRole {
+  event_id: string;
+  role: UserTypeCode;
+}
+
+/** A public.users row as stored (Demo Mode dataset). Roles live in user_role_assignments. */
+export interface UserRecord {
   id: string;
   email: string;
   username: string;
   password_hash: string;
-  is_merchant: boolean;
-  is_admin: boolean;
   active_view_mode: ViewMode;
   lifetime_actual_spent_idr: number;
   lifetime_sales_idr: number;
@@ -31,6 +58,18 @@ export interface User {
   earned_badges: string[];
   created_at: string;
   updated_at: string;
+}
+
+/**
+ * A user as returned by the API: the row plus roles read from
+ * user_role_assignments. Use lib/roles.ts (isMerchant, isOrganizer, hasRole)
+ * for permission checks instead of reading these arrays directly.
+ */
+export interface User extends UserRecord {
+  /** Global roles (assignments with event_id null), e.g. ['buyer', 'merchant']. */
+  roles: UserTypeCode[];
+  /** Event-scoped roles. */
+  event_roles: EventRole[];
 }
 
 export interface Event {
@@ -56,7 +95,7 @@ export interface TicketUid {
   id: string;
   event_id: string;
   uid_code: string;
-  role_type: TicketRoleType;
+  role_type: UserTypeCode;
   claimed_by_user_id: string | null;
   claimed_at: string | null;
   created_at: string;
@@ -194,8 +233,11 @@ export interface EventChatMessage {
   created_at: string;
 }
 
+/** Demo Mode storage shape: mirrors the database tables one-to-one. */
 export interface DemoSeedDataset {
-  users: User[];
+  users: UserRecord[];
+  user_types: UserType[];
+  user_role_assignments: UserRoleAssignment[];
   events: Event[];
   ticket_uids: TicketUid[];
   event_participants: EventParticipant[];
@@ -206,6 +248,18 @@ export interface DemoSeedDataset {
   transactions: Transaction[];
   event_chat_messages: EventChatMessage[];
 }
+
+/**
+ * What the UI works with (AppContext.dataset): the same collections, but users
+ * carry their roles exactly as the API returns them. Role tables stay private
+ * to the Demo Mode store (services/apiClient.ts).
+ */
+export type ClientDataset = Omit<
+  DemoSeedDataset,
+  'users' | 'user_types' | 'user_role_assignments'
+> & {
+  users: User[];
+};
 
 // ============================================================================
 // PUBLIC LEADERBOARD PROJECTION (PRIVACY-SAFE: NO actual_spent_idr)

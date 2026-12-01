@@ -9,6 +9,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg import Connection
 
 from ..database import get_db
+from ..roles import BUYER, attach_roles_one, grant_role, is_merchant
 from ..schemas import (
     AuthResponse,
     DemoAuthRequest,
@@ -48,7 +49,7 @@ def login(
             "SELECT * FROM public.users WHERE LOWER(email) = %s LIMIT 1",
             (normalized_email,),
         )
-        user = cur.fetchone()
+        user = attach_roles_one(cur, cur.fetchone())
 
     if not user:
         raise HTTPException(
@@ -101,17 +102,18 @@ def register(
             cur.execute(
                 """
                 INSERT INTO public.users (
-                    id, email, username, password_hash,
-                    is_merchant, is_admin, active_view_mode,
+                    id, email, username, password_hash, active_view_mode,
                     lifetime_actual_spent_idr, lifetime_sales_idr,
                     events_count, earned_badges, created_at, updated_at
                 )
-                VALUES (%s, %s, %s, %s, FALSE, FALSE, 'buyer', 0, 0, 0, '{}'::TEXT[], %s, %s)
+                VALUES (%s, %s, %s, %s, 'buyer', 0, 0, 0, '{}'::TEXT[], %s, %s)
                 RETURNING *
                 """,
                 (new_id, normalized_email, clean_username, hash_password(payload.password), now, now),
             )
-            user = cur.fetchone()
+            created = cur.fetchone()
+            grant_role(cur, user_id=new_id, role=BUYER)
+            user = attach_roles_one(cur, created)
 
     token = create_access_token(user)
     return AuthResponse(token=token, user=UserOut.model_validate(user))
@@ -135,18 +137,18 @@ def login_demo(
                     cur.execute(
                         """
                         INSERT INTO public.users (
-                            id, email, username, password_hash,
-                            is_merchant, is_admin, active_view_mode,
+                            id, email, username, password_hash, active_view_mode,
                             lifetime_actual_spent_idr, lifetime_sales_idr,
                             events_count, earned_badges, created_at, updated_at
                         )
                         VALUES (%s, 'demo.explorer@rallypos.id', 'DemoExplorer', 'DEMO_HASH_EXPLORER',
-                                FALSE, FALSE, 'buyer', 0, 0, 0, '{}'::TEXT[], %s, %s)
+                                'buyer', 0, 0, 0, '{}'::TEXT[], %s, %s)
                         RETURNING *
                         """,
                         (new_id, now, now),
                     )
                     user = cur.fetchone()
+                    grant_role(cur, user_id=new_id, role=BUYER)
             else:
                 target_id = DEMO_PRESET_USER_IDS[payload.preset]
                 cur.execute("SELECT * FROM public.users WHERE id = %s LIMIT 1", (target_id,))
@@ -156,6 +158,7 @@ def login_demo(
                         status_code=status.HTTP_404_NOT_FOUND,
                         detail="Demo account could not be found. Run seed.sql first.",
                     )
+            user = attach_roles_one(cur, user)
 
     token = create_access_token(user)
     return AuthResponse(token=token, user=UserOut.model_validate(user))
@@ -181,7 +184,7 @@ def switch_view_mode(
     current_user: dict[str, Any] = Depends(get_current_user),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> UserEnvelope:
-    if payload.active_view_mode == "merchant" and not current_user.get("is_merchant"):
+    if payload.active_view_mode == "merchant" and not is_merchant(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Unlock a merchant booth first.",
@@ -198,6 +201,6 @@ def switch_view_mode(
                 """,
                 (payload.active_view_mode, current_user["id"]),
             )
-            updated = cur.fetchone()
+            updated = attach_roles_one(cur, cur.fetchone())
 
     return UserEnvelope(user=UserOut.model_validate(updated))

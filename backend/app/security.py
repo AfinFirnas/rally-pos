@@ -13,6 +13,7 @@ from psycopg import Connection
 
 from .config import settings
 from .database import get_db
+from .roles import attach_roles_one, is_merchant, is_organizer
 
 _bearer_scheme = HTTPBearer(auto_error=False)
 _REVOKED_TOKENS: set[str] = set()
@@ -63,8 +64,8 @@ def create_access_token(user: dict[str, Any]) -> str:
     payload = {
         "sub": str(user["id"]),
         "email": user["email"],
-        "is_merchant": bool(user["is_merchant"]),
-        "is_admin": bool(user["is_admin"]),
+        # Informational only: every request re-reads roles from the database.
+        "roles": list(user.get("roles") or []),
         "jti": secrets.token_hex(12),
         "iat": int(now.timestamp()),
         "exp": int((now + timedelta(minutes=settings.jwt_expire_minutes)).timestamp()),
@@ -109,7 +110,7 @@ def revoke_token(token: str) -> None:
 def _fetch_user_by_id(conn: Connection[dict[str, Any]], user_id: str) -> dict[str, Any] | None:
     with conn.cursor() as cur:
         cur.execute("SELECT * FROM public.users WHERE id = %s", (user_id,))
-        return cur.fetchone()
+        return attach_roles_one(cur, cur.fetchone())
 
 
 def get_optional_current_user(
@@ -157,7 +158,7 @@ def require_attendee(user: dict[str, Any] = Depends(get_current_user)) -> dict[s
 
 def require_booth(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
     """Authenticated merchant / booth operator or organizer."""
-    if not user.get("is_merchant") and not user.get("is_admin"):
+    if not is_merchant(user) and not is_organizer(user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Merchant booth access required. Unlock a booth first.",
@@ -166,8 +167,8 @@ def require_booth(user: dict[str, Any] = Depends(get_current_user)) -> dict[str,
 
 
 def require_organizer(user: dict[str, Any] = Depends(get_current_user)) -> dict[str, Any]:
-    """Authenticated event organizer / admin."""
-    if not user.get("is_admin"):
+    """Authenticated event organizer (global 'organizer' role)."""
+    if not is_organizer(user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Organizer permissions required for this operation.",

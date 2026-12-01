@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg import Connection, errors as pg_errors
 
 from ..database import get_db
+from ..roles import is_organizer
 from ..schemas import (
     BoothAnalyticsResponse,
     BoothEnvelope,
@@ -38,7 +39,7 @@ tenants_router = APIRouter(prefix="/api/tenants", tags=["tenants"])
 
 
 def _assert_owner(owner_user_id: Any, current_user: dict[str, Any], message: str) -> None:
-    if not current_user.get("is_admin") and str(owner_user_id) != str(current_user["id"]):
+    if not is_organizer(current_user) and str(owner_user_id) != str(current_user["id"]):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=message)
 
 

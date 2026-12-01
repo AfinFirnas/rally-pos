@@ -32,6 +32,7 @@ import { EventsDirectoryPage } from './pages/EventsDirectoryPage';
 import { EventHubPage } from './pages/EventHubPage';
 import { AdminCommandPage } from './pages/AdminCommandPage';
 import { formatIdr } from './lib/ledgerEngine';
+import { isMerchant, isOrganizer } from './lib/roles';
 
 // ============================================================================
 // OFFLINE SYNC STATUS INDICATOR
@@ -180,7 +181,7 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                   <UserIcon className="h-4 w-4" />
                   Profile
                 </NavLink>
-                {currentUser.is_admin && (
+                {isOrganizer(currentUser) && (
                   <NavLink
                     to="/admin"
                     className={({ isActive }) =>
@@ -207,7 +208,7 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             {currentUser ? (
               <>
                 {/* Only show Buyer | Booth switcher after user has unlocked a booth */}
-                {currentUser.is_merchant && (
+                {isMerchant(currentUser) && (
                   <div
                     className="inline-flex items-center rounded-xl border border-slate-700/80 bg-slate-900 p-0.5"
                     role="group"
@@ -308,7 +309,7 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             >
               Profile
             </NavLink>
-            {currentUser.is_admin && (
+            {isOrganizer(currentUser) && (
               <NavLink
                 to="/admin"
                 className={({ isActive }) =>
@@ -434,7 +435,7 @@ const RequireAuth: React.FC<{
   if (!currentUser) {
     return <Navigate to="/auth" replace />;
   }
-  if (requireAdmin && !currentUser.is_admin) {
+  if (requireAdmin && !isOrganizer(currentUser)) {
     return <Navigate to="/events" replace />;
   }
   return children;

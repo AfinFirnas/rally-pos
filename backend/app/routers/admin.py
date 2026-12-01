@@ -31,6 +31,7 @@ from ..schemas import (
     UpdateEventStatusResponse,
     EventChatMessageOut,
 )
+from ..roles import organizer_owned_booth_ids
 from ..security import require_organizer
 from ..tenant_stats import attach_total_buyers, attach_total_buyers_one, attach_transaction_items_one
 
@@ -269,6 +270,9 @@ def activate_cold_bounty(
             if not cur.fetchone():
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
 
+            excluded = organizer_owned_booth_ids(cur, event_id)
+            target_ids = [i for i in payload.tenant_event_ids if str(i) not in excluded]
+
             cur.execute(
                 """
                 UPDATE public.tenant_events
@@ -279,7 +283,7 @@ def activate_cold_bounty(
                 WHERE event_id = %s AND id = ANY(%s::UUID[])
                 RETURNING *
                 """,
-                (expires_at, payload.multiplier, now, event_id, payload.tenant_event_ids),
+                (expires_at, payload.multiplier, now, event_id, target_ids),
             )
             updated_booths = attach_total_buyers(cur, cur.fetchall())
             if not updated_booths:
@@ -366,6 +370,14 @@ def toggle_hidden_bounty(
 ) -> TenantEventEnvelope:
     with conn.transaction():
         with conn.cursor() as cur:
+            if payload.is_hidden_bounty:
+                cur.execute("SELECT event_id FROM public.tenant_events WHERE id = %s", (tenant_event_id,))
+                row = cur.fetchone()
+                if row and tenant_event_id in organizer_owned_booth_ids(cur, row["event_id"]):
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Organizer booths cannot hold a hidden bounty.",
+                    )
             cur.execute(
                 """
                 UPDATE public.tenant_events
@@ -394,8 +406,9 @@ def rotate_hidden_bounties(
     now = datetime.now(timezone.utc)
     with conn.transaction():
         with conn.cursor() as cur:
+            excluded = organizer_owned_booth_ids(cur, event_id)
             cur.execute("SELECT id FROM public.tenant_events WHERE event_id = %s", (event_id,))
-            booth_ids = [str(row["id"]) for row in cur.fetchall()]
+            booth_ids = [str(row["id"]) for row in cur.fetchall() if str(row["id"]) not in excluded]
             if not booth_ids:
                 return TenantEventsListResponse(tenant_events=[])
 

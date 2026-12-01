@@ -1,11 +1,18 @@
 -- ============================================================================
--- RallyPOS Standalone PostgreSQL 16+ Schema (Phase 1 normalized model)
+-- RallyPOS Standalone PostgreSQL 16+ Schema (Phase 2 normalized model)
 -- Tables, Constraints, Partial Unique Indexes & Triggers
 --
 -- FRESH INSTALLS ONLY. This file describes the current schema for an empty
 -- database. Databases created from the pre-Phase-1 schema must be upgraded with
--- sql/migrations/001_phase1_tenant_events_and_tx_items.sql instead
+-- sql/migrations/001_phase1_tenant_events_and_tx_items.sql and then
+-- sql/migrations/002_phase2_user_types_and_roles.sql instead
 -- (re-running this file does NOT reshape existing tables).
+--
+-- Role model (Phase 2):
+--   user_types            catalog of role codes (buyer, merchant, organizer, staff)
+--   user_role_assignments who holds which role, globally (event_id NULL) or for
+--                         one event (event_id set, e.g. event staff)
+--   ticket_uids.role_type references user_types.code
 --
 -- Booth model:
 --   tenants            global, persistent merchant brand (owned by a user)
@@ -25,8 +32,7 @@ CREATE TABLE IF NOT EXISTS public.users (
     email TEXT NOT NULL UNIQUE,
     username TEXT NOT NULL UNIQUE,
     password_hash TEXT NOT NULL,
-    is_merchant BOOLEAN NOT NULL DEFAULT FALSE,
-    is_admin BOOLEAN NOT NULL DEFAULT FALSE,
+    -- 'merchant' requires a global merchant role (trg_users_merchant_view_mode).
     active_view_mode TEXT NOT NULL DEFAULT 'buyer'
         CHECK (active_view_mode IN ('buyer', 'merchant')),
     lifetime_actual_spent_idr BIGINT NOT NULL DEFAULT 0
@@ -37,13 +43,32 @@ CREATE TABLE IF NOT EXISTS public.users (
         CHECK (events_count >= 0),
     earned_badges TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_merchant_mode_requires_merchant
-        CHECK (active_view_mode = 'buyer' OR is_merchant = TRUE)
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_users_email_lower ON public.users (LOWER(email));
 CREATE INDEX IF NOT EXISTS idx_users_username_lower ON public.users (LOWER(username));
+
+-- ----------------------------------------------------------------------------
+-- 1b. USER TYPES (Role Catalog)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.user_types (
+    code TEXT PRIMARY KEY
+        CHECK (code ~ '^[a-z][a-z0-9_]*$'),
+    display_name TEXT NOT NULL
+        CHECK (char_length(btrim(display_name)) > 0),
+    description TEXT NOT NULL DEFAULT '',
+    -- System types are referenced by application code and must not be removed.
+    is_system BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.user_types (code, display_name, description, is_system) VALUES
+    ('buyer', 'Buyer', 'Event attendee: collects stamps and buys from booths.', TRUE),
+    ('merchant', 'Merchant', 'Booth operator: runs a brand and its POS terminal.', TRUE),
+    ('organizer', 'Organizer', 'Event organizer: full Command Center access.', TRUE),
+    ('staff', 'Staff', 'Event crew: scoped to the events they are assigned to.', TRUE)
+ON CONFLICT (code) DO NOTHING;
 
 -- ----------------------------------------------------------------------------
 -- 2. EVENTS
@@ -94,17 +119,45 @@ ALTER TABLE public.events
 CREATE INDEX IF NOT EXISTS idx_events_status ON public.events (status, started_at DESC);
 
 -- ----------------------------------------------------------------------------
+-- 2b. USER ROLE ASSIGNMENTS (Global or Event-Scoped)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.user_role_assignments (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
+    user_type_code TEXT NOT NULL REFERENCES public.user_types (code) ON DELETE RESTRICT,
+    -- NULL = global role; set = role scoped to one event (e.g. event staff).
+    event_id UUID REFERENCES public.events (id) ON DELETE CASCADE,
+    granted_by_user_id UUID REFERENCES public.users (id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- A plain UNIQUE (user_id, user_type_code, event_id) would allow duplicate
+-- global rows because NULLs never compare equal, hence two partial indexes.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_role_assignments_global
+    ON public.user_role_assignments (user_id, user_type_code)
+    WHERE event_id IS NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_user_role_assignments_event
+    ON public.user_role_assignments (user_id, user_type_code, event_id)
+    WHERE event_id IS NOT NULL;
+CREATE INDEX IF NOT EXISTS idx_user_role_assignments_type
+    ON public.user_role_assignments (user_type_code, event_id);
+CREATE INDEX IF NOT EXISTS idx_user_role_assignments_event
+    ON public.user_role_assignments (event_id)
+    WHERE event_id IS NOT NULL;
+
+-- ----------------------------------------------------------------------------
 -- 3. EVENT TICKET CODES (Single-Claim)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.ticket_uids (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     event_id UUID NOT NULL REFERENCES public.events (id) ON DELETE CASCADE,
     uid_code TEXT NOT NULL UNIQUE,
-    role_type TEXT NOT NULL
-        CHECK (role_type IN ('buyer', 'merchant')),
+    role_type TEXT NOT NULL,
     claimed_by_user_id UUID REFERENCES public.users (id) ON DELETE SET NULL,
     claimed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT ticket_uids_role_type_fkey
+        FOREIGN KEY (role_type) REFERENCES public.user_types (code) ON DELETE RESTRICT,
     CONSTRAINT chk_ticket_claim_pair
         CHECK (
             (claimed_by_user_id IS NULL AND claimed_at IS NULL)
@@ -400,6 +453,41 @@ DROP TRIGGER IF EXISTS trg_tenant_events_updated_at ON public.tenant_events;
 CREATE TRIGGER trg_tenant_events_updated_at
     BEFORE UPDATE ON public.tenant_events
     FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+-- ----------------------------------------------------------------------------
+-- MERCHANT VIEW MODE REQUIRES A GLOBAL MERCHANT ROLE
+-- Replaces the pre-Phase-2 CHECK (active_view_mode = 'buyer' OR is_merchant).
+-- Deferred to COMMIT so a user row and its role grant can be written in either
+-- order inside one transaction (seed.sql inserts users before their roles).
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.enforce_merchant_view_mode()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF EXISTS (
+        SELECT 1 FROM public.users u
+        WHERE u.id = NEW.id
+          AND u.active_view_mode = 'merchant'
+          AND NOT EXISTS (
+              SELECT 1 FROM public.user_role_assignments ura
+              WHERE ura.user_id = u.id
+                AND ura.user_type_code = 'merchant'
+                AND ura.event_id IS NULL
+          )
+    ) THEN
+        RAISE EXCEPTION 'User % cannot use merchant view mode without the merchant role', NEW.id
+            USING ERRCODE = 'check_violation';
+    END IF;
+    RETURN NULL;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_users_merchant_view_mode ON public.users;
+CREATE CONSTRAINT TRIGGER trg_users_merchant_view_mode
+    AFTER INSERT OR UPDATE OF active_view_mode ON public.users
+    DEFERRABLE INITIALLY DEFERRED
+    FOR EACH ROW EXECUTE FUNCTION public.enforce_merchant_view_mode();
 
 -- ----------------------------------------------------------------------------
 -- TRANSACTION ITEMS ARE IMMUTABLE RECEIPT SNAPSHOTS

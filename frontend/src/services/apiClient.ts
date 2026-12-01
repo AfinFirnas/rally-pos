@@ -10,13 +10,31 @@ import {
   generateCryptographicQrCode,
   withTotalBuyers,
 } from '../lib/ledgerEngine';
-import { buildBoothMap, findUserBrands, upsertById } from '../lib/booths';
-import { isLegacyDemoDataset, migrateLegacyDemoDataset } from '../lib/demoMigration';
+import { buildBoothMap, findUserBrands, isOrganizerOwnedBooth, upsertById } from '../lib/booths';
+import {
+  isLegacyDemoDataset,
+  isPrePhase2DemoDataset,
+  migrateLegacyDemoDataset,
+  migratePhase2DemoDataset,
+  type Phase1Dataset,
+} from '../lib/demoMigration';
+import {
+  BUYER,
+  grantRole,
+  isMerchant,
+  isOrganizer,
+  MERCHANT,
+  STAFF,
+  TICKET_CLAIMABLE_ROLES,
+  toApiUser,
+  toUserRecord,
+} from '../lib/roles';
 import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import type {
   ChatMessageType,
   ChatSenderRole,
   CheckoutItemInput,
+  ClientDataset,
   DemoSeedDataset,
   Event,
   EventChatMessage,
@@ -31,6 +49,8 @@ import type {
   Transaction,
   TransactionItem,
   User,
+  UserRecord,
+  UserTypeCode,
   ViewMode,
 } from '../types/types';
 
@@ -147,7 +167,7 @@ export interface CheckInRequest {
 
 export interface CheckInResponse {
   event: Event;
-  role_type: TicketRoleType;
+  role_type: UserTypeCode;
   participant: EventParticipant;
   tenant: Tenant | null;
   tenant_event: TenantEvent | null;
@@ -277,14 +297,21 @@ export function loadLocalDataset(): DemoSeedDataset {
     let migrated = false;
     if (isLegacyDemoDataset(parsed)) {
       // Pre-Phase-1 save (per-event tenants, item_summary): upgrade in place once.
-      parsed = migrateLegacyDemoDataset(parsed, createUuid);
+      parsed = migrateLegacyDemoDataset(parsed, createUuid) as unknown as DemoSeedDataset;
+      migrated = true;
+    }
+    if (isPrePhase2DemoDataset(parsed)) {
+      // Pre-Phase-2 save (users.is_merchant / is_admin): move to role assignments.
+      parsed = migratePhase2DemoDataset(parsed as unknown as Phase1Dataset, createUuid);
       migrated = true;
     }
     if (
       !Array.isArray(parsed.users) ||
       !Array.isArray(parsed.events) ||
       !Array.isArray(parsed.tenants) ||
-      !Array.isArray(parsed.tenant_events)
+      !Array.isArray(parsed.tenant_events) ||
+      !Array.isArray(parsed.user_types) ||
+      !Array.isArray(parsed.user_role_assignments)
     ) {
       const fresh = cloneSeedDataset();
       memoryDatasetCache = fresh;
@@ -318,6 +345,31 @@ export function saveLocalDataset(dataset: DemoSeedDataset): void {
   } catch {
     // Ignore storage quota exceptions
   }
+}
+
+/** The Demo Mode store as the UI sees it: users hydrated with their roles. */
+export function toClientDataset(dataset: DemoSeedDataset): ClientDataset {
+  const { user_types: _types, user_role_assignments: assignments, ...rest } = dataset;
+  return { ...rest, users: dataset.users.map((u) => toApiUser(u, assignments)) };
+}
+
+export function loadClientDataset(): ClientDataset {
+  return toClientDataset(loadLocalDataset());
+}
+
+/**
+ * Persist UI state to the Demo Mode store. Role tables are never taken from
+ * the UI: every role change goes through apiClient, so the stored
+ * user_types / user_role_assignments are always the source of truth.
+ */
+export function saveClientDataset(dataset: ClientDataset): void {
+  const stored = loadLocalDataset();
+  saveLocalDataset({
+    ...dataset,
+    users: dataset.users.map(toUserRecord),
+    user_types: stored.user_types,
+    user_role_assignments: stored.user_role_assignments,
+  });
 }
 
 function mutateLocalDataset<T>(mutator: (draft: DemoSeedDataset) => { next: DemoSeedDataset; result: T }): T {
@@ -377,6 +429,21 @@ function resolveCurrentLocalUserId(explicitUserId?: string): string {
     throw new Error('Authentication required. Please sign in first.');
   }
   return id;
+}
+
+/** Demo Mode equivalent of attach_roles(): a stored user row plus its roles. */
+function hydrateUser(ds: Pick<DemoSeedDataset, 'user_role_assignments'>, record: UserRecord): User {
+  return toApiUser(record, ds.user_role_assignments);
+}
+
+/** Organizer-owned booths of an event (never bounty targets; see backend roles.py). */
+function organizerBoothIds(ds: DemoSeedDataset, eventId: string): Set<string> {
+  const usersById = new Map(ds.users.map((u) => [u.id, hydrateUser(ds, u)]));
+  return new Set(
+    ds.tenant_events
+      .filter((te) => te.event_id === eventId && isOrganizerOwnedBooth(te, ds.tenants, usersById))
+      .map((te) => te.id)
+  );
 }
 
 function isNetworkFailure(err: unknown): boolean {
@@ -524,7 +591,7 @@ export const apiClient = {
         setLocalSessionUserId(matched.id);
         return {
           token: `local-jwt-${matched.id}`,
-          user: matched,
+          user: hydrateUser(dataset, matched),
         };
       }
     );
@@ -565,13 +632,11 @@ export const apiClient = {
             throw new Error('That username is already taken.');
           }
           const nowIso = new Date().toISOString();
-          const newUser: User = {
+          const newUser: UserRecord = {
             id: createUuid(),
             email: normalizedEmail,
             username: cleanUsername,
             password_hash: `DEMO_PW_${payload.password}`,
-            is_merchant: false,
-            is_admin: false,
             active_view_mode: 'buyer',
             lifetime_actual_spent_idr: 0,
             lifetime_sales_idr: 0,
@@ -581,9 +646,19 @@ export const apiClient = {
             updated_at: nowIso,
           };
           setLocalSessionUserId(newUser.id);
+          const next: DemoSeedDataset = {
+            ...prev,
+            users: [...prev.users, newUser],
+            user_role_assignments: grantRole(prev.user_role_assignments, {
+              userId: newUser.id,
+              role: BUYER,
+              createdAt: nowIso,
+              createId: createUuid,
+            }),
+          };
           return {
-            next: { ...prev, users: [...prev.users, newUser] },
-            result: { token: `local-jwt-${newUser.id}`, user: newUser },
+            next,
+            result: { token: `local-jwt-${newUser.id}`, user: hydrateUser(next, newUser) },
           };
         })
     );
@@ -612,19 +687,17 @@ export const apiClient = {
                 next: prev,
                 result: {
                   token: `local-jwt-${existingGuest.id}`,
-                  user: existingGuest,
+                  user: hydrateUser(prev, existingGuest),
                 },
               };
             }
 
             const nowIso = new Date().toISOString();
-            const freshDemoBuyer: User = {
+            const freshDemoBuyer: UserRecord = {
               id: createUuid(),
               email: 'demo.explorer@rallypos.id',
               username: 'DemoExplorer',
               password_hash: 'DEMO_HASH_EXPLORER',
-              is_merchant: false,
-              is_admin: false,
               active_view_mode: 'buyer',
               lifetime_actual_spent_idr: 0,
               lifetime_sales_idr: 0,
@@ -634,11 +707,21 @@ export const apiClient = {
               updated_at: nowIso,
             };
             setLocalSessionUserId(freshDemoBuyer.id);
+            const next: DemoSeedDataset = {
+              ...prev,
+              users: [...prev.users, freshDemoBuyer],
+              user_role_assignments: grantRole(prev.user_role_assignments, {
+                userId: freshDemoBuyer.id,
+                role: BUYER,
+                createdAt: nowIso,
+                createId: createUuid,
+              }),
+            };
             return {
-              next: { ...prev, users: [...prev.users, freshDemoBuyer] },
+              next,
               result: {
                 token: `local-jwt-${freshDemoBuyer.id}`,
-                user: freshDemoBuyer,
+                user: hydrateUser(next, freshDemoBuyer),
               },
             };
           }
@@ -659,7 +742,7 @@ export const apiClient = {
           setLocalSessionUserId(user.id);
           return {
             next: prev,
-            result: { token: `local-jwt-${user.id}`, user },
+            result: { token: `local-jwt-${user.id}`, user: hydrateUser(prev, user) },
           };
         })
     );
@@ -681,10 +764,8 @@ export const apiClient = {
       { method: 'GET' },
       () => {
         const dataset = loadLocalDataset();
-        const user = localId
-          ? dataset.users.find((u) => u.id === localId) ?? null
-          : null;
-        return { user };
+        const record = localId ? dataset.users.find((u) => u.id === localId) : undefined;
+        return { user: record ? hydrateUser(dataset, record) : null };
       }
     );
   },
@@ -713,11 +794,11 @@ export const apiClient = {
         mutateLocalDataset((prev) => {
           const targetId = resolveCurrentLocalUserId(userId);
           const nowIso = new Date().toISOString();
-          let updatedUser: User | null = null;
+          let updatedUser: UserRecord | null = null;
           const nextUsers = prev.users.map((u) => {
             if (u.id !== targetId) return u;
-            if (mode === 'merchant' && !u.is_merchant) {
-              throw new Error('Unlock a merchant booth first.');
+            if (mode === 'merchant' && !isMerchant(hydrateUser(prev, u))) {
+              throw new ApiHttpError('Unlock a merchant booth first.', 403);
             }
             updatedUser = { ...u, active_view_mode: mode, updated_at: nowIso };
             return updatedUser;
@@ -727,7 +808,7 @@ export const apiClient = {
           }
           return {
             next: { ...prev, users: nextUsers },
-            result: { user: updatedUser },
+            result: { user: hydrateUser(prev, updatedUser) },
           };
         })
     );
@@ -753,7 +834,7 @@ export const apiClient = {
           transactions: ds.transactions,
           ticket_uids: ds.ticket_uids,
           meetups: ds.event_chat_messages,
-          users: ds.users,
+          users: ds.users.map((u) => hydrateUser(ds, u)),
         };
       }
     );
@@ -836,7 +917,13 @@ export const apiClient = {
           );
           if (!ticket) {
             throw new Error(
-              `Event Ticket Code "${normalizedCode}" is invalid for ${targetEvent.name}. Try TKT-DEMO-BYR or TKT-DEMO-SLR.`
+              `Event Ticket Code "${normalizedCode}" is invalid for ${targetEvent.name}.`
+            );
+          }
+          if (!TICKET_CLAIMABLE_ROLES.has(ticket.role_type)) {
+            throw new ApiHttpError(
+              'This Event Ticket Code cannot be claimed at check-in. Ask the organizer for access.',
+              403
             );
           }
           if (
@@ -989,10 +1076,27 @@ export const apiClient = {
             claimed_at: ticket.claimed_at ?? nowIso,
           };
 
-          const upgradingToMerchant = ticket.role_type === 'merchant';
-          const updatedUser: User = {
-            ...currentUser,
-            is_merchant: currentUser.is_merchant || upgradingToMerchant,
+          // Role grants (idempotent): merchant access is global; staff tickets
+          // grant access to this event only (same as the backend check-in).
+          const grant = (
+            assignments: DemoSeedDataset['user_role_assignments'],
+            role: UserTypeCode,
+            scopedEventId: string | null = null
+          ) =>
+            grantRole(assignments, {
+              userId: currentUser.id,
+              role,
+              eventId: scopedEventId,
+              createdAt: nowIso,
+              createId: createUuid,
+            });
+          let nextAssignments = grant(prev.user_role_assignments, BUYER);
+          if (ticket.role_type === MERCHANT) nextAssignments = grant(nextAssignments, MERCHANT);
+          if (ticket.role_type === STAFF) nextAssignments = grant(nextAssignments, STAFF, eventId);
+
+          const upgradingToMerchant = ticket.role_type === MERCHANT;
+          const updatedUser: UserRecord = {
+            ...toUserRecord(currentUser),
             active_view_mode: upgradingToMerchant
               ? 'merchant'
               : currentUser.active_view_mode,
@@ -1023,6 +1127,7 @@ export const apiClient = {
                 ? [...prev.tenant_events, finalTenantEvent]
                 : prev.tenant_events,
             users: prev.users.map((u) => (u.id === currentUser.id ? updatedUser : u)),
+            user_role_assignments: nextAssignments,
           };
 
           return {
@@ -1036,7 +1141,7 @@ export const apiClient = {
               is_new_brand: isNewBrand,
               check_in_stamp: finalCheckInStamp,
               ticket_uid: claimedTicket,
-              user: updatedUser,
+              user: hydrateUser(next, updatedUser),
               is_new_join: isNewParticipant || isNewTenantEvent,
             },
           };
@@ -1506,7 +1611,8 @@ export const apiClient = {
             : null;
           const providedPin = payload.admin_void_pin?.trim() ?? '';
 
-          if (!currentUser?.is_admin && providedPin !== event.admin_void_pin) {
+          const actorIsOrganizer = currentUser ? isOrganizer(hydrateUser(prev, currentUser)) : false;
+          if (!actorIsOrganizer && providedPin !== event.admin_void_pin) {
             throw new Error('INVALID_VOID_PIN: Invalid Organizer Admin PIN.');
           }
           if (providedPin && providedPin !== event.admin_void_pin) {
@@ -1972,7 +2078,8 @@ export const apiClient = {
           const expiresIso = new Date(
             Date.now() + durationMinutes * 60_000
           ).toISOString();
-          const targetSet = new Set(payload.tenant_event_ids);
+          const excluded = organizerBoothIds(prev, eventId);
+          const targetSet = new Set(payload.tenant_event_ids.filter((id) => !excluded.has(id)));
           const updatedBooths: TenantEvent[] = [];
 
           const tenant_events = prev.tenant_events.map((te) => {
@@ -2075,6 +2182,9 @@ export const apiClient = {
         mutateLocalDataset((prev) => {
           const booth = prev.tenant_events.find((te) => te.id === tenantEventId);
           if (!booth) throw new ApiHttpError('Booth not found.', 404);
+          if (isHiddenBounty && organizerBoothIds(prev, booth.event_id).has(booth.id)) {
+            throw new ApiHttpError('Organizer booths cannot hold a hidden bounty.', 400);
+          }
           const updated: TenantEvent = { ...booth, is_hidden_bounty: isHiddenBounty };
           return {
             next: { ...prev, tenant_events: upsertById(prev.tenant_events, updated) },
@@ -2096,7 +2206,10 @@ export const apiClient = {
       },
       () =>
         mutateLocalDataset((prev) => {
-          const eventBooths = prev.tenant_events.filter((te) => te.event_id === eventId);
+          const excluded = organizerBoothIds(prev, eventId);
+          const eventBooths = prev.tenant_events.filter(
+            (te) => te.event_id === eventId && !excluded.has(te.id)
+          );
           const targetCount = Math.min(
             eventBooths.length,
             count ?? Math.max(3, Math.min(5, Math.ceil(eventBooths.length / 2)))

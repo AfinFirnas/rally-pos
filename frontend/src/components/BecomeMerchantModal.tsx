@@ -1,9 +1,10 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { CheckCircle2, Sparkles, Store, Ticket, X } from 'lucide-react';
+import { CheckCircle2, Store, Ticket, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { findUserBrands } from '../lib/booths';
 import { soundFeedback } from '../lib/soundFeedback';
+import { DemoTicketPills } from './DemoTicketPills';
 
 interface BecomeMerchantModalProps {
   isOpen: boolean;
@@ -212,25 +213,12 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
           </div>
 
           <div>
-            <div className="mb-1.5 flex items-center justify-between gap-2">
-              <label
-                htmlFor="merchant-ticket-uid"
-                className="text-xs font-semibold text-slate-200"
-              >
-                Booth Event Ticket Code
-              </label>
-              <button
-                type="button"
-                onClick={() => {
-                  setTicketUid('TKT-DEMO-SLR');
-                  if (error) setError(null);
-                }}
-                className="inline-flex min-h-[32px] items-center gap-1 rounded-md bg-emerald-500/15 px-2.5 py-1 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/25"
-              >
-                <Sparkles className="h-3 w-3" />
-                Fill Demo: TKT-DEMO-SLR
-              </button>
-            </div>
+            <label
+              htmlFor="merchant-ticket-uid"
+              className="mb-1.5 block text-xs font-semibold text-slate-200"
+            >
+              Booth Event Ticket Code
+            </label>
             <div className="relative">
               <Ticket className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
               <input
@@ -241,7 +229,7 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
                   setTicketUid(e.target.value.toUpperCase());
                   if (error) setError(null);
                 }}
-                placeholder="TKT-DEMO-SLR"
+                placeholder="Booth ticket code from the organizer"
                 className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-10 pr-10 font-mono text-sm uppercase text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
               />
               {ticketUid && (
@@ -255,6 +243,15 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
                 </button>
               )}
             </div>
+            <DemoTicketPills
+              eventId={targetEventId}
+              role="merchant"
+              className="mt-2"
+              onPick={(code) => {
+                setTicketUid(code);
+                if (error) setError(null);
+              }}
+            />
           </div>
 
           <div className="flex items-start gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs text-slate-300">

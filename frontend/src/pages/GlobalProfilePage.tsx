@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import {
   Award,
   Calendar,
+  CalendarCheck,
   CheckCircle2,
   Crown,
   Flame,
@@ -11,15 +12,18 @@ import {
   QrCode,
   ShoppingBag,
   Sparkles,
+  Stamp,
   Store,
   TrendingUp,
   Trophy,
+  Wallet,
   Zap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { BecomeMerchantModal } from '../components/BecomeMerchantModal';
 import { formatIdr } from '../lib/ledgerEngine';
 import { buildEventBooths } from '../lib/booths';
+import { isMerchant, isOrganizer } from '../lib/roles';
 import type { EventBooth } from '../types/types';
 
 interface BadgeDefinition {
@@ -63,7 +67,8 @@ const BUYER_TROPHY_BADGES: BadgeDefinition[] = [
 
 export const GlobalProfilePage: React.FC = () => {
   // userTenants = the user's global brands; userBooths = their per-event booths
-  const { currentUser, dataset, userParticipants, userTenants, userBooths } = useApp();
+  const { currentUser, activeViewMode, dataset, userParticipants, userTenants, userBooths } =
+    useApp();
   const [merchantModalOpen, setMerchantModalOpen] = useState(false);
 
   const profileStats = useMemo(() => {
@@ -211,163 +216,9 @@ export const GlobalProfilePage: React.FC = () => {
 
   if (!currentUser) return null;
 
-  return (
-    <div className="mx-auto max-w-6xl space-y-8 px-4 py-8">
-      {/* Identity Header */}
-      <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50 p-6 shadow-xl">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-emerald-500 text-2xl font-extrabold text-white shadow-lg">
-              {currentUser.username.slice(0, 1).toUpperCase()}
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl font-bold text-white">
-                  {currentUser.username}
-                </h1>
-                <span className="text-xs font-medium text-indigo-300">
-                  &middot; Attendee
-                </span>
-                {currentUser.is_merchant && (
-                  <span className="text-xs font-medium text-emerald-300">
-                    &middot; Booth Creator
-                  </span>
-                )}
-                {currentUser.is_admin && (
-                  <span className="text-xs font-medium text-amber-300">
-                    &middot; Organizer
-                  </span>
-                )}
-              </div>
-              <p className="mt-0.5 text-sm text-slate-400">{currentUser.email}</p>
-              {userTenants.length > 0 && (
-                <p className="mt-1 text-xs font-medium text-emerald-300">
-                  Booth Brand{userTenants.length > 1 ? 's' : ''}:{' '}
-                  {userTenants.map((t) => t.brand_name).join(', ')}
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {!currentUser.is_merchant && (
-              <button
-                type="button"
-                onClick={() => setMerchantModalOpen(true)}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-500"
-              >
-                <Store className="h-4 w-4" />
-                Unlock a Booth
-              </button>
-            )}
-            <Link
-              to="/events"
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700"
-            >
-              <Calendar className="h-4 w-4" />
-              Browse Events
-            </Link>
-          </div>
-        </div>
-      </section>
-
-      {/* Lifetime Buyer Stats (Private Financial Truth) */}
-      <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex items-center gap-2">
-            <ShoppingBag className="h-5 w-5 text-indigo-400" />
-            <h2 className="text-lg font-bold text-white">Lifetime Attendee Stats</h2>
-          </div>
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
-            <Lock className="h-3.5 w-3.5 text-emerald-400" />
-            Personal Spend Summary &middot; Private
-          </span>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-3">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-            <p className="text-xs font-semibold text-slate-400">
-              Total Spent (Private)
-            </p>
-            <p className="mt-2 font-mono text-2xl font-extrabold text-white tabular-nums">
-              {formatIdr(profileStats.lifetimeActualSpentIdr)}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              Personal Spend Summary &middot; Private across all events
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-            <p className="text-xs font-semibold text-slate-400">
-              Events Attended
-            </p>
-            <p className="mt-2 font-mono text-2xl font-extrabold text-indigo-300 tabular-nums">
-              {profileStats.eventsAttendedCount}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              Verified via Event Ticket Code check-in
-            </p>
-          </div>
-
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-              Unique Booths Stamped
-            </p>
-            <p className="mt-2 text-2xl font-extrabold text-emerald-300">
-              {profileStats.uniqueBoothsStampedCount}
-            </p>
-            <p className="mt-1 text-xs text-slate-400">
-              Distinct creator booths stamped lifetime
-            </p>
-          </div>
-        </div>
-      </section>
-
-      {/* Earned Badges Trophy Case */}
-      <section className="space-y-4">
-        <div className="flex items-center gap-2">
-          <Award className="h-5 w-5 text-amber-400" />
-          <h2 className="text-lg font-bold text-white">Earned Badges Trophy Case</h2>
-        </div>
-
-        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          {BUYER_TROPHY_BADGES.map((badge) => {
-            const Icon = badge.icon;
-            const unlocked = profileStats.earnedBadgeSet.has(badge.id);
-
-            return (
-              <div
-                key={badge.id}
-                className={`rounded-2xl border p-4 transition ${
-                  unlocked
-                    ? `bg-gradient-to-br ${badge.accentClass}`
-                    : 'border-slate-800 bg-slate-900/40 opacity-60'
-                }`}
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-950/60">
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <span
-                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
-                      unlocked
-                        ? 'bg-emerald-500/20 text-emerald-200'
-                        : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {unlocked ? 'Unlocked' : 'Locked'}
-                  </span>
-                </div>
-                <h3 className="mt-3 text-sm font-bold text-white">{badge.title}</h3>
-                <p className="mt-1 text-xs text-slate-300">{badge.description}</p>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      {/* Lifetime Merchant Stats (Visible for Merchant Accounts) */}
-      {currentUser.is_merchant && (
+  // Lifetime Merchant Stats (merchant accounts only); shown first in Booth view.
+  const merchantFirst = activeViewMode === 'merchant';
+  const merchantStatsSection = isMerchant(currentUser) ? (
         <section className="space-y-4 rounded-2xl border border-emerald-500/30 bg-emerald-950/15 p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
@@ -439,7 +290,170 @@ export const GlobalProfilePage: React.FC = () => {
             </div>
           )}
         </section>
-      )}
+  ) : null;
+
+  return (
+    <div className="mx-auto max-w-6xl space-y-8 px-4 py-8">
+      {/* Identity Header */}
+      <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50 p-6 shadow-xl">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-4">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-emerald-500 text-2xl font-extrabold text-white shadow-lg">
+              {currentUser.username.slice(0, 1).toUpperCase()}
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-2xl font-bold text-white">
+                  {currentUser.username}
+                </h1>
+                <span className="text-xs font-medium text-indigo-300">
+                  &middot; Attendee
+                </span>
+                {isMerchant(currentUser) && (
+                  <span className="text-xs font-medium text-emerald-300">
+                    &middot; Booth Creator
+                  </span>
+                )}
+                {isOrganizer(currentUser) && (
+                  <span className="text-xs font-medium text-amber-300">
+                    &middot; Organizer
+                  </span>
+                )}
+              </div>
+              <p className="mt-0.5 text-sm text-slate-400">{currentUser.email}</p>
+              {userTenants.length > 0 && (
+                <p className="mt-1 text-xs font-medium text-emerald-300">
+                  Booth Brand{userTenants.length > 1 ? 's' : ''}:{' '}
+                  {userTenants.map((t) => t.brand_name).join(', ')}
+                </p>
+              )}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {!isMerchant(currentUser) && (
+              <button
+                type="button"
+                onClick={() => setMerchantModalOpen(true)}
+                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-500"
+              >
+                <Store className="h-4 w-4" />
+                Unlock a Booth
+              </button>
+            )}
+            <Link
+              to="/events"
+              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700"
+            >
+              <Calendar className="h-4 w-4" />
+              Browse Events
+            </Link>
+          </div>
+        </div>
+      </section>
+
+      {/* Booth view: merchant numbers first */}
+      {merchantFirst && merchantStatsSection}
+
+      {/* Lifetime Buyer Stats (Private Financial Truth) */}
+      <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <ShoppingBag className="h-5 w-5 text-indigo-400" />
+            <h2 className="text-lg font-bold text-white">Lifetime Attendee Stats</h2>
+          </div>
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
+            <Lock className="h-3.5 w-3.5 text-emerald-400" />
+            Personal Spend Summary &middot; Private
+          </span>
+        </div>
+
+        {/* Same card anatomy as Lifetime Merchant Stats: icon + ALL-CAPS label */}
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <Wallet className="h-3.5 w-3.5 text-indigo-400" />
+              <span>Total Spent (Private)</span>
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-white tabular-nums">
+              {formatIdr(profileStats.lifetimeActualSpentIdr)}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">Across all attended events</p>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <CalendarCheck className="h-3.5 w-3.5 text-sky-400" />
+              <span>Events Attended</span>
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-indigo-300 tabular-nums">
+              {profileStats.eventsAttendedCount}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">
+              Verified via Event Ticket Code check-in
+            </p>
+          </div>
+
+          <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+              <Stamp className="h-3.5 w-3.5 text-emerald-400" />
+              <span>Unique Booths Stamped</span>
+            </div>
+            <p className="mt-2 text-2xl font-extrabold text-emerald-300 tabular-nums">
+              {profileStats.uniqueBoothsStampedCount}
+            </p>
+            <p className="mt-1 text-xs text-slate-400">
+              Distinct creator booths stamped lifetime
+            </p>
+          </div>
+        </div>
+      </section>
+
+      {/* Earned Badges Trophy Case */}
+      <section className="space-y-4">
+        <div className="flex items-center gap-2">
+          <Award className="h-5 w-5 text-amber-400" />
+          <h2 className="text-lg font-bold text-white">Earned Badges Trophy Case</h2>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {BUYER_TROPHY_BADGES.map((badge) => {
+            const Icon = badge.icon;
+            const unlocked = profileStats.earnedBadgeSet.has(badge.id);
+
+            return (
+              <div
+                key={badge.id}
+                className={`rounded-2xl border p-4 transition ${
+                  unlocked
+                    ? `bg-gradient-to-br ${badge.accentClass}`
+                    : 'border-slate-800 bg-slate-900/40 opacity-60'
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-950/60">
+                    <Icon className="h-5 w-5" />
+                  </div>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                      unlocked
+                        ? 'bg-emerald-500/20 text-emerald-200'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {unlocked ? 'Unlocked' : 'Locked'}
+                  </span>
+                </div>
+                <h3 className="mt-3 text-sm font-bold text-white">{badge.title}</h3>
+                <p className="mt-1 text-xs text-slate-300">{badge.description}</p>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Lifetime Merchant Stats (Visible for Merchant Accounts) */}
+      {!merchantFirst && merchantStatsSection}
 
       {/* Historical Stamp Albums (Archived & Active Events) */}
       <section className="space-y-4">
@@ -464,8 +478,7 @@ export const GlobalProfilePage: React.FC = () => {
               You haven&apos;t joined any events yet.
             </p>
             <p className="mt-1 text-xs text-slate-400">
-              Head to Events and enter an Event Ticket Code (e.g.{' '}
-              <code className="text-indigo-300">TKT-DEMO-BYR</code>) to unlock Stamp #1!
+              Head to Events and enter your Event Ticket Code to unlock Stamp #1!
             </p>
             <Link
               to="/events"

@@ -7,19 +7,20 @@ import React, {
   useState,
 } from 'react';
 import { buildEventBooths, findUserBooth } from '../lib/booths';
+import { isMerchant } from '../lib/roles';
 import { offlineQueue, type SyncOutcome } from '../lib/offlineQueue';
 import {
   API_BASE_URL,
   ApiHttpError,
   apiClient,
   isRemoteApiConfigured,
-  loadLocalDataset,
-  saveLocalDataset,
+  loadClientDataset,
+  saveClientDataset,
   setLocalSessionUserId,
   type DemoPresetRole,
 } from '../services/apiClient';
 import type {
-  DemoSeedDataset,
+  ClientDataset,
   Event,
   EventBooth,
   EventParticipant,
@@ -28,7 +29,7 @@ import type {
   Stamp,
   Tenant,
   TenantEvent,
-  TicketRoleType,
+  UserTypeCode,
   User,
   ViewMode,
 } from '../types/types';
@@ -78,7 +79,7 @@ export interface BecomeMerchantPayload {
 
 export interface JoinEventResult {
   event: Event;
-  roleType: TicketRoleType;
+  roleType: UserTypeCode;
   participant: EventParticipant;
   /** The user's global brand (merchant tickets only). */
   tenant: Tenant | null;
@@ -107,7 +108,7 @@ export interface AppContextValue {
   activeViewMode: ViewMode;
   activeEventId: string | null;
   activeEvent: Event | null;
-  dataset: DemoSeedDataset;
+  dataset: ClientDataset;
   offlineStatus: OfflineQueueStatusSnapshot;
 
   // Derived helpers for current user
@@ -138,7 +139,7 @@ export interface AppContextValue {
   getBoothForEvent: (eventId: string) => EventBooth | null;
 
   // Dataset State & Sync Utilities
-  updateDataset: (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => void;
+  updateDataset: (updater: (prev: ClientDataset) => ClientDataset) => void;
   refreshDataset: () => Promise<void>;
   triggerManualSync: () => Promise<void>;
   resetDemoState: () => void;
@@ -162,7 +163,7 @@ const INITIAL_OFFLINE_STATUS: OfflineQueueStatusSnapshot = {
 // ============================================================================
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [dataset, setDataset] = useState<DemoSeedDataset>(() => loadLocalDataset());
+  const [dataset, setDataset] = useState<ClientDataset>(() => loadClientDataset());
   const [currentUserId, setCurrentUserId] = useState<string | null>(() => {
     if (typeof window === 'undefined') return null;
     return window.localStorage.getItem('rallypos_demo_session_user_id_v1');
@@ -181,11 +182,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const isDemoMode = !isRemoteApiConfigured || isFallbackMode;
 
   const updateDataset = useCallback(
-    (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => {
+    (updater: (prev: ClientDataset) => ClientDataset) => {
       setDataset((prev) => {
         const next = updater(prev);
         if (isDemoMode) {
-          saveLocalDataset(next);
+          saveClientDataset(next);
         }
         return next;
       });
@@ -312,7 +313,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const activeViewMode: ViewMode = useMemo(() => {
     if (!currentUser) return 'buyer';
-    if (!currentUser.is_merchant) return 'buyer';
+    if (!isMerchant(currentUser)) return 'buyer';
     return currentUser.active_view_mode;
   }, [currentUser]);
 
@@ -473,7 +474,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const switchViewMode = useCallback(
     async (mode: ViewMode): Promise<void> => {
       if (!currentUser) return;
-      if (mode === 'merchant' && !currentUser.is_merchant) {
+      if (mode === 'merchant' && !isMerchant(currentUser)) {
         throw new Error('Complete "Unlock Your Booth" onboarding first.');
       }
 
@@ -556,7 +557,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // Synchronize full dataset state cleanly
       if (apiClient.isFallbackActive()) {
-        setDataset(loadLocalDataset());
+        setDataset(loadClientDataset());
       } else {
         await refreshDataset();
       }
@@ -613,7 +614,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsFallbackMode(apiClient.isFallbackActive());
 
       if (apiClient.isFallbackActive()) {
-        setDataset(loadLocalDataset());
+        setDataset(loadClientDataset());
       } else {
         await refreshDataset();
       }
@@ -650,7 +651,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetDemoState = useCallback(() => {
     apiClient.resetLocalState();
-    const fresh = loadLocalDataset();
+    const fresh = loadClientDataset();
     setDataset(fresh);
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(ACTIVE_EVENT_ID_KEY);

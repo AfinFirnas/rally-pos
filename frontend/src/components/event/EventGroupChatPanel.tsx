@@ -17,17 +17,18 @@ import { useApp } from '../../context/AppContext';
 import { buildEventBooths } from '../../lib/booths';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { apiClient } from '../../services/apiClient';
+import { isOrganizer } from '../../lib/roles';
 import type {
   ChatSenderRole,
-  DemoSeedDataset,
+  ClientDataset,
   Event,
   EventChatMessage,
 } from '../../types/types';
 
 interface EventGroupChatPanelProps {
   event: Event;
-  dataset: DemoSeedDataset;
-  onDatasetChange: (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => void;
+  dataset: ClientDataset;
+  onDatasetChange: (updater: (prev: ClientDataset) => ClientDataset) => void;
 }
 
 const POPULAR_CHARACTER_CHIPS = [
@@ -63,7 +64,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   const [announcementText, setAnnouncementText] = useState('');
   const [pinAnnouncement, setPinAnnouncement] = useState(true);
   const [composerMode, setComposerMode] = useState<'announcement' | 'looking_for'>(() =>
-    currentUser?.is_admin ? 'announcement' : 'looking_for'
+    isOrganizer(currentUser) ? 'announcement' : 'looking_for'
   );
 
   // Feed Filters
@@ -96,7 +97,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     };
   }, [event.id, onDatasetChange]);
 
-  const isOrganizer = Boolean(currentUser?.is_admin);
+  const viewerIsOrganizer = isOrganizer(currentUser);
   const isEventArchived = event.status === 'archived';
 
   const eventBooths = useMemo(
@@ -121,7 +122,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
   const canPostToEvent = useMemo(() => {
     if (!currentUser || isEventArchived) return false;
-    if (currentUser.is_admin) return true;
+    if (isOrganizer(currentUser)) return true;
     const hasParticipant = dataset.event_participants.some(
       (p) => p.event_id === event.id && p.user_id === currentUser.id
     );
@@ -130,7 +131,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   }, [currentUser, isEventArchived, dataset.event_participants, eventBooths, event.id]);
 
   const senderRole: ChatSenderRole = useMemo(() => {
-    if (currentUser?.is_admin) return 'organizer';
+    if (isOrganizer(currentUser)) return 'organizer';
     if (
       activeViewMode === 'merchant' &&
       eventBooths.some((b) => b.owner_user_id === currentUser?.id)
@@ -176,6 +177,17 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     activityFilter,
   ]);
 
+  // Meetup (looking_for) posts for this event, regardless of filters.
+  const meetupPostCount = useMemo(
+    () =>
+      dataset.event_chat_messages.filter(
+        (m) => m.event_id === event.id && m.message_type === 'looking_for'
+      ).length,
+    [dataset.event_chat_messages, event.id]
+  );
+  // Nothing to filter on an archived event that never had meetup posts.
+  const showMeetupFilters = !(isEventArchived && meetupPostCount === 0);
+
   const handleSelectCharacterChip = (char: string) => {
     // Tapping an already-selected chip always keeps it active (never wipes input)
     setTargetCharacter(char);
@@ -184,7 +196,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
   const handlePostAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser || !isOrganizer) return;
+    if (!currentUser || !viewerIsOrganizer) return;
     const cleanText = announcementText.trim();
     if (!cleanText) {
       setPostingError('Please write an announcement message before posting.');
@@ -294,7 +306,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
             </span>
           </div>
 
-          {isOrganizer && (
+          {viewerIsOrganizer && (
             <div className="mt-3 grid grid-cols-2 rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
               <button
                 type="button"
@@ -342,7 +354,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                 ? 'This event has ended. Meetup posts are read-only.'
                 : 'Check in with an Event Ticket Code to post or join meetups.'}
             </div>
-          ) : isOrganizer && composerMode === 'announcement' ? (
+          ) : viewerIsOrganizer && composerMode === 'announcement' ? (
             <form onSubmit={handlePostAnnouncement} noValidate className="mt-4 space-y-3">
               <div>
                 <label
@@ -518,82 +530,86 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
       {/* Right 7 Cols: Filterable Live Meetup Board */}
       <div className="space-y-4 lg:col-span-7">
         {/* Filters Bar */}
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
-          <div className="mb-2.5 flex items-center justify-between">
-            <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-200">
-              <Filter className="h-3.5 w-3.5 text-sky-400" />
-              Filter Meetups
-            </span>
-            {(characterFilter || locationFilter !== 'ALL' || activityFilter !== 'ALL') && (
-              <button
-                type="button"
-                onClick={() => {
-                  setCharacterFilter('');
-                  setLocationFilter('ALL');
-                  setActivityFilter('ALL');
-                }}
-                className="text-xs font-semibold text-sky-400 hover:underline"
-              >
-                Reset
-              </button>
-            )}
-          </div>
-
-          <div className="grid gap-2 sm:grid-cols-3">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
-              <input
-                type="text"
-                value={characterFilter}
-                onChange={(e) => setCharacterFilter(e.target.value)}
-                placeholder="Character..."
-                className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-8 pr-8 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
-              />
-              {characterFilter && (
+        {showMeetupFilters && (
+          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+            <div className="mb-2.5 flex items-center justify-between">
+              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-200">
+                <Filter className="h-3.5 w-3.5 text-sky-400" />
+                Filter Meetups
+              </span>
+              {(characterFilter || locationFilter !== 'ALL' || activityFilter !== 'ALL') && (
                 <button
                   type="button"
-                  onClick={() => setCharacterFilter('')}
-                  className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:text-white"
-                  aria-label="Clear character filter"
+                  onClick={() => {
+                    setCharacterFilter('');
+                    setLocationFilter('ALL');
+                    setActivityFilter('ALL');
+                  }}
+                  className="text-xs font-semibold text-sky-400 hover:underline"
                 >
-                  <X className="h-3.5 w-3.5" />
+                  Reset
                 </button>
               )}
             </div>
 
-            <select
-              value={locationFilter}
-              onChange={(e) => setLocationFilter(e.target.value)}
-              className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
-            >
-              <option value="ALL">All Locations</option>
-              {locationOptions.map((loc) => (
-                <option key={loc} value={loc}>
-                  {loc}
-                </option>
-              ))}
-            </select>
+            <div className="grid gap-2 sm:grid-cols-3">
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <input
+                  type="text"
+                  value={characterFilter}
+                  onChange={(e) => setCharacterFilter(e.target.value)}
+                  placeholder="Character..."
+                  className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-8 pr-8 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                />
+                {characterFilter && (
+                  <button
+                    type="button"
+                    onClick={() => setCharacterFilter('')}
+                    className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:text-white"
+                    aria-label="Clear character filter"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+              </div>
 
-            <select
-              value={activityFilter}
-              onChange={(e) => setActivityFilter(e.target.value)}
-              className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
-            >
-              <option value="ALL">All Activities</option>
-              {ACTIVITY_TAGS.map((act) => (
-                <option key={act} value={act}>
-                  {act}
-                </option>
-              ))}
-            </select>
+              <select
+                value={locationFilter}
+                onChange={(e) => setLocationFilter(e.target.value)}
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
+              >
+                <option value="ALL">All Locations</option>
+                {locationOptions.map((loc) => (
+                  <option key={loc} value={loc}>
+                    {loc}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={activityFilter}
+                onChange={(e) => setActivityFilter(e.target.value)}
+                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
+              >
+                <option value="ALL">All Activities</option>
+                {ACTIVITY_TAGS.map((act) => (
+                  <option key={act} value={act}>
+                    {act}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-        </div>
+        )}
 
         {/* Feed Messages */}
         <div className="space-y-3">
           {eventMessages.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 py-10 text-center text-xs text-slate-400">
-              No matching meetup requests yet.
+              {isEventArchived && meetupPostCount === 0
+                ? 'No meetup posts were made during this event.'
+                : 'No matching meetup requests yet.'}
             </div>
           ) : (
             eventMessages.map((msg) => {
