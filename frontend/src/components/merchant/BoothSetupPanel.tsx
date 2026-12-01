@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import {
   Check,
+  ImageIcon,
   ImagePlus,
   Pencil,
   Plus,
@@ -256,7 +257,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       {/* Left: Booth Info & 1:1 Stamp Badge */}
-      <section className="rounded-2xl border border-line bg-surface p-6 lg:col-span-6">
+      <section className="rounded-2xl border border-line bg-surface p-4 sm:p-6 lg:col-span-6">
         <div className="flex items-center gap-2.5">
           <Store className="h-5 w-5 text-ink-muted" />
           <div>
@@ -414,7 +415,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       </section>
 
       {/* Right: Quick-Tap Merchandise Items CRUD */}
-      <section className="rounded-2xl border border-line bg-surface p-6 lg:col-span-6">
+      <section className="rounded-2xl border border-line bg-surface p-4 sm:p-6 lg:col-span-6">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
             <Tag className="h-5 w-5 text-ink-muted" />
@@ -456,14 +457,14 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
             onChange={(e) => setNewItemName(e.target.value)}
             placeholder="Item name (e.g. Sticker Pack)"
             aria-label="Item name"
-            className="tm-input min-w-[8rem] flex-[3] rounded-lg px-3 py-2 text-xs"
+            className="tm-input order-first w-full min-w-[8rem] flex-none rounded-lg px-3 py-2 text-xs sm:order-none sm:w-auto sm:flex-[3]"
           />
           <IdrInput
             aria-label="Item price"
             value={newItemPriceRaw ? parseIdrInput(newItemPriceRaw) : null}
             onValueChange={(v) => setNewItemPriceRaw(v === null ? '' : String(v))}
             placeholder="15.000"
-            className="min-w-[7rem] flex-[2]"
+            className="min-w-0 flex-1 sm:min-w-[7rem] sm:flex-[2]"
           />
           <button
             type="submit"
@@ -508,13 +509,14 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                         type="text"
                         value={editItemName}
                         onChange={(e) => setEditItemName(e.target.value)}
-                        className="tm-input flex-1 rounded-lg px-2.5 py-1.5 text-xs"
+                        aria-label="Edit item name"
+                        className="tm-input order-first w-full flex-none rounded-lg px-2.5 py-1.5 text-xs sm:order-none sm:w-auto sm:flex-1"
                       />
                       <IdrInput
                         aria-label="Edit item price"
                         value={editItemPriceRaw ? parseIdrInput(editItemPriceRaw) : null}
                         onValueChange={(v) => setEditItemPriceRaw(v === null ? '' : String(v))}
-                        className="w-36"
+                        className="min-w-0 flex-1 sm:w-36 sm:flex-none"
                         inputClassName="py-1.5"
                       />
                       <button
@@ -537,12 +539,19 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                   ) : (
                     <>
                       <div className="flex min-w-0 items-center gap-2.5">
-                        {item.image_url && (
+                        {item.image_url ? (
                           <img
                             src={item.image_url}
                             alt=""
                             className={`h-9 w-9 shrink-0 rounded-lg border border-line object-cover ${item.is_active ? '' : 'opacity-50 grayscale'}`}
                           />
+                        ) : (
+                          <span
+                            aria-hidden="true"
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-line bg-surface text-ink-dim/60"
+                          >
+                            <ImageIcon className="h-4 w-4" />
+                          </span>
                         )}
                         <div className="min-w-0">
                           <p className={`truncate text-sm font-semibold ${item.is_active ? 'text-ink' : 'text-ink-muted line-through decoration-ink-dim'}`}>
@@ -554,7 +563,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                         </div>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      {/* Below sm the actions always sit on their own row, aligned under the title */}
+                      <div className="flex basis-full items-center gap-1.5 pl-[2.875rem] sm:basis-auto sm:pl-0">
                         <button
                           type="button"
                           onClick={() => void handleToggleItemActive(item)}
