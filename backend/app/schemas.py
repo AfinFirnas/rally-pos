@@ -19,6 +19,13 @@ from .account import (
     account_has_password,
     normalize_display_name,
 )
+from .media import normalize_image_url
+from .meetup_timers import (
+    MEETUP_DURATION_MAX_MINUTES,
+    MEETUP_DURATION_MIN_MINUTES,
+    MeetupStatus,
+    meetup_status,
+)
 from .roles import MERCHANT, ORGANIZER
 
 ViewMode = Literal["buyer", "merchant"]
@@ -99,6 +106,9 @@ class UserOut(ApiBaseModel):
     # Phase 5 (migration 003). Rows read before the migration has run have no
     # such column and fall back to False (handle visible).
     anonymous_leaderboard: bool = False
+    # Phase 6 (migration 004): optional 1:1 profile photo. None before the
+    # migration has run, and for users without a photo (UI shows the initial).
+    avatar_url: str | None = None
     # False for accounts that only sign in through an external provider
     # (e.g. Google): the client hides "Change Password" for them. Derived from
     # the stored hash before it is redacted below.
@@ -288,6 +298,8 @@ class TenantItemOut(ApiBaseModel):
     price_idr: int
     sort_order: int
     is_active: bool
+    # Phase 6 (migration 004): optional 1:1 POS tile thumbnail.
+    image_url: str | None = None
     created_at: str
 
     @field_validator("id", "tenant_id", mode="before")
@@ -393,7 +405,20 @@ class EventChatMessageOut(ApiBaseModel):
     target_activity: str | None = None
     interested_user_ids: list[str] = Field(default_factory=list)
     is_pinned: bool
+    # Phase 6 (migration 004) live meetup timer. Both stay None for official
+    # announcements, older posts and databases without the migration.
+    expires_at: str | None = None
+    closed_at: str | None = None
+    # Derived: active | expired | closed (see app/meetup_timers.py).
+    status: MeetupStatus = "active"
     created_at: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_status(cls, data: Any) -> Any:
+        if isinstance(data, dict) and not data.get("status"):
+            return {**data, "status": meetup_status(data)}
+        return data
 
     @field_validator("id", "event_id", "sender_user_id", mode="before")
     @classmethod
@@ -409,6 +434,11 @@ class EventChatMessageOut(ApiBaseModel):
     @classmethod
     def _coerce_dates(cls, v: Any) -> Any:
         return _to_iso(v)
+
+    @field_validator("expires_at", "closed_at", mode="before")
+    @classmethod
+    def _coerce_optional_dates(cls, v: Any) -> Any:
+        return _to_iso(v) if v is not None else None
 
 
 # ============================================================================
@@ -442,16 +472,30 @@ class UpdateProfileRequest(BaseModel):
         default=None, validation_alias=AliasChoices("username", "display_name")
     )
     anonymous_leaderboard: bool | None = None
+    # Phase 6: send a 1:1 image data URL / link to set the photo, or null / ""
+    # to remove it. Omitted = unchanged (checked through model_fields_set).
+    avatar_url: str | None = None
 
     @field_validator("username")
     @classmethod
     def _clean_username(cls, v: str | None) -> str | None:
         return None if v is None else normalize_display_name(v)
 
+    @field_validator("avatar_url")
+    @classmethod
+    def _clean_avatar(cls, v: str | None) -> str | None:
+        return normalize_image_url(v)
+
+    @property
+    def avatar_sent(self) -> bool:
+        return "avatar_url" in self.model_fields_set
+
     @model_validator(mode="after")
     def _require_a_change(self) -> "UpdateProfileRequest":
-        if self.username is None and self.anonymous_leaderboard is None:
-            raise ValueError("Nothing to update: send username and/or anonymous_leaderboard.")
+        if self.username is None and self.anonymous_leaderboard is None and not self.avatar_sent:
+            raise ValueError(
+                "Nothing to update: send username, anonymous_leaderboard and/or avatar_url."
+            )
         return self
 
 
@@ -602,13 +646,32 @@ class CreateBoothItemRequest(BaseModel):
     price_idr: int = Field(gt=0)
     sort_order: int | None = None
     is_active: bool = True
+    # Phase 6: optional 1:1 tile thumbnail (data URL / link / path).
+    image_url: str | None = None
+
+    @field_validator("image_url")
+    @classmethod
+    def _clean_image(cls, v: str | None) -> str | None:
+        return normalize_image_url(v)
 
 
 class UpdateBoothItemRequest(BaseModel):
+    """Omitted fields stay unchanged. Send image_url: null (or "") to remove the photo."""
+
     item_name: str | None = Field(default=None, min_length=1, max_length=100)
     price_idr: int | None = Field(default=None, gt=0)
     is_active: bool | None = None
     sort_order: int | None = None
+    image_url: str | None = None
+
+    @field_validator("image_url")
+    @classmethod
+    def _clean_image(cls, v: str | None) -> str | None:
+        return normalize_image_url(v)
+
+    @property
+    def image_sent(self) -> bool:
+        return "image_url" in self.model_fields_set
 
 
 class BoothItemEnvelope(BaseModel):
@@ -711,6 +774,8 @@ class LeaderboardEntryOut(ApiBaseModel):
     streak_expires_at: str | None = None
     stamps_count: int
     rank_position: int
+    # Phase 6: profile photo; always None for users who chose to be anonymous.
+    avatar_url: str | None = None
 
     @field_validator("participant_id", "event_id", "user_id", mode="before")
     @classmethod
@@ -733,9 +798,16 @@ class LeaderboardResponse(BaseModel):
 # ============================================================================
 
 
+MeetupFeedFilter = Literal["all", "active", "ended"]
+
+
 class MeetupsListResponse(BaseModel):
     event_id: str
     messages: list[EventChatMessageOut]
+    # Phase 6: counts over the event's looking_for posts (announcements excluded),
+    # independent of the requested filter. Drives the "Meetups (N)" badge.
+    active_count: int = 0
+    ended_count: int = 0
 
 
 class CreateMeetupRequest(BaseModel):
@@ -746,6 +818,11 @@ class CreateMeetupRequest(BaseModel):
     target_location: str | None = None
     target_activity: str | None = None
     sender_role: ChatSenderRole | None = None
+    # Phase 6 live timer for looking_for posts (ignored for announcements).
+    # Omitted -> MEETUP_DURATION_DEFAULT_MINUTES.
+    duration_minutes: int | None = Field(
+        default=None, ge=MEETUP_DURATION_MIN_MINUTES, le=MEETUP_DURATION_MAX_MINUTES
+    )
 
     @model_validator(mode="after")
     def validate_anti_spam_structure(self) -> "CreateMeetupRequest":

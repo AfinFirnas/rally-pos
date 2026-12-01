@@ -10,7 +10,20 @@ import {
   generateCryptographicQrCode,
   withTotalBuyers,
 } from '../lib/ledgerEngine';
-import { leaderboardHandle, normalizeDisplayName } from '../lib/accountSettings';
+import {
+  leaderboardAvatar,
+  leaderboardHandle,
+  normalizeDisplayName,
+} from '../lib/accountSettings';
+import {
+  MEETUP_DURATION_DEFAULT_MINUTES,
+  canCloseMeetup,
+  clampMeetupDuration,
+  computeMeetupExpiresAt,
+  getMeetupStatus,
+} from '../lib/meetupTimers';
+import { isAcceptableSquareImageUrl } from '../lib/squareImage';
+import { isServerSetupMessage, toUserFacingMessage } from '../lib/userFacingError';
 import { buildBoothMap, findUserBrands, isOrganizerOwnedBooth, upsertById } from '../lib/booths';
 import {
   isLegacyDemoDataset,
@@ -245,6 +258,18 @@ export interface LeaderboardResponse {
 export interface UpdateProfileRequest {
   username?: string;
   anonymous_leaderboard?: boolean;
+  /** Phase 6: 1:1 photo data URL / link; null removes it. Omitted = unchanged. */
+  avatar_url?: string | null;
+}
+
+const INVALID_IMAGE_MESSAGE = 'Image must be a PNG, JPEG or WebP upload, an http(s) link, or a /path.';
+
+/** Trim an avatar / item image; '' and null mean "remove". Throws on invalid values. */
+function cleanImageUrl(value: string | null): string | null {
+  const v = value?.trim() ?? '';
+  if (!v) return null;
+  if (!isAcceptableSquareImageUrl(v)) throw new ApiHttpError(INVALID_IMAGE_MESSAGE, 422);
+  return v;
 }
 
 export interface ChangePasswordRequest {
@@ -268,6 +293,8 @@ export interface CreateMeetupRequest {
   target_location?: string | null;
   target_activity?: string | null;
   sender_role?: ChatSenderRole;
+  /** Phase 6 live timer for looking_for posts (5-180, default 30). */
+  duration_minutes?: number;
 }
 
 // ============================================================================
@@ -520,6 +547,11 @@ async function requestWithFallback<T>(
       message = body.error || body.message || message;
     } catch {
       // Response body wasn't JSON
+    }
+    if (isServerSetupMessage(message)) {
+      // e.g. "apply sql/migrations/004_....sql": for operators, not attendees.
+      console.warn(`[RallyPOS apiClient] ${path} -> ${response.status}: ${message}`);
+      message = toUserFacingMessage(message);
     }
     throw new ApiHttpError(message, response.status);
   }
@@ -835,7 +867,12 @@ export const apiClient = {
     if (payload.anonymous_leaderboard !== undefined) {
       body.anonymous_leaderboard = payload.anonymous_leaderboard;
     }
-    if (body.username === undefined && body.anonymous_leaderboard === undefined) {
+    if (payload.avatar_url !== undefined) body.avatar_url = cleanImageUrl(payload.avatar_url);
+    if (
+      body.username === undefined &&
+      body.anonymous_leaderboard === undefined &&
+      body.avatar_url === undefined
+    ) {
       throw new Error('Nothing to update.');
     }
 
@@ -863,6 +900,7 @@ export const apiClient = {
               ...(body.anonymous_leaderboard !== undefined
                 ? { anonymous_leaderboard: body.anonymous_leaderboard }
                 : {}),
+              ...(body.avatar_url !== undefined ? { avatar_url: body.avatar_url } : {}),
               updated_at: new Date().toISOString(),
             };
             return updatedUser;
@@ -943,6 +981,7 @@ export const apiClient = {
               (s) => s.event_id === eventId && s.participant_id === p.id
             ).length,
             rank_position: 0,
+            avatar_url: leaderboardAvatar(userMap.get(p.user_id)),
           }));
 
         const { ranked } = computeLeaderboardStanding(rawEntries);
@@ -1366,13 +1405,17 @@ export const apiClient = {
       price_idr: number;
       sort_order?: number;
       is_active?: boolean;
+      /** Phase 6: optional 1:1 tile photo. */
+      image_url?: string | null;
     }
   ): Promise<{ item: TenantItem }> {
+    const imageUrl = payload.image_url ? cleanImageUrl(payload.image_url) : null;
+    const body = { ...payload, image_url: undefined, ...(imageUrl ? { image_url: imageUrl } : {}) };
     return requestWithFallback<{ item: TenantItem }>(
       `/api/tenants/${encodeURIComponent(tenantId)}/items`,
       {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       },
       () =>
         mutateLocalDataset((prev) => {
@@ -1389,6 +1432,7 @@ export const apiClient = {
             price_idr: payload.price_idr,
             sort_order: nextSort,
             is_active: payload.is_active ?? true,
+            image_url: imageUrl,
             created_at: new Date().toISOString(),
           };
           return {
@@ -1408,13 +1452,19 @@ export const apiClient = {
       price_idr?: number;
       is_active?: boolean;
       sort_order?: number;
+      /** Phase 6: new 1:1 tile photo, or null to remove it. Omitted = unchanged. */
+      image_url?: string | null;
     }
   ): Promise<{ item: TenantItem }> {
+    const body =
+      payload.image_url === undefined
+        ? payload
+        : { ...payload, image_url: cleanImageUrl(payload.image_url) };
     return requestWithFallback<{ item: TenantItem }>(
       `/api/tenants/${encodeURIComponent(tenantId)}/items/${encodeURIComponent(itemId)}`,
       {
         method: 'PATCH',
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       },
       () =>
         mutateLocalDataset((prev) => {
@@ -1423,7 +1473,7 @@ export const apiClient = {
             if (i.id !== itemId || i.tenant_id !== tenantId) return i;
             updated = {
               ...i,
-              ...payload,
+              ...body,
             };
             return updated;
           });
@@ -1832,6 +1882,13 @@ export const apiClient = {
             actorUser ?? prev.users.find((u) => u.id === userId) ?? null;
           if (!user) throw new Error('Authentication required.');
 
+          const nowMs = Date.now();
+          const isMeetup = payload.message_type === 'looking_for';
+          const durationMinutes = isMeetup
+            ? clampMeetupDuration(payload.duration_minutes ?? MEETUP_DURATION_DEFAULT_MINUTES) ??
+              MEETUP_DURATION_DEFAULT_MINUTES
+            : null;
+
           const message: EventChatMessage = {
             id: createUuid(),
             event_id: eventId,
@@ -1848,8 +1905,12 @@ export const apiClient = {
             target_location: payload.target_location ?? null,
             target_activity: payload.target_activity ?? null,
             interested_user_ids: [],
-            is_pinned: Boolean(payload.is_pinned),
-            created_at: new Date().toISOString(),
+            is_pinned: isMeetup ? false : Boolean(payload.is_pinned),
+            // Official announcements never get a timer.
+            expires_at:
+              durationMinutes === null ? null : computeMeetupExpiresAt(nowMs, durationMinutes),
+            closed_at: null,
+            created_at: new Date(nowMs).toISOString(),
           };
 
           return {
@@ -1879,6 +1940,10 @@ export const apiClient = {
           let updatedMessage: EventChatMessage | null = null;
           let interested = false;
 
+          const target = prev.event_chat_messages.find((m) => m.id === messageId);
+          if (target && getMeetupStatus(target, Date.now()) !== 'active') {
+            throw new ApiHttpError('This meetup has ended.', 409);
+          }
           const event_chat_messages = prev.event_chat_messages.map((m) => {
             if (m.id !== messageId) return m;
             const exists = m.interested_user_ids.includes(actorId);
@@ -1898,6 +1963,53 @@ export const apiClient = {
           return {
             next: { ...prev, event_chat_messages },
             result: { message: updatedMessage, interested },
+          };
+        })
+    );
+  },
+
+  /**
+   * POST /api/events/{eventId}/meetups/{messageId}/close: end a meetup early.
+   * Only its poster or an organizer may (403 otherwise); announcements never
+   * close. Closing an already-closed meetup returns it unchanged.
+   */
+  async closeMeetup(
+    eventId: string,
+    messageId: string,
+    actorUser?: User
+  ): Promise<{ message: EventChatMessage }> {
+    return requestWithFallback<{ message: EventChatMessage }>(
+      `/api/events/${encodeURIComponent(eventId)}/meetups/${encodeURIComponent(messageId)}/close`,
+      { method: 'POST', body: JSON.stringify({}) },
+      () =>
+        mutateLocalDataset((prev) => {
+          const actorId = actorUser?.id ?? resolveCurrentLocalUserId();
+          const actorRecord = prev.users.find((u) => u.id === actorId);
+          const actor = actorUser ?? (actorRecord ? hydrateUser(prev, actorRecord) : null);
+          if (!actor) throw new ApiHttpError('Authentication required.', 401);
+
+          const target = prev.event_chat_messages.find(
+            (m) => m.id === messageId && m.event_id === eventId
+          );
+          if (!target) throw new ApiHttpError('Meetup post not found.', 404);
+          if (target.message_type !== 'looking_for') {
+            throw new ApiHttpError('Official announcements cannot be closed.', 403);
+          }
+          if (!canCloseMeetup(target, actor.id, isOrganizer(actor))) {
+            throw new ApiHttpError('Only the poster or an organizer can close this meetup.', 403);
+          }
+          if (target.closed_at) {
+            return { next: prev, result: { message: target } };
+          }
+          const closed: EventChatMessage = { ...target, closed_at: new Date().toISOString() };
+          return {
+            next: {
+              ...prev,
+              event_chat_messages: prev.event_chat_messages.map((m) =>
+                m.id === messageId ? closed : m
+              ),
+            },
+            result: { message: closed },
           };
         })
     );

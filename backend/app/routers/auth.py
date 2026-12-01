@@ -10,6 +10,7 @@ from psycopg import Connection, errors as pg_errors
 
 from ..account import account_has_password, validate_new_password
 from ..database import get_db
+from ..media import MIGRATION_004_MISSING
 from ..roles import BUYER, attach_roles_one, grant_role, is_merchant
 from ..schemas import (
     AuthResponse,
@@ -184,7 +185,8 @@ def update_me(
     current_user: dict[str, Any] = Depends(get_current_user),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> UserEnvelope:
-    """Update the caller's display name (users.username) and/or leaderboard privacy.
+    """Update the caller's display name (users.username), leaderboard privacy
+    and/or profile photo (users.avatar_url; null removes it).
 
     The JWT only carries the user id, so the existing session stays valid and
     every later request sees the new values.
@@ -198,6 +200,9 @@ def update_me(
     if payload.anonymous_leaderboard is not None:
         assignments.append("anonymous_leaderboard = %s")
         params.append(payload.anonymous_leaderboard)
+    if payload.avatar_sent and payload.avatar_url != current_user.get("avatar_url"):
+        assignments.append("avatar_url = %s")
+        params.append(payload.avatar_url)
 
     if not assignments:
         return UserEnvelope(user=UserOut.model_validate(current_user))
@@ -227,9 +232,8 @@ def update_me(
         # Lost a race with another rename between the check and the UPDATE.
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_USERNAME_TAKEN) from exc
     except pg_errors.UndefinedColumn as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_MIGRATION_003_MISSING
-        ) from exc
+        detail = MIGRATION_004_MISSING if "avatar_url" in str(exc) else _MIGRATION_003_MISSING
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail) from exc
 
     if not updated:
         raise HTTPException(

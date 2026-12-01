@@ -30,6 +30,9 @@ import { BoothAnalyticsPanel } from '../components/merchant/BoothAnalyticsPanel'
 import { EventLeaderboardPanel } from '../components/event/EventLeaderboardPanel';
 import { EventGroupChatPanel } from '../components/event/EventGroupChatPanel';
 import { isOrganizer } from '../lib/roles';
+import { countActiveMeetups } from '../lib/meetupTimers';
+import { useNow } from '../lib/useNow';
+import type { EventChatMessage } from '../types/types';
 import { DemoTicketPills } from '../components/DemoTicketPills';
 
 type HubTab =
@@ -39,6 +42,19 @@ type HubTab =
   | 'merchant_setup'
   | 'leaderboard'
   | 'chat';
+
+/**
+ * "Meetups (N)": active meetup posts only (closed / expired excluded). Lives in
+ * its own component so the shared 1-second ticker re-renders just this label,
+ * not the whole hub (and the POS terminal inside it).
+ */
+const MeetupsTabLabel: React.FC<{ messages: EventChatMessage[]; eventId: string }> = ({
+  messages,
+  eventId,
+}) => {
+  const nowMs = useNow();
+  return <>Meetups ({countActiveMeetups(messages, eventId, nowMs)})</>;
+};
 
 export const EventHubPage: React.FC = () => {
   const { eventId } = useParams<{ eventId: string }>();
@@ -155,9 +171,9 @@ export const EventHubPage: React.FC = () => {
   }
 
   const isEnrolled = Boolean(participant || booth || isOrganizer(currentUser));
-  const meetupCount = liveDataset.event_chat_messages.filter(
-    (m) => m.event_id === event.id
-  ).length;
+  const meetupsLabel = (
+    <MeetupsTabLabel messages={liveDataset.event_chat_messages} eventId={event.id} />
+  );
 
   if (!isEnrolled && event.status === 'active') {
     return (
@@ -200,18 +216,18 @@ export const EventHubPage: React.FC = () => {
 
   const isPosView = activeTab === 'merchant_pos' && activeViewMode === 'merchant';
   const isMerchantView = activeViewMode === 'merchant';
-  const hubTabs: Array<{ id: HubTab; label: string; icon: React.ReactNode }> = isMerchantView
+  const hubTabs: Array<{ id: HubTab; label: React.ReactNode; icon: React.ReactNode }> = isMerchantView
     ? [
         { id: 'merchant_pos', label: 'POS', icon: <CreditCard className="h-3.5 w-3.5" /> },
         { id: 'merchant_analytics', label: 'Analytics', icon: <BarChart3 className="h-3.5 w-3.5" /> },
         { id: 'merchant_setup', label: 'Booth Setup', icon: <Settings2 className="h-3.5 w-3.5" /> },
         { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-3.5 w-3.5" /> },
-        { id: 'chat', label: `Meetups (${meetupCount})`, icon: <MessageSquare className="h-3.5 w-3.5" /> },
+        { id: 'chat', label: meetupsLabel, icon: <MessageSquare className="h-3.5 w-3.5" /> },
       ]
     : [
         { id: 'buyer_dashboard', label: 'My Pass', icon: <QrCode className="h-3.5 w-3.5" /> },
         { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-3.5 w-3.5" /> },
-        { id: 'chat', label: `Meetups (${meetupCount})`, icon: <MessageSquare className="h-3.5 w-3.5" /> },
+        { id: 'chat', label: meetupsLabel, icon: <MessageSquare className="h-3.5 w-3.5" /> },
       ];
   const showBoothBadge = Boolean(booth && isMerchantView);
   const toggleSoundMute = () => {

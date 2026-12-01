@@ -422,6 +422,7 @@ def compute_leaderboard_standing(entries: list[dict[str, Any]]) -> list[dict[str
                 "streak_expires_at": entry.get("streak_expires_at"),
                 "stamps_count": int(entry["stamps_count"]),
                 "rank_position": idx,
+                "avatar_url": entry.get("avatar_url") or None,
             }
         )
     return ranked

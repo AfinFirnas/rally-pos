@@ -5,7 +5,7 @@
 -- FRESH INSTALLS ONLY. This file describes the current schema for an empty
 -- database. Databases created from the pre-Phase-1 schema must be upgraded with
 -- sql/migrations/001_phase1_tenant_events_and_tx_items.sql and then
--- sql/migrations/002_phase2_user_types_and_roles.sql instead
+-- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 and 004, instead
 -- (re-running this file does NOT reshape existing tables).
 --
 -- Role model (Phase 2):
@@ -44,6 +44,8 @@ CREATE TABLE IF NOT EXISTS public.users (
     earned_badges TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
     -- Phase 5 (migration 003): show "Anonymous" on public leaderboards / TV.
     anonymous_leaderboard BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Phase 6 (migration 004): optional 1:1 profile photo (256x256 data URL / path).
+    avatar_url TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -264,6 +266,8 @@ CREATE TABLE IF NOT EXISTS public.tenant_items (
         CHECK (price_idr > 0),
     sort_order INTEGER NOT NULL DEFAULT 0,
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    -- Phase 6 (migration 004): optional 1:1 POS tile thumbnail.
+    image_url TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -386,7 +390,17 @@ CREATE TABLE IF NOT EXISTS public.event_chat_messages (
     target_activity TEXT,
     interested_user_ids UUID[] NOT NULL DEFAULT '{}'::UUID[],
     is_pinned BOOLEAN NOT NULL DEFAULT FALSE,
+    -- Phase 6 (migration 004): live meetup timer. A post is active while
+    -- closed_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()).
+    expires_at TIMESTAMPTZ,
+    closed_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- Official announcements never carry a timer and cannot be closed.
+    CONSTRAINT chk_chat_timers_only_for_meetups
+        CHECK (
+            message_type = 'looking_for'
+            OR (expires_at IS NULL AND closed_at IS NULL)
+        ),
     CONSTRAINT chk_chat_anti_spam_structure
         CHECK (
             (
@@ -414,6 +428,10 @@ CREATE TABLE IF NOT EXISTS public.event_chat_messages (
 
 CREATE INDEX IF NOT EXISTS idx_chat_event_created
     ON public.event_chat_messages (event_id, is_pinned DESC, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_chat_event_open
+    ON public.event_chat_messages (event_id, created_at DESC)
+    WHERE closed_at IS NULL;
 
 CREATE INDEX IF NOT EXISTS idx_chat_interested_gin
     ON public.event_chat_messages USING GIN (interested_user_ids);

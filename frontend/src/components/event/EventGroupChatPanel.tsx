@@ -1,24 +1,35 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
-  Filter,
-  MapPin,
   Megaphone,
   MessageSquare,
   Pin,
   Search,
   Send,
-  Sparkles,
-  Tag,
+  Timer,
   UserCheck,
-  Users,
   X,
+  XCircle,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { buildEventBooths } from '../../lib/booths';
+import {
+  MEETUP_DURATION_DEFAULT_MINUTES,
+  MEETUP_DURATION_MAX_MINUTES,
+  MEETUP_DURATION_MIN_MINUTES,
+  MEETUP_DURATION_PRESETS,
+  canCloseMeetup,
+  clampMeetupDuration,
+  formatMeetupCountdown,
+  getMeetupStatus,
+  isCountdownUrgent,
+  meetupMsLeft,
+} from '../../lib/meetupTimers';
 import { soundFeedback } from '../../lib/soundFeedback';
+import { useNow } from '../../lib/useNow';
 import { apiClient } from '../../services/apiClient';
 import { isOrganizer } from '../../lib/roles';
+import { UserAvatar } from '../UserAvatar';
 import type {
   ChatSenderRole,
   ClientDataset,
@@ -49,6 +60,22 @@ const ACTIVITY_TAGS = [
   'Hangout',
 ] as const;
 
+const ROLE_META: Record<ChatSenderRole, { label: string; dot: string }> = {
+  buyer: { label: 'Attendee', dot: 'bg-ink-dim' },
+  merchant: { label: 'Booth', dot: 'bg-brand' },
+  organizer: { label: 'Organizer', dot: 'bg-gold' },
+};
+
+const formatClock = (iso: string) =>
+  new Date(iso).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+
+const formatPresetLabel = (minutes: number) =>
+  minutes % 60 === 0 ? `${minutes / 60}h` : `${minutes}m`;
+
+const pillBase = 'rounded-lg border text-xs font-semibold transition';
+const pillIdle = 'border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink';
+const pillActive = 'border-brand bg-brand/15 text-ink';
+
 export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   event,
   dataset,
@@ -60,6 +87,11 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   const [targetCharacter, setTargetCharacter] = useState('');
   const [targetLocation, setTargetLocation] = useState('');
   const [targetActivity, setTargetActivity] = useState<string>(ACTIVITY_TAGS[0]);
+  // Duration: a preset pill, or 'custom' with the minutes typed in.
+  const [durationChoice, setDurationChoice] = useState<number | 'custom'>(
+    MEETUP_DURATION_DEFAULT_MINUTES
+  );
+  const [customMinutesRaw, setCustomMinutesRaw] = useState('');
 
   // Organizer Announcement State
   const [announcementText, setAnnouncementText] = useState('');
@@ -68,13 +100,47 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     isOrganizer(currentUser) ? 'announcement' : 'looking_for'
   );
 
-  // Feed Filters
+  // Feed toolbar: filters + the pinned-announcements dropdown
   const [characterFilter, setCharacterFilter] = useState('');
   const [locationFilter, setLocationFilter] = useState('ALL');
   const [activityFilter, setActivityFilter] = useState('ALL');
-  const [pinnedExpanded, setPinnedExpanded] = useState(false);
+  const [pinnedOpen, setPinnedOpen] = useState(false);
+  const pinnedWrapRef = useRef<HTMLDivElement>(null);
+  const pinnedButtonRef = useRef<HTMLButtonElement>(null);
   const [postingError, setPostingError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Live feed: shared 1-second ticker drives countdowns and active/ended moves.
+  const nowMs = useNow();
+  const [showEnded, setShowEnded] = useState(false);
+  const [feedError, setFeedError] = useState<string | null>(null);
+  const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
+  const [closingId, setClosingId] = useState<string | null>(null);
+
+  // A pending "Confirm close?" reverts after a few seconds.
+  useEffect(() => {
+    if (!confirmCloseId) return undefined;
+    const timer = setTimeout(() => setConfirmCloseId(null), 4000);
+    return () => clearTimeout(timer);
+  }, [confirmCloseId]);
+
+  // The pinned dropdown closes on Escape (focus back to the pill) or an outside click.
+  useEffect(() => {
+    if (!pinnedOpen) return undefined;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      setPinnedOpen(false);
+      pinnedButtonRef.current?.focus();
+    };
+    const onPointerDown = (e: PointerEvent) => {
+      if (!pinnedWrapRef.current?.contains(e.target as Node)) setPinnedOpen(false);
+    };
+    document.addEventListener('keydown', onKeyDown);
+    document.addEventListener('pointerdown', onPointerDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      document.removeEventListener('pointerdown', onPointerDown);
+    };
+  }, [pinnedOpen]);
 
   useEffect(() => {
     let active = true;
@@ -143,62 +209,66 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     return 'buyer';
   }, [currentUser, activeViewMode, eventBooths]);
 
-  const eventMessages = useMemo(() => {
-    const all = dataset.event_chat_messages.filter((m) => m.event_id === event.id);
+  const allEventMessages = useMemo(
+    () =>
+      dataset.event_chat_messages
+        .filter((m) => m.event_id === event.id)
+        .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
+    [dataset.event_chat_messages, event.id]
+  );
 
-    const filtered = all.filter((msg) => {
+  // Pinned announcements live behind the toolbar's "N Pinned" pill and ignore
+  // the feed filters, so the count never changes while someone is filtering.
+  const pinnedAnnouncements = useMemo(
+    () =>
+      allEventMessages.filter((m) => m.message_type === 'admin_announcement' && m.is_pinned),
+    [allEventMessages]
+  );
+
+  const filtersActive =
+    characterFilter.trim() !== '' || locationFilter !== 'ALL' || activityFilter !== 'ALL';
+
+  const unpinnedMessages = useMemo(() => {
+    const needle = characterFilter.trim().toLowerCase();
+    return allEventMessages.filter((msg) => {
       if (msg.message_type === 'admin_announcement') {
-        return locationFilter === 'ALL' && activityFilter === 'ALL' && !characterFilter.trim();
+        // Unpinned announcements show in the feed only while nothing is filtered.
+        return !msg.is_pinned && !filtersActive;
       }
-      if (
-        characterFilter.trim() &&
-        !(msg.target_character ?? '')
-          .toLowerCase()
-          .includes(characterFilter.trim().toLowerCase())
-      ) {
-        return false;
-      }
-      if (locationFilter !== 'ALL' && msg.target_location !== locationFilter) {
-        return false;
-      }
-      if (activityFilter !== 'ALL' && msg.target_activity !== activityFilter) {
-        return false;
-      }
+      if (needle && !(msg.target_character ?? '').toLowerCase().includes(needle)) return false;
+      if (locationFilter !== 'ALL' && msg.target_location !== locationFilter) return false;
+      if (activityFilter !== 'ALL' && msg.target_activity !== activityFilter) return false;
       return true;
     });
+  }, [allEventMessages, characterFilter, locationFilter, activityFilter, filtersActive]);
 
-    return filtered.sort((a, b) => {
-      if (a.is_pinned !== b.is_pinned) return a.is_pinned ? -1 : 1;
-      return Date.parse(b.created_at) - Date.parse(a.created_at);
-    });
-  }, [
-    dataset.event_chat_messages,
-    event.id,
-    characterFilter,
-    locationFilter,
-    activityFilter,
-  ]);
-
-  // Pinned announcements collapse into one banner strip above the feed.
-  const pinnedAnnouncements = useMemo(
-    () => eventMessages.filter((m) => m.message_type === 'admin_announcement' && m.is_pinned),
-    [eventMessages]
-  );
+  // Active feed: announcements (never expire) + open, unexpired meetups.
+  // Ended: closed or expired meetups, behind the "Show ended (N)" toggle.
   const feedMessages = useMemo(
-    () => eventMessages.filter((m) => !(m.message_type === 'admin_announcement' && m.is_pinned)),
-    [eventMessages]
+    () => unpinnedMessages.filter((m) => getMeetupStatus(m, nowMs) === 'active'),
+    [unpinnedMessages, nowMs]
   );
+  const endedMessages = useMemo(
+    () => unpinnedMessages.filter((m) => getMeetupStatus(m, nowMs) !== 'active'),
+    [unpinnedMessages, nowMs]
+  );
+
+  const avatarByUserId = useMemo(
+    () => new Map(dataset.users.map((u) => [u.id, u.avatar_url ?? null])),
+    [dataset.users]
+  );
+
+  const effectiveDuration =
+    durationChoice === 'custom' ? clampMeetupDuration(customMinutesRaw) : durationChoice;
 
   // Meetup (looking_for) posts for this event, regardless of filters.
   const meetupPostCount = useMemo(
-    () =>
-      dataset.event_chat_messages.filter(
-        (m) => m.event_id === event.id && m.message_type === 'looking_for'
-      ).length,
-    [dataset.event_chat_messages, event.id]
+    () => allEventMessages.filter((m) => m.message_type === 'looking_for').length,
+    [allEventMessages]
   );
   // Nothing to filter on an archived event that never had meetup posts.
   const showMeetupFilters = !(isEventArchived && meetupPostCount === 0);
+  const showToolbar = showMeetupFilters || pinnedAnnouncements.length > 0;
 
   const handleSelectCharacterChip = (char: string) => {
     // Tapping an already-selected chip always keeps it active (never wipes input)
@@ -253,6 +323,12 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
       setPostingError('Please pick a character chip or enter a character name (2+ characters).');
       return;
     }
+    if (effectiveDuration === null) {
+      setPostingError(
+        `Enter a duration between ${MEETUP_DURATION_MIN_MINUTES} and ${MEETUP_DURATION_MAX_MINUTES} minutes.`
+      );
+      return;
+    }
 
     setPostingError(null);
     setSubmitting(true);
@@ -265,6 +341,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
           target_location: effectiveLocation,
           target_activity: targetActivity,
           sender_role: senderRole,
+          duration_minutes: effectiveDuration,
         },
         currentUser
       );
@@ -284,75 +361,210 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     }
   };
 
-  const handleToggleInterested = async (msg: EventChatMessage) => {
-    if (!currentUser || !canPostToEvent) return;
-    await soundFeedback.playTapTick();
-
-    const { message: updatedMsg } = await apiClient.toggleMeetupInterest(
-      msg.id,
-      currentUser.id
-    );
-
+  const replaceMessage = (updatedMsg: EventChatMessage) =>
     onDatasetChange((prev) => ({
       ...prev,
       event_chat_messages: prev.event_chat_messages.map((m) =>
         m.id === updatedMsg.id ? updatedMsg : m
       ),
     }));
+
+  const handleToggleInterested = async (msg: EventChatMessage) => {
+    if (!currentUser || !canPostToEvent) return;
+    if (getMeetupStatus(msg, Date.now()) !== 'active') return;
+    setFeedError(null);
+    await soundFeedback.playTapTick();
+    try {
+      const { message: updatedMsg } = await apiClient.toggleMeetupInterest(
+        msg.id,
+        currentUser.id
+      );
+      replaceMessage(updatedMsg);
+    } catch (err) {
+      setFeedError(err instanceof Error ? err.message : 'Could not update your interest.');
+    }
   };
 
-  const renderAnnouncementBody = (msg: EventChatMessage) => {
+  // First tap arms the button ("Confirm close?"), the second closes the meetup.
+  const handleCloseMeetup = async (msg: EventChatMessage) => {
+    if (!currentUser) return;
+    if (confirmCloseId !== msg.id) {
+      setConfirmCloseId(msg.id);
+      return;
+    }
+    setConfirmCloseId(null);
+    setFeedError(null);
+    setClosingId(msg.id);
+    try {
+      const { message: closedMsg } = await apiClient.closeMeetup(event.id, msg.id, currentUser);
+      replaceMessage(closedMsg);
+      await soundFeedback.playTapTick();
+    } catch (err) {
+      setFeedError(err instanceof Error ? err.message : 'Could not close this meetup.');
+    } finally {
+      setClosingId(null);
+    }
+  };
+
+  const renderCountdown = (msg: EventChatMessage) => {
+    const msLeft = meetupMsLeft(msg, nowMs);
+    if (msLeft === null) return null;
+    const urgent = isCountdownUrgent(msLeft);
+    return (
+      <span
+        className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
+          urgent ? 'border-gold/40 bg-gold/10 text-gold' : 'border-line bg-recess text-ink-muted'
+        }`}
+        title={`Ends at ${formatClock(msg.expires_at ?? '')}`}
+      >
+        <Timer className="h-3 w-3" aria-hidden="true" />
+        {formatMeetupCountdown(msLeft)}
+      </span>
+    );
+  };
+
+  const renderInterestedPill = (msg: EventChatMessage, disabled: boolean) => {
     const isInterested = currentUser ? msg.interested_user_ids.includes(currentUser.id) : false;
     return (
-      <>
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2 font-semibold text-ink">
-            <Megaphone className="h-3.5 w-3.5 text-gold" />
-            <span>Official Announcement</span>
-            {msg.is_pinned && (
-              <span className="inline-flex items-center gap-0.5 font-medium text-ink-dim">
-                &middot; <Pin className="h-3 w-3" /> Pinned
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => void handleToggleInterested(msg)}
+        aria-pressed={isInterested}
+        className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold tabular-nums transition disabled:cursor-not-allowed disabled:opacity-50 ${
+          isInterested
+            ? 'border-brand/60 bg-brand/15 text-ink'
+            : 'border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink'
+        }`}
+      >
+        <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+        <span>Interested ({msg.interested_user_ids.length})</span>
+      </button>
+    );
+  };
+
+  // Compact two-row card: who + timer on top, the request + action below.
+  const renderMeetupCard = (msg: EventChatMessage) => {
+    const status = getMeetupStatus(msg, nowMs);
+    const ended = status !== 'active';
+    const isOwnPost = Boolean(currentUser && msg.sender_user_id === currentUser.id);
+    const canClose =
+      !ended && !isEventArchived && canCloseMeetup(msg, currentUser?.id, viewerIsOrganizer);
+    const role = ROLE_META[msg.sender_role] ?? ROLE_META.buyer;
+    const confirming = confirmCloseId === msg.id;
+
+    return (
+      <article
+        key={msg.id}
+        className={`rounded-xl border border-line bg-surface px-3.5 py-2.5 transition ${
+          ended ? 'opacity-60' : 'hover:border-line-strong'
+        }`}
+      >
+        <div className="flex items-center gap-2">
+          <UserAvatar
+            name={msg.sender_username}
+            src={avatarByUserId.get(msg.sender_user_id)}
+            className="h-6 w-6 shrink-0 rounded-full border border-line"
+            initialClassName="text-[10px]"
+          />
+          <span className="min-w-0 truncate text-sm font-semibold text-ink">
+            {msg.sender_username}
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-dim">
+            <span className={`h-1.5 w-1.5 rounded-full ${role.dot}`} aria-hidden="true" />
+            {role.label}
+          </span>
+          <span className="ml-auto flex shrink-0 items-center gap-2">
+            {ended ? (
+              <span className="rounded-full border border-line bg-raised px-2 py-0.5 text-[11px] font-semibold text-ink-muted">
+                {status === 'closed' ? 'Closed' : 'Ended'}
               </span>
+            ) : (
+              renderCountdown(msg)
             )}
-          </div>
-          <span className="text-[11px] text-ink-dim tabular-nums">
-            {msg.sender_username} &middot;{' '}
-            {new Date(msg.created_at).toLocaleTimeString('id-ID', {
-              hour: '2-digit',
-              minute: '2-digit',
-            })}
+            <span className="text-[11px] text-ink-dim tabular-nums">
+              {formatClock(msg.created_at)}
+            </span>
           </span>
         </div>
 
-        <p className="mt-2 text-sm leading-relaxed text-ink">{msg.announcement_text}</p>
-
-        <div className="mt-2.5 flex items-center justify-end">
-          <button
-            type="button"
-            disabled={!canPostToEvent}
-            onClick={() => void handleToggleInterested(msg)}
-            aria-pressed={isInterested}
-            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums transition disabled:opacity-50 ${
-              isInterested
-                ? 'border-brand/60 bg-brand/15 text-ink'
-                : 'border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink'
-            }`}
-          >
-            <UserCheck className="h-3.5 w-3.5" />
-            <span>
-              {isInterested ? 'Interested ✓' : "I'm Interested"} ({msg.interested_user_ids.length})
-            </span>
-          </button>
+        <div className="mt-1.5 flex items-center gap-3">
+          <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink-muted">
+            Looking for <strong className="font-semibold text-ink">{msg.target_character}</strong>{' '}
+            at <strong className="font-semibold text-ink">{msg.target_location}</strong> for{' '}
+            <strong className="font-semibold text-ink">{msg.target_activity}</strong>
+          </p>
+          <div className="flex shrink-0 items-center gap-2">
+            {isOwnPost && (
+              <span className="text-[11px] text-ink-dim tabular-nums">
+                {msg.interested_user_ids.length} interested
+              </span>
+            )}
+            {/* Poster (or an organizer) can close; organizers also keep Interested. */}
+            {canClose && (
+              <button
+                type="button"
+                disabled={closingId === msg.id}
+                onClick={() => void handleCloseMeetup(msg)}
+                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition disabled:opacity-50 ${
+                  confirming
+                    ? 'border-danger/60 bg-danger/10 text-danger'
+                    : 'border-line bg-raised text-ink-muted hover:border-danger/50 hover:text-danger'
+                }`}
+              >
+                <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>
+                  {closingId === msg.id
+                    ? 'Closing...'
+                    : confirming
+                      ? 'Confirm close?'
+                      : 'Close Meetup'}
+                </span>
+              </button>
+            )}
+            {!isOwnPost && renderInterestedPill(msg, !canPostToEvent || ended)}
+          </div>
         </div>
-      </>
+      </article>
     );
+  };
+
+  // Same two-row rhythm for official announcements (feed + pinned dropdown).
+  const renderAnnouncement = (msg: EventChatMessage) => (
+    <>
+      <div className="flex items-center gap-2 text-xs">
+        <Megaphone className="h-3.5 w-3.5 shrink-0 text-gold" aria-hidden="true" />
+        <span className="font-semibold text-ink">Official Announcement</span>
+        {msg.is_pinned && (
+          <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-ink-dim">
+            <Pin className="h-3 w-3" aria-hidden="true" /> Pinned
+          </span>
+        )}
+        <span className="ml-auto min-w-0 truncate text-[11px] text-ink-dim tabular-nums">
+          {msg.sender_username} &middot; {formatClock(msg.created_at)}
+        </span>
+      </div>
+      <div className="mt-1.5 flex items-center gap-3">
+        <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink">
+          {msg.announcement_text}
+        </p>
+        {renderInterestedPill(msg, !canPostToEvent)}
+      </div>
+    </>
+  );
+
+  const clearFilters = () => {
+    setCharacterFilter('');
+    setLocationFilter('ALL');
+    setActivityFilter('ALL');
   };
 
   return (
     <div className="grid gap-5 lg:grid-cols-12">
-      {/* Left 5 Cols: Cosplay & Meetup Finder */}
-      <div className="lg:col-span-5">
-        <div className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
+      {/* Left 5 Cols: Cosplay & Meetup Finder. Sticky on desktop and sized to fit
+          a laptop screen; the max-height guard only scrolls on very short screens. */}
+      <div className="min-w-0 lg:col-span-5">
+        <div className="rounded-2xl border border-line bg-surface p-4 sm:p-5 lg:sticky lg:top-[116px] lg:max-h-[calc(100vh-132px)] lg:overflow-y-auto">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <MessageSquare className="h-5 w-5 text-ink-muted" />
@@ -373,7 +585,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                   setComposerMode('announcement');
                   setPostingError(null);
                 }}
-                className={`tm-seg-btn min-h-[38px] py-1.5 ${composerMode === 'announcement' ? 'tm-seg-btn-active' : ''}`}
+                className={`tm-seg-btn min-h-[36px] py-1.5 ${composerMode === 'announcement' ? 'tm-seg-btn-active' : ''}`}
               >
                 Announcement
               </button>
@@ -383,7 +595,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                   setComposerMode('looking_for');
                   setPostingError(null);
                 }}
-                className={`tm-seg-btn min-h-[38px] py-1.5 ${composerMode === 'looking_for' ? 'tm-seg-btn-active' : ''}`}
+                className={`tm-seg-btn min-h-[36px] py-1.5 ${composerMode === 'looking_for' ? 'tm-seg-btn-active' : ''}`}
               >
                 Meetup Request
               </button>
@@ -447,11 +659,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
               </button>
             </form>
           ) : (
-            <form onSubmit={handlePostLookingFor} noValidate className="mt-4 space-y-4">
-              <p className="text-xs text-ink-muted">
-                Pick a character, venue spot, and activity to post a meetup card:
-              </p>
-
+            <form onSubmit={handlePostLookingFor} noValidate className="mt-4 space-y-3.5">
               {/* 1. Cosplayer / Character */}
               <div>
                 <label
@@ -470,13 +678,13 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                       if (postingError) setPostingError(null);
                     }}
                     placeholder="Type a character or tap a tag..."
-                    className="tm-input min-h-[44px] w-full py-2 pl-3.5 pr-11 text-sm"
+                    className="tm-input min-h-[40px] w-full py-2 pl-3.5 pr-11 text-sm"
                   />
                   {targetCharacter && (
                     <button
                       type="button"
                       onClick={() => setTargetCharacter('')}
-                      className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-ink-dim transition hover:bg-raised hover:text-ink"
+                      className="absolute right-1 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-lg text-ink-dim transition hover:bg-raised hover:text-ink"
                       aria-label="Clear character"
                     >
                       <X className="h-4 w-4" />
@@ -484,7 +692,8 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                   )}
                 </div>
 
-                <div className="mt-2 flex flex-wrap gap-1.5">
+                {/* One row of quick tags; scrolls sideways (no scrollbar) on narrow screens. */}
+                <div className="no-scrollbar mt-2 flex gap-1.5 overflow-x-auto">
                   {POPULAR_CHARACTER_CHIPS.map((char) => {
                     const isSelected =
                       targetCharacter.trim().toLowerCase() === char.toLowerCase();
@@ -494,10 +703,8 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                         type="button"
                         onClick={() => handleSelectCharacterChip(char)}
                         aria-pressed={isSelected}
-                        className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                          isSelected
-                            ? 'border-brand bg-brand/15 text-ink'
-                            : 'border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink'
+                        className={`${pillBase} shrink-0 whitespace-nowrap px-2.5 py-1.5 ${
+                          isSelected ? pillActive : pillIdle
                         }`}
                       >
                         {char}
@@ -507,32 +714,98 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                 </div>
               </div>
 
-              {/* 2. Location / Booth */}
-              <div>
-                <label
-                  htmlFor="chat-location"
-                  className="mb-1.5 block text-xs font-semibold text-ink"
-                >
-                  2. Location / Booth
-                </label>
-                <select
-                  id="chat-location"
-                  value={effectiveLocation}
-                  onChange={(e) => setTargetLocation(e.target.value)}
-                  className="tm-input min-h-[44px] w-full px-3.5 py-2.5 text-sm"
-                >
-                  {locationOptions.map((loc) => (
-                    <option key={loc} value={loc}>
-                      {loc}
-                    </option>
-                  ))}
-                </select>
+              {/* 2. Location / Booth + 3. Duration side by side */}
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="min-w-0">
+                  <label
+                    htmlFor="chat-location"
+                    className="mb-1.5 block text-xs font-semibold text-ink"
+                  >
+                    2. Location / Booth
+                  </label>
+                  <select
+                    id="chat-location"
+                    value={effectiveLocation}
+                    onChange={(e) => setTargetLocation(e.target.value)}
+                    className="tm-input h-9 w-full truncate px-3 text-xs"
+                  >
+                    {locationOptions.map((loc) => (
+                      <option key={loc} value={loc}>
+                        {loc}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="min-w-0">
+                  <span
+                    id="chat-duration-label"
+                    className="mb-1.5 block text-xs font-semibold text-ink"
+                  >
+                    3. Duration
+                  </span>
+                  <div
+                    role="radiogroup"
+                    aria-labelledby="chat-duration-label"
+                    className="grid h-9 grid-cols-5 gap-1"
+                  >
+                    {MEETUP_DURATION_PRESETS.map((minutes) => (
+                      <button
+                        key={minutes}
+                        type="button"
+                        role="radio"
+                        aria-checked={durationChoice === minutes}
+                        aria-label={`${minutes} minutes`}
+                        onClick={() => {
+                          setDurationChoice(minutes);
+                          if (postingError) setPostingError(null);
+                        }}
+                        className={`${pillBase} min-w-0 px-1 tabular-nums ${
+                          durationChoice === minutes ? pillActive : pillIdle
+                        }`}
+                      >
+                        {formatPresetLabel(minutes)}
+                      </button>
+                    ))}
+                    <label
+                      className={`${pillBase} flex min-w-0 items-center ${
+                        durationChoice === 'custom' ? pillActive : pillIdle
+                      }`}
+                      title={`Custom: ${MEETUP_DURATION_MIN_MINUTES}-${MEETUP_DURATION_MAX_MINUTES} minutes`}
+                    >
+                      <span className="sr-only">
+                        Custom duration in minutes ({MEETUP_DURATION_MIN_MINUTES}-
+                        {MEETUP_DURATION_MAX_MINUTES})
+                      </span>
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min={MEETUP_DURATION_MIN_MINUTES}
+                        max={MEETUP_DURATION_MAX_MINUTES}
+                        step={1}
+                        value={customMinutesRaw}
+                        onFocus={() => setDurationChoice('custom')}
+                        onChange={(e) => {
+                          setCustomMinutesRaw(e.target.value);
+                          setDurationChoice('custom');
+                          if (postingError) setPostingError(null);
+                        }}
+                        onBlur={() => {
+                          const clamped = clampMeetupDuration(customMinutesRaw);
+                          if (clamped !== null) setCustomMinutesRaw(String(clamped));
+                        }}
+                        placeholder="min"
+                        className="h-full w-full min-w-0 bg-transparent text-center tabular-nums text-ink placeholder:font-medium placeholder:text-ink-dim focus:outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                      />
+                    </label>
+                  </div>
+                </div>
               </div>
 
-              {/* 3. Activity */}
+              {/* 4. Activity */}
               <div>
                 <span className="mb-1.5 block text-xs font-semibold text-ink">
-                  3. Activity
+                  4. Activity
                 </span>
                 <div className="flex flex-wrap gap-1.5">
                   {ACTIVITY_TAGS.map((act) => (
@@ -541,29 +814,14 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                       type="button"
                       onClick={() => setTargetActivity(act)}
                       aria-pressed={targetActivity === act}
-                      className={`min-h-[36px] rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                        targetActivity === act
-                          ? 'border-brand bg-brand/15 text-ink'
-                          : 'border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink'
+                      className={`${pillBase} px-2.5 py-1.5 ${
+                        targetActivity === act ? pillActive : pillIdle
                       }`}
                     >
                       {act}
                     </button>
                   ))}
                 </div>
-              </div>
-
-              {/* Live Preview */}
-              <div className="rounded-xl border border-line bg-recess p-3 text-xs text-ink-muted">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-dim">Preview</p>
-                <p className="mt-1 leading-relaxed">
-                  &ldquo;Looking for{' '}
-                  <strong className="font-semibold text-ink">
-                    {targetCharacter.trim() || '[Character]'}
-                  </strong>{' '}
-                  at <strong className="font-semibold text-ink">{effectiveLocation}</strong> for{' '}
-                  <strong className="font-semibold text-ink">{targetActivity}</strong>&rdquo;
-                </p>
               </div>
 
               <button
@@ -580,216 +838,188 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
       </div>
 
       {/* Right 7 Cols: Filterable Live Meetup Board */}
-      <div className="space-y-4 lg:col-span-7">
-        {/* Pinned announcements: one compact strip so meetup cards stay above the fold */}
-        {pinnedAnnouncements.length > 0 && (
-          <section className="overflow-hidden rounded-xl border border-line border-l-[3px] border-l-gold bg-surface">
-            <button
-              type="button"
-              onClick={() => setPinnedExpanded((prev) => !prev)}
-              aria-expanded={pinnedExpanded}
-              aria-controls="pinned-announcements"
-              className="flex min-h-[44px] w-full items-center gap-2 px-3.5 py-2 text-left text-xs transition hover:bg-raised/60"
-            >
-              <Megaphone className="h-3.5 w-3.5 shrink-0 text-gold" />
-              <span className="shrink-0 font-semibold text-ink tabular-nums">
-                {pinnedAnnouncements.length} Pinned{' '}
-                {pinnedAnnouncements.length === 1 ? 'Announcement' : 'Announcements'}
-              </span>
-              <span className="min-w-0 flex-1 truncate text-ink-dim">
-                {pinnedExpanded ? '' : pinnedAnnouncements[0].announcement_text}
-              </span>
-              <span className="inline-flex shrink-0 items-center gap-1 font-medium text-ink-muted">
-                <span aria-hidden="true">&bull;</span>
-                {pinnedExpanded ? 'Collapse' : 'Expand'}
-                <ChevronDown
-                  className={`h-3.5 w-3.5 transition-transform ${pinnedExpanded ? 'rotate-180' : ''}`}
-                />
-              </span>
-            </button>
-            {pinnedExpanded && (
-              <div id="pinned-announcements" className="divide-y divide-line border-t border-line">
-                {pinnedAnnouncements.map((msg) => (
-                  <div key={msg.id} className="px-3.5 py-3">
-                    {renderAnnouncementBody(msg)}
+      <div className="min-w-0 space-y-3 lg:col-span-7">
+        {/* One slim toolbar: search | location | activity | N Pinned. Sticky on
+            desktop; the ::before strip fills the gap up to the event sub-nav. */}
+        {showToolbar && (
+          <div className="relative z-20 border-b border-line bg-canvas pb-2 lg:sticky lg:top-[116px] lg:before:absolute lg:before:inset-x-0 lg:before:bottom-full lg:before:h-4 lg:before:bg-canvas lg:before:content-['']">
+            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+              {showMeetupFilters && (
+                <>
+                  <div className="relative min-w-0 basis-full sm:basis-auto sm:flex-1">
+                    <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-dim" />
+                    <input
+                      type="text"
+                      value={characterFilter}
+                      onChange={(e) => setCharacterFilter(e.target.value)}
+                      placeholder="Search character..."
+                      aria-label="Search meetups by character"
+                      className="tm-input h-9 w-full pl-8 pr-8 text-xs"
+                    />
+                    {characterFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setCharacterFilter('')}
+                        className="absolute right-1 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-ink-dim hover:text-ink"
+                        aria-label="Clear character search"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    )}
                   </div>
-                ))}
-              </div>
-            )}
-          </section>
-        )}
 
-        {/* Filters Bar */}
-        {showMeetupFilters && (
-          <div className="rounded-2xl border border-line bg-surface p-4">
-            <div className="mb-2.5 flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
-                <Filter className="h-3.5 w-3.5 text-ink-muted" />
-                Filter Meetups
-              </span>
-              {(characterFilter || locationFilter !== 'ALL' || activityFilter !== 'ALL') && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCharacterFilter('');
-                    setLocationFilter('ALL');
-                    setActivityFilter('ALL');
-                  }}
-                  className="text-xs font-semibold text-brand-hover hover:underline"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-
-            <div className="grid gap-2 sm:grid-cols-3">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-dim" />
-                <input
-                  type="text"
-                  value={characterFilter}
-                  onChange={(e) => setCharacterFilter(e.target.value)}
-                  placeholder="Character..."
-                  className="tm-input min-h-[40px] w-full py-2 pl-8 pr-8 text-xs"
-                />
-                {characterFilter && (
-                  <button
-                    type="button"
-                    onClick={() => setCharacterFilter('')}
-                    className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-ink-dim hover:text-ink"
-                    aria-label="Clear character filter"
+                  <select
+                    value={locationFilter}
+                    onChange={(e) => setLocationFilter(e.target.value)}
+                    aria-label="Filter by location"
+                    className="tm-input h-9 min-w-0 flex-1 px-2.5 text-xs sm:w-40 sm:flex-none"
                   >
-                    <X className="h-3.5 w-3.5" />
+                    <option value="ALL">All Locations</option>
+                    {locationOptions.map((loc) => (
+                      <option key={loc} value={loc}>
+                        {loc}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={activityFilter}
+                    onChange={(e) => setActivityFilter(e.target.value)}
+                    aria-label="Filter by activity"
+                    className="tm-input h-9 min-w-0 flex-1 px-2.5 text-xs sm:w-36 sm:flex-none"
+                  >
+                    <option value="ALL">All Activities</option>
+                    {ACTIVITY_TAGS.map((act) => (
+                      <option key={act} value={act}>
+                        {act}
+                      </option>
+                    ))}
+                  </select>
+
+                  {filtersActive && (
+                    <button
+                      type="button"
+                      onClick={clearFilters}
+                      title="Clear filters"
+                      aria-label="Clear filters"
+                      className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-ink-dim transition hover:bg-raised hover:text-ink"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  )}
+                </>
+              )}
+
+              {pinnedAnnouncements.length > 0 && (
+                // Not positioned: the dropdown anchors to the full toolbar width.
+                <div ref={pinnedWrapRef} className="shrink-0 sm:ml-auto">
+                  <button
+                    ref={pinnedButtonRef}
+                    type="button"
+                    onClick={() => setPinnedOpen((prev) => !prev)}
+                    aria-expanded={pinnedOpen}
+                    aria-controls="pinned-announcements"
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold tabular-nums text-gold transition ${
+                      pinnedOpen
+                        ? 'border-gold/60 bg-gold/15'
+                        : 'border-gold/35 bg-gold/10 hover:border-gold/60'
+                    }`}
+                  >
+                    <Pin className="h-3.5 w-3.5" aria-hidden="true" />
+                    {pinnedAnnouncements.length} Pinned
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform ${pinnedOpen ? 'rotate-180' : ''}`}
+                      aria-hidden="true"
+                    />
                   </button>
-                )}
-              </div>
 
-              <select
-                value={locationFilter}
-                onChange={(e) => setLocationFilter(e.target.value)}
-                className="tm-input min-h-[40px] px-3 py-2 text-xs"
-              >
-                <option value="ALL">All Locations</option>
-                {locationOptions.map((loc) => (
-                  <option key={loc} value={loc}>
-                    {loc}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={activityFilter}
-                onChange={(e) => setActivityFilter(e.target.value)}
-                className="tm-input min-h-[40px] px-3 py-2 text-xs"
-              >
-                <option value="ALL">All Activities</option>
-                {ACTIVITY_TAGS.map((act) => (
-                  <option key={act} value={act}>
-                    {act}
-                  </option>
-                ))}
-              </select>
+                  {pinnedOpen && (
+                    <div
+                      id="pinned-announcements"
+                      role="region"
+                      aria-label="Pinned announcements"
+                      className="absolute inset-x-0 top-full z-30 mt-1 max-h-[50vh] divide-y divide-line overflow-y-auto rounded-xl border border-line border-l-[3px] border-l-gold bg-surface shadow-2xl shadow-black/50"
+                    >
+                      {pinnedAnnouncements.map((msg) => (
+                        <div key={msg.id} className="px-3.5 py-2.5">
+                          {renderAnnouncement(msg)}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           </div>
         )}
 
+        {feedError && (
+          <div
+            role="alert"
+            className="flex items-start justify-between gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs font-medium text-ink"
+          >
+            <span>{feedError}</span>
+            <button
+              type="button"
+              onClick={() => setFeedError(null)}
+              className="shrink-0 text-ink-dim hover:text-ink"
+              aria-label="Dismiss"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         {/* Feed Messages */}
-        <div className="space-y-3">
+        <div className="space-y-2">
           {feedMessages.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-line py-10 text-center text-xs text-ink-muted">
               {isEventArchived && meetupPostCount === 0
                 ? 'No meetup posts were made during this event.'
-                : 'No matching meetup requests yet.'}
+                : endedMessages.length > 0
+                  ? 'No active meetups right now.'
+                  : 'No matching meetup requests yet.'}
             </div>
           ) : (
-            feedMessages.map((msg) => {
-              if (msg.message_type === 'admin_announcement') {
-                return (
-                  <article
-                    key={msg.id}
-                    className="rounded-2xl border border-line border-l-[3px] border-l-gold bg-surface p-4"
-                  >
-                    {renderAnnouncementBody(msg)}
-                  </article>
-                );
-              }
-
-              const isInterested = currentUser
-                ? msg.interested_user_ids.includes(currentUser.id)
-                : false;
-              const roleLabel =
-                msg.sender_role === 'merchant'
-                  ? 'Booth'
-                  : msg.sender_role === 'organizer'
-                    ? 'Organizer'
-                    : 'Attendee';
-
-              return (
+            feedMessages.map((msg) =>
+              msg.message_type === 'admin_announcement' ? (
                 <article
                   key={msg.id}
-                  className="rounded-2xl border border-line bg-surface p-4 transition hover:border-line-strong"
+                  className="rounded-xl border border-line border-l-[3px] border-l-gold bg-surface px-3.5 py-2.5"
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex items-center gap-2 text-xs">
-                      <span className="text-sm font-semibold text-ink">
-                        {msg.sender_username}
-                      </span>
-                      <span className="text-ink-dim" aria-hidden="true">
-                        &middot;
-                      </span>
-                      <span className="font-medium text-ink-muted">{roleLabel}</span>
-                    </div>
-                    <span className="text-[11px] text-ink-dim tabular-nums">
-                      {new Date(msg.created_at).toLocaleTimeString('id-ID', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </div>
-
-                  <p className="mt-2.5 text-sm leading-relaxed text-ink-muted">
-                    Looking for{' '}
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2 py-0.5 font-semibold text-ink">
-                      <Sparkles className="h-3 w-3 text-ink-muted" />
-                      {msg.target_character}
-                    </span>{' '}
-                    at{' '}
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2 py-0.5 font-medium text-ink">
-                      <MapPin className="h-3 w-3 text-ink-muted" />
-                      {msg.target_location}
-                    </span>{' '}
-                    for{' '}
-                    <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2 py-0.5 font-medium text-ink">
-                      <Tag className="h-3 w-3 text-ink-muted" />
-                      {msg.target_activity}
-                    </span>
-                  </p>
-
-                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-2.5">
-                    <span className="inline-flex items-center gap-1 text-xs text-ink-dim tabular-nums">
-                      <Users className="h-3.5 w-3.5" />
-                      {msg.interested_user_ids.length} interested
-                    </span>
-                    <button
-                      type="button"
-                      disabled={!canPostToEvent}
-                      onClick={() => void handleToggleInterested(msg)}
-                      aria-pressed={isInterested}
-                      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
-                        isInterested
-                          ? 'border-brand/60 bg-brand/15 text-ink'
-                          : 'border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink'
-                      }`}
-                    >
-                      <UserCheck className="h-3.5 w-3.5" />
-                      <span>{isInterested ? 'Interested ✓' : "I'm Interested"}</span>
-                    </button>
-                  </div>
+                  {renderAnnouncement(msg)}
                 </article>
-              );
-            })
+              ) : (
+                renderMeetupCard(msg)
+              )
+            )
           )}
         </div>
+
+        {/* Ended (closed / expired) meetups, collapsed by default */}
+        {endedMessages.length > 0 && (
+          <div className="pt-1">
+            <button
+              type="button"
+              onClick={() => setShowEnded((prev) => !prev)}
+              aria-expanded={showEnded}
+              aria-controls="ended-meetups"
+              className="mx-auto flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-ink-muted transition hover:bg-raised hover:text-ink"
+            >
+              <span className="tabular-nums">
+                {showEnded ? 'Hide ended' : 'Show ended'} ({endedMessages.length})
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 transition-transform ${showEnded ? 'rotate-180' : ''}`}
+              />
+            </button>
+            {showEnded && (
+              <div id="ended-meetups" className="mt-2 space-y-2">
+                {endedMessages.map((msg) => renderMeetupCard(msg))}
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

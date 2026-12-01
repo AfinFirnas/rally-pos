@@ -28,9 +28,9 @@ def get_event_leaderboard(
 
         # Privacy rules: NEVER select or return actual_spent_idr on the public
         # leaderboard, and show "Anonymous" for users who opted out.
-        # anonymous_leaderboard is read through to_jsonb(u) so this query keeps
-        # working (everyone visible) on databases where migration 003 has not
-        # been applied yet.
+        # anonymous_leaderboard / avatar_url are read through to_jsonb(u) so this
+        # query keeps working (everyone visible, no photos) on databases where
+        # migrations 003 / 004 have not been applied yet.
         cur.execute(
             """
             SELECT
@@ -40,6 +40,7 @@ def get_event_leaderboard(
                 u.username,
                 COALESCE((to_jsonb(u) ->> 'anonymous_leaderboard')::BOOLEAN, FALSE)
                     AS anonymous_leaderboard,
+                to_jsonb(u) ->> 'avatar_url' AS avatar_url,
                 ep.leaderboard_idr,
                 ep.streak_expires_at,
                 (

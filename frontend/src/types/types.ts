@@ -62,6 +62,11 @@ export interface UserRecord {
    * migration 003) do not have it; missing means false.
    */
   anonymous_leaderboard?: boolean;
+  /**
+   * Phase 6: optional 1:1 profile photo (256x256 compressed data URL or image
+   * path). Missing / null means "show the letter initial".
+   */
+  avatar_url?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -174,6 +179,8 @@ export interface TenantItem {
   price_idr: number;
   sort_order: number;
   is_active: boolean;
+  /** Phase 6: optional 1:1 POS tile thumbnail. Missing / null = text-only tile. */
+  image_url?: string | null;
   created_at: string;
 }
 
@@ -241,6 +248,13 @@ export interface EventChatMessage {
   target_activity: string | null;
   interested_user_ids: string[];
   is_pinned: boolean;
+  /**
+   * Phase 6 live meetup timer (looking_for posts only). Missing / null on
+   * announcements, older posts and APIs before migration 004: never expires.
+   */
+  expires_at?: string | null;
+  /** Set when the poster or an organizer closed the meetup early. */
+  closed_at?: string | null;
   created_at: string;
 }
 
@@ -285,6 +299,8 @@ export interface LeaderboardEntry {
   streak_expires_at: string | null;
   stamps_count: number;
   rank_position: number;
+  /** Phase 6: profile photo; always null for anonymous users. */
+  avatar_url?: string | null;
 }
 
 // ============================================================================

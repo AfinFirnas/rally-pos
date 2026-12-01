@@ -10,7 +10,12 @@ import {
   Sparkles,
   Trophy,
 } from 'lucide-react';
-import { isAnonymousHandle, leaderboardHandle } from '../../lib/accountSettings';
+import {
+  isAnonymousHandle,
+  leaderboardAvatar,
+  leaderboardHandle,
+} from '../../lib/accountSettings';
+import { UserAvatar } from '../UserAvatar';
 import { computeLeaderboardStanding, formatIdr } from '../../lib/ledgerEngine';
 import { apiClient } from '../../services/apiClient';
 import type { ClientDataset, Event, LeaderboardEntry } from '../../types/types';
@@ -92,6 +97,16 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
     () => new Map(dataset.users.map((u) => [u.id, leaderboardHandle(u)])),
     [dataset.users]
   );
+  // Fallback photos for Demo Mode / local standings (null for anonymous users).
+  const avatarMap = useMemo(
+    () => new Map(dataset.users.map((u) => [u.id, leaderboardAvatar(u)])),
+    [dataset.users]
+  );
+  /** "Hide Names" and anonymous users also hide the photo (it identifies them). */
+  const rowAvatar = (entry: LeaderboardEntry): string | null => {
+    if (privacyMask || isAnonymousHandle(entry.username)) return null;
+    return entry.avatar_url !== undefined ? entry.avatar_url ?? null : avatarMap.get(entry.user_id) ?? null;
+  };
 
   const totalBoothSlots = useMemo(
     () => dataset.tenant_events.filter((te) => te.event_id === event.id).length + 1,
@@ -280,8 +295,16 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
                     </span>
                   </div>
 
+                  <UserAvatar
+                    name={displayName}
+                    src={rowAvatar(entry)}
+                    className={`mt-2 rounded-full border border-line-strong ${
+                      tvMode ? 'h-12 w-12 sm:h-14 sm:w-14' : 'h-8 w-8 sm:h-10 sm:w-10'
+                    }`}
+                    initialClassName={tvMode ? 'text-base' : 'text-xs sm:text-sm'}
+                  />
                   <p
-                    className={`mt-2 w-full truncate font-semibold text-ink ${
+                    className={`mt-1.5 w-full truncate font-semibold text-ink ${
                       tvMode ? 'text-lg sm:text-xl' : 'text-xs sm:text-base'
                     }`}
                   >
@@ -348,6 +371,12 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
                     <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-xs font-semibold text-ink-muted tabular-nums">
                       #{entry.rank_position}
                     </span>
+                    <UserAvatar
+                      name={displayName}
+                      src={rowAvatar(entry)}
+                      className={`rounded-full border border-line ${tvMode ? 'h-10 w-10' : 'h-8 w-8'}`}
+                      initialClassName={tvMode ? 'text-sm' : 'text-xs'}
+                    />
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span
