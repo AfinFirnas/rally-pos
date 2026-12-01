@@ -7,7 +7,6 @@ import {
   Route,
   Routes,
   useLocation,
-  useNavigate,
   useParams,
 } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
@@ -15,17 +14,15 @@ import {
   AlertTriangle,
   ArrowRight,
   Calendar,
-  LogOut,
   QrCode,
   RefreshCw,
-  Shield,
   ShoppingBag,
   Store,
-  User as UserIcon,
   WifiOff,
 } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import { InstallAppButton, InstallPwaBanner } from './components/InstallPwaBanner';
+import { AccountMenu } from './components/AccountMenu';
 import { AuthPage } from './pages/AuthPage';
 import { GlobalProfilePage } from './pages/GlobalProfilePage';
 import { EventsDirectoryPage } from './pages/EventsDirectoryPage';
@@ -102,10 +99,8 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     activeViewMode,
     activeEventId,
     switchViewMode,
-    logout,
     isDemoMode,
   } = useApp();
-  const navigate = useNavigate();
   const location = useLocation();
 
   const handleModeToggle = async (targetMode: 'buyer' | 'merchant') => {
@@ -114,11 +109,6 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     } catch {
       // Only shown when user has unlocked a booth
     }
-  };
-
-  const handleSignOut = async () => {
-    await logout();
-    navigate('/auth');
   };
 
   const isOnAuthPage = location.pathname.startsWith('/auth');
@@ -172,16 +162,6 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                     Event Hub
                   </NavLink>
                 )}
-                <NavLink to="/profile" className={navLinkClass}>
-                  <UserIcon className="h-4 w-4" />
-                  Profile
-                </NavLink>
-                {isOrganizer(currentUser) && (
-                  <NavLink to="/admin" className={navLinkClass}>
-                    <Shield className="h-4 w-4" />
-                    Organizer
-                  </NavLink>
-                )}
               </nav>
             )}
           </div>
@@ -192,9 +172,10 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
             {currentUser ? (
               <>
-                {/* Only show Buyer | Booth switcher after user has unlocked a booth */}
+                {/* Only show Buyer | Booth switcher after user has unlocked a booth.
+                    Below sm it lives in the account menu instead. */}
                 {isMerchant(currentUser) && (
-                  <div className="tm-seg" role="group" aria-label="Pass or Booth mode">
+                  <div className="tm-seg hidden sm:inline-flex" role="group" aria-label="Pass or Booth mode">
                     <button
                       type="button"
                       aria-pressed={activeViewMode === 'buyer'}
@@ -220,24 +201,7 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                   </div>
                 )}
 
-                <Link
-                  to="/profile"
-                  className="hidden sm:flex h-8 w-8 items-center justify-center rounded-full border border-line bg-raised text-xs font-semibold text-ink transition hover:border-line-strong"
-                  title={currentUser.username}
-                  aria-label={`Profile: ${currentUser.username}`}
-                >
-                  {currentUser.username.slice(0, 1).toUpperCase()}
-                </Link>
-
-                <button
-                  type="button"
-                  onClick={() => void handleSignOut()}
-                  className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-ink-dim transition hover:bg-raised hover:text-ink"
-                  title="Sign Out"
-                  aria-label="Sign Out"
-                >
-                  <LogOut className="h-4 w-4" />
-                </button>
+                <AccountMenu />
               </>
             ) : (
               !isOnAuthPage && (
@@ -261,14 +225,6 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             {activeEventId && (
               <NavLink to={`/event/${activeEventId}`} className={mobileNavLinkClass}>
                 Event Hub
-              </NavLink>
-            )}
-            <NavLink to="/profile" className={mobileNavLinkClass}>
-              Profile
-            </NavLink>
-            {isOrganizer(currentUser) && (
-              <NavLink to="/admin" className={mobileNavLinkClass}>
-                Organizer
               </NavLink>
             )}
           </nav>
