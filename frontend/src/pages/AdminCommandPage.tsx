@@ -9,6 +9,7 @@ import {
   Flame,
   Gift,
   KeyRound,
+  MapPin,
   Play,
   Plus,
   Radar,
@@ -20,8 +21,10 @@ import {
   Sparkles,
   Ticket,
   Upload,
+  X,
   Zap,
 } from 'lucide-react';
+import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import { useApp } from '../context/AppContext';
 import { formatIdr, parseIdrInput } from '../lib/ledgerEngine';
 import { soundFeedback } from '../lib/soundFeedback';
@@ -44,7 +47,13 @@ function csvEscape(value: string | number | boolean | null | undefined): string 
 }
 
 export const AdminCommandPage: React.FC = () => {
-  const { currentUser, dataset, updateDataset } = useApp();
+  const {
+    currentUser,
+    dataset,
+    updateDataset,
+    createEvent: createEventAction,
+    updateEventMeetupLocations,
+  } = useApp();
   const liveDataset = dataset;
 
   const updateLiveDataset = (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => {
@@ -71,6 +80,15 @@ export const AdminCommandPage: React.FC = () => {
   const [newEventDesc, setNewEventDesc] = useState('');
   const [newEventMinSpend, setNewEventMinSpend] = useState('20000');
   const [newEventPin, setNewEventPin] = useState('123456');
+  const [newMeetupLocations, setNewMeetupLocations] = useState<string[]>([
+    ...DEFAULT_MEETUP_LOCATIONS,
+  ]);
+  const [newMeetupLocationInput, setNewMeetupLocationInput] = useState('');
+  const [meetupLocationsDraft, setMeetupLocationsDraft] = useState<string[]>([
+    ...DEFAULT_MEETUP_LOCATIONS,
+  ]);
+  const [meetupLocationInput, setMeetupLocationInput] = useState('');
+  const [savingMeetupLocations, setSavingMeetupLocations] = useState(false);
   const [creatingEvent, setCreatingEvent] = useState(false);
 
   // Ticket UID Generator & CSV State
@@ -99,6 +117,15 @@ export const AdminCommandPage: React.FC = () => {
     [liveDataset.events, selectedEventId]
   );
 
+  // Reset the meetup-location draft only when a different event is selected,
+  // so background dataset refreshes don't wipe unsaved edits.
+  const [meetupDraftEventId, setMeetupDraftEventId] = useState<string | null>(null);
+  if (selectedEvent && selectedEvent.id !== meetupDraftEventId) {
+    setMeetupDraftEventId(selectedEvent.id);
+    setMeetupLocationsDraft([...selectedEvent.meetup_locations]);
+    setMeetupLocationInput('');
+  }
+
   const userMap = useMemo(
     () => new Map(liveDataset.users.map((u) => [u.id, u])),
     [liveDataset.users]
@@ -119,14 +146,15 @@ export const AdminCommandPage: React.FC = () => {
       .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   }, [liveDataset.ticket_uids, selectedEvent, ticketSearch, userMap]);
 
-  // Floor Traffic Radar: booths sorted strictly from lowest to highest unique_stamps_count
+  // Floor Traffic Radar: prioritize booths with the fewest unique buyers
   const radarBooths = useMemo(() => {
     if (!selectedEvent) return [];
     return liveDataset.tenants
       .filter((t) => t.event_id === selectedEvent.id)
       .sort((a, b) => {
-        if (a.unique_stamps_count !== b.unique_stamps_count) {
-          return a.unique_stamps_count - b.unique_stamps_count;
+        const buyerDifference = a.total_buyers - b.total_buyers;
+        if (buyerDifference !== 0) {
+          return buyerDifference;
         }
         return a.event_sales_idr - b.event_sales_idr;
       });
@@ -221,30 +249,67 @@ export const AdminCommandPage: React.FC = () => {
     setCreatingEvent(true);
     setErrorMsg(null);
     try {
-      const { event: newEvent } = await apiClient.createEvent(
-        {
-          name: cleanName,
-          description:
-            newEventDesc.trim() || 'Live Dual-IDR POS & Stamp Rally event.',
-          min_stamp_spend_idr: minSpend,
-          admin_void_pin: cleanPin,
-        },
-        currentUser?.id
-      );
-
-      updateLiveDataset((prev) => ({
-        ...prev,
-        events: [newEvent, ...prev.events],
-      }));
+      const newEvent = await createEventAction({
+        name: cleanName,
+        description:
+          newEventDesc.trim() || 'Live Dual-IDR POS & Stamp Rally event.',
+        min_stamp_spend_idr: minSpend,
+        admin_void_pin: cleanPin,
+        meetup_locations: newMeetupLocations,
+      });
       setSelectedEventId(newEvent.id);
       setNewEventName('');
       setNewEventDesc('');
+      setNewMeetupLocations([...DEFAULT_MEETUP_LOCATIONS]);
+      setNewMeetupLocationInput('');
       await soundFeedback.playSuccessChime(false);
       showToast(`Created draft event "${newEvent.name}". Click Start Event to go live!`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to create event.');
     } finally {
       setCreatingEvent(false);
+    }
+  };
+
+  const addNewMeetupLocation = () => {
+    const location = newMeetupLocationInput.trim();
+    if (!location) return;
+    setNewMeetupLocations((locations) =>
+      locations.some((item) => item.toLowerCase() === location.toLowerCase())
+        ? locations
+        : [...locations, location]
+    );
+    setNewMeetupLocationInput('');
+  };
+
+  const addMeetupLocation = () => {
+    const location = meetupLocationInput.trim();
+    if (!location) return;
+    setMeetupLocationsDraft((locations) =>
+      locations.some((item) => item.toLowerCase() === location.toLowerCase())
+        ? locations
+        : [...locations, location]
+    );
+    setMeetupLocationInput('');
+  };
+
+  const handleSaveMeetupLocations = async () => {
+    if (!selectedEvent) return;
+    setSavingMeetupLocations(true);
+    setErrorMsg(null);
+    try {
+      const updatedEvent = await updateEventMeetupLocations(
+        selectedEvent.id,
+        meetupLocationsDraft
+      );
+      setMeetupLocationsDraft(updatedEvent.meetup_locations);
+      showToast(`Meetup locations saved for ${updatedEvent.name}.`);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to save meetup locations.'
+      );
+    } finally {
+      setSavingMeetupLocations(false);
     }
   };
 
@@ -730,7 +795,7 @@ export const AdminCommandPage: React.FC = () => {
                   <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
                     <th className="py-2.5 pr-3">Select</th>
                     <th className="py-2.5 pr-3">Booth</th>
-                    <th className="py-2.5 pr-3">Unique Stamps</th>
+                    <th className="py-2.5 pr-3">Total Buyers</th>
                     <th className="py-2.5 pr-3">Real Sales (IDR)</th>
                     <th className="py-2.5 pr-3">Cold-Booth Bounty Status</th>
                     <th className="py-2.5 text-right">Action</th>
@@ -766,12 +831,12 @@ export const AdminCommandPage: React.FC = () => {
                         <td className="py-3 pr-3">
                           <span
                             className={`rounded-full px-2.5 py-0.5 font-mono font-bold ${
-                              booth.unique_stamps_count <= 2
+                              booth.total_buyers <= 2
                                 ? 'bg-rose-500/20 text-rose-300'
                                 : 'bg-emerald-500/15 text-emerald-300'
                             }`}
                           >
-                            {booth.unique_stamps_count} stamps
+                            {booth.total_buyers} {booth.total_buyers === 1 ? 'buyer' : 'buyers'}
                           </span>
                         </td>
                         <td className="py-3 pr-3 font-mono font-semibold text-slate-200">
@@ -1261,6 +1326,56 @@ export const AdminCommandPage: React.FC = () => {
                 className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white"
               />
             </div>
+            <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+                Venue Meetup Locations
+              </h3>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newMeetupLocationInput}
+                  onChange={(e) => setNewMeetupLocationInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addNewMeetupLocation();
+                    }
+                  }}
+                  placeholder="e.g. West Atrium"
+                  className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                />
+                <button
+                  type="button"
+                  onClick={addNewMeetupLocation}
+                  className="rounded-lg border border-indigo-500/40 px-3 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/15"
+                >
+                  Add
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {newMeetupLocations.map((location) => (
+                  <span
+                    key={location}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200"
+                  >
+                    {location}
+                    <button
+                      type="button"
+                      disabled={newMeetupLocations.length <= 1}
+                      onClick={() =>
+                        setNewMeetupLocations((locations) =>
+                          locations.filter((item) => item !== location)
+                        )
+                      }
+                      className="text-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                      aria-label={`Remove ${location}`}
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            </section>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
                 <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-300">
@@ -1354,6 +1469,77 @@ export const AdminCommandPage: React.FC = () => {
               </div>
             ))}
           </div>
+
+          {selectedEvent && (
+            <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/85 p-6 lg:col-span-12">
+              <div className="flex items-center gap-2">
+                <MapPin className="h-4 w-4 text-sky-400" />
+                <div>
+                  <h2 className="text-base font-bold text-white">
+                    Venue Meetup Locations
+                  </h2>
+                  <p className="text-xs text-slate-400">
+                    Configure locations for {selectedEvent.name}.
+                  </p>
+                </div>
+              </div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={meetupLocationInput}
+                  onChange={(e) => setMeetupLocationInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      addMeetupLocation();
+                    }
+                  }}
+                  placeholder="e.g. Gaming Arena"
+                  className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white"
+                />
+                <button
+                  type="button"
+                  onClick={addMeetupLocation}
+                  className="rounded-xl border border-indigo-500/40 px-4 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/15"
+                >
+                  Add Location
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {meetupLocationsDraft.map((location) => (
+                  <span
+                    key={location}
+                    className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200"
+                  >
+                    {location}
+                    <button
+                      type="button"
+                      disabled={meetupLocationsDraft.length <= 1}
+                      onClick={() =>
+                        setMeetupLocationsDraft((locations) =>
+                          locations.filter((item) => item !== location)
+                        )
+                      }
+                      className="text-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                      aria-label={`Remove ${location}`}
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </span>
+                ))}
+              </div>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => void handleSaveMeetupLocations()}
+                  disabled={savingMeetupLocations}
+                  className="rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-60"
+                >
+                  {savingMeetupLocations ? 'Saving...' : 'Save Meetup Locations'}
+                </button>
+              </div>
+            </section>
+          )}
         </div>
       )}
     </div>

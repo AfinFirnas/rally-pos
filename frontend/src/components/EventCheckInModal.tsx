@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, CheckCircle2, Ticket, X } from 'lucide-react';
 import { type JoinEventResult, useApp } from '../context/AppContext';
 import { soundFeedback } from '../lib/soundFeedback';
+import { ApiHttpError } from '../services/apiClient';
 import type { Event } from '../types/types';
 
 interface EventCheckInModalProps {
@@ -29,6 +30,10 @@ function humanizeCheckInError(rawMessage: string): string {
   return rawMessage.replace(/Ticket UID/gi, 'Event Ticket Code');
 }
 
+function isBoothNumberConflict(err: unknown): boolean {
+  return err instanceof ApiHttpError && err.status === 409;
+}
+
 export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
   event,
   isOpen,
@@ -44,6 +49,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
   );
   const [boothNumberInput, setBoothNumberInput] = useState('');
   const [inlineError, setInlineError] = useState<string | null>(null);
+  const [boothNumberError, setBoothNumberError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [checkInResult, setCheckInResult] = useState<JoinEventResult | null>(null);
 
@@ -53,6 +59,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
       setBoothNameInput(currentUser?.merchant_brand_name ?? '');
       setBoothNumberInput('');
       setInlineError(null);
+      setBoothNumberError(null);
       setCheckInResult(null);
     }
   }, [isOpen, event?.id, currentUser?.merchant_brand_name]);
@@ -66,6 +73,20 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
     return found?.role_type === 'merchant' || normalized.includes('SLR');
   }, [event, ticketCodeInput, dataset.ticket_uids]);
 
+  const hasBoothForEvent = useMemo(
+    () =>
+      Boolean(
+        event &&
+          currentUser &&
+          dataset.tenants.some(
+            (tenant) =>
+              tenant.event_id === event.id && tenant.user_id === currentUser.id
+          )
+      ),
+    [event, currentUser, dataset.tenants]
+  );
+  const needsMerchantBoothSetup = isMerchantCodePreview && !hasBoothForEvent;
+
   if (!isOpen || !event) return null;
 
   const totalStampSlots =
@@ -78,27 +99,39 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
       setInlineError('Please enter your Event Ticket Code to check in.');
       return;
     }
-    if (isMerchantCodePreview && boothNameInput.trim().length > 0 && boothNameInput.trim().length < 2) {
-      setInlineError('Booth Name must be at least 2 characters.');
+    if (needsMerchantBoothSetup && boothNameInput.trim().length < 2) {
+      setInlineError('Enter a Booth Name with at least 2 characters.');
+      return;
+    }
+    if (needsMerchantBoothSetup && !boothNumberInput.trim()) {
+      setBoothNumberError('Enter a Booth Number to register your booth.');
       return;
     }
 
     setInlineError(null);
+    setBoothNumberError(null);
     setSubmitting(true);
     try {
       await soundFeedback.unlockAudioContext();
       const result = await joinEventWithTicketUid({
         eventId: event.id,
         uidCode: cleanCode,
-        boothName: boothNameInput.trim() || undefined,
-        boothNumber: boothNumberInput.trim() || undefined,
+        boothName: needsMerchantBoothSetup ? boothNameInput.trim() : undefined,
+        boothNumber: needsMerchantBoothSetup
+          ? boothNumberInput.trim()
+          : undefined,
       });
       await soundFeedback.playSuccessChime();
       setCheckInResult(result);
     } catch (err) {
       await soundFeedback.playErrorTone();
       const raw = err instanceof Error ? err.message : 'Unable to verify Event Ticket Code.';
-      setInlineError(humanizeCheckInError(raw));
+      if (isBoothNumberConflict(err)) {
+        setBoothNumberError(raw);
+        document.getElementById('check-in-booth-number')?.focus();
+      } else {
+        setInlineError(humanizeCheckInError(raw));
+      }
     } finally {
       setSubmitting(false);
     }
@@ -235,27 +268,55 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
               </div>
             </div>
 
-            {isMerchantCodePreview && (
+            {needsMerchantBoothSetup && (
               <div className="space-y-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
                 <p className="text-xs font-semibold text-emerald-200">
-                  Booth Creator Code Detected
+                  New Merchant Booth
                 </p>
                 <div className="grid gap-2 sm:grid-cols-3">
+                  <label className="sr-only" htmlFor="check-in-booth-name">
+                    Booth Name
+                  </label>
                   <input
+                    id="check-in-booth-name"
                     type="text"
                     value={boothNameInput}
                     onChange={(e) => setBoothNameInput(e.target.value)}
                     placeholder="Booth Name"
+                    required
                     className="min-h-[44px] sm:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
                   />
+                  <label className="sr-only" htmlFor="check-in-booth-number">
+                    Booth Number
+                  </label>
                   <input
+                    id="check-in-booth-number"
                     type="text"
                     value={boothNumberInput}
-                    onChange={(e) => setBoothNumberInput(e.target.value.toUpperCase())}
+                    onChange={(e) => {
+                      setBoothNumberInput(e.target.value.toUpperCase());
+                      if (boothNumberError) setBoothNumberError(null);
+                    }}
                     placeholder="Booth No. (E-04)"
-                    className="min-h-[44px] rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs uppercase text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                    required
+                    aria-invalid={boothNumberError ? true : undefined}
+                    aria-describedby={boothNumberError ? 'check-in-booth-number-error' : undefined}
+                    className={`min-h-[44px] rounded-lg border bg-slate-950 px-3 py-2 text-xs uppercase text-white placeholder-slate-500 focus:outline-none ${
+                      boothNumberError
+                        ? 'border-rose-500 focus:border-rose-400'
+                        : 'border-slate-700 focus:border-emerald-500'
+                    }`}
                   />
                 </div>
+                {boothNumberError && (
+                  <p
+                    id="check-in-booth-number-error"
+                    role="alert"
+                    className="text-xs font-medium text-rose-300"
+                  >
+                    {boothNumberError}
+                  </p>
+                )}
               </div>
             )}
 

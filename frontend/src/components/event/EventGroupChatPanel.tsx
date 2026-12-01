@@ -107,14 +107,16 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   );
 
   const locationOptions = useMemo(() => {
-    const zones = event.venue_zones ?? ['Main Stage', 'Photo Zone A'];
+    const zones = event.meetup_locations ?? [];
     const boothLocations = eventBooths.map(
       (b) => `Booth ${b.booth_number} (${b.booth_name})`
     );
     return [...zones, ...boothLocations];
-  }, [event.venue_zones, eventBooths]);
+  }, [event.meetup_locations, eventBooths]);
 
-  const effectiveLocation = targetLocation || locationOptions[0] || 'Main Stage';
+  const effectiveLocation = locationOptions.includes(targetLocation)
+    ? targetLocation
+    : locationOptions[0] ?? '';
 
   const canPostToEvent = useMemo(() => {
     if (!currentUser || isEventArchived) return false;

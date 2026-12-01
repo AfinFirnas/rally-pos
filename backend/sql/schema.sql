@@ -59,6 +59,12 @@ CREATE TABLE IF NOT EXISTS public.events (
         'Cosplay Lounge',
         'Food Court'
     ]::TEXT[],
+    meetup_locations TEXT[] NOT NULL DEFAULT ARRAY[
+        'Main Stage',
+        'Photo Zone A',
+        'Cosplay Lounge',
+        'Food Court'
+    ]::TEXT[],
     event_date TIMESTAMPTZ,
     started_at TIMESTAMPTZ,
     ended_at TIMESTAMPTZ,
@@ -66,6 +72,14 @@ CREATE TABLE IF NOT EXISTS public.events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+ALTER TABLE public.events
+    ADD COLUMN IF NOT EXISTS meetup_locations TEXT[] NOT NULL DEFAULT ARRAY[
+        'Main Stage',
+        'Photo Zone A',
+        'Cosplay Lounge',
+        'Food Court'
+    ]::TEXT[];
 
 CREATE INDEX IF NOT EXISTS idx_events_status ON public.events (status, started_at DESC);
 

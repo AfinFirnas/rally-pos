@@ -53,6 +53,17 @@ export interface LoginPayload {
   password: string;
 }
 
+export interface CreateEventPayload {
+  name: string;
+  description: string;
+  min_stamp_spend_idr: number;
+  admin_void_pin: string;
+  cold_bounty_multiplier?: number;
+  hidden_bounty_bonus_idr?: number;
+  venue_zones?: string[];
+  meetup_locations: string[];
+}
+
 export interface BecomeMerchantPayload {
   brandName: string;
   bio: string;
@@ -91,6 +102,8 @@ export interface AppContextValue {
   loginWithDemoAccount: (preset?: DemoPresetRole) => Promise<User>;
   logout: () => Promise<void>;
   switchViewMode: (mode: ViewMode) => Promise<void>;
+  createEvent: (payload: CreateEventPayload) => Promise<Event>;
+  updateEventMeetupLocations: (eventId: string, locations: string[]) => Promise<Event>;
   becomeMerchant: (payload: BecomeMerchantPayload) => Promise<{ user: User; tenant: Tenant }>;
 
   // Event & Ticket Gate Actions
@@ -454,6 +467,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [currentUser, updateDataset]
   );
 
+  const createEvent = useCallback(
+    async (payload: CreateEventPayload): Promise<Event> => {
+      const { event } = await apiClient.createEvent(payload, currentUser?.id);
+      setIsFallbackMode(apiClient.isFallbackActive());
+      updateDataset((prev) => ({
+        ...prev,
+        events: [event, ...prev.events],
+      }));
+      return event;
+    },
+    [currentUser, updateDataset]
+  );
+
+  const updateEventMeetupLocations = useCallback(
+    async (eventId: string, locations: string[]): Promise<Event> => {
+      const { event } = await apiClient.updateEventMeetupLocations(eventId, locations);
+      setIsFallbackMode(apiClient.isFallbackActive());
+      updateDataset((prev) => ({
+        ...prev,
+        events: prev.events.map((item) => (item.id === eventId ? event : item)),
+      }));
+      return event;
+    },
+    [updateDataset]
+  );
+
   // --------------------------------------------------------------------------
   // TICKET CODE CHECK-IN GATE (ENROLLS USER, MINTS EV-XXXXXX QR & STAMP #1)
   // --------------------------------------------------------------------------
@@ -616,6 +655,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loginWithDemoAccount,
       logout,
       switchViewMode,
+      createEvent,
+      updateEventMeetupLocations,
       becomeMerchant,
       setActiveEventId,
       joinEventWithTicketUid,
@@ -643,6 +684,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loginWithDemoAccount,
       logout,
       switchViewMode,
+      createEvent,
+      updateEventMeetupLocations,
       becomeMerchant,
       setActiveEventId,
       joinEventWithTicketUid,

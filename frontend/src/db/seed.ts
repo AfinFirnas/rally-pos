@@ -10,6 +10,7 @@ import type {
   Transaction,
   User,
 } from '../types/types';
+import { withTotalBuyers } from '../lib/ledgerEngine';
 
 // ============================================================================
 // DETERMINISTIC UUIDs (RFC-4122 UUIDv4 formatted for PostgreSQL UUID columns)
@@ -121,6 +122,7 @@ const SEED_EVENTS: Event[] = [
     cold_bounty_multiplier: 1.25,
     hidden_bounty_bonus_idr: 25000,
     venue_zones: ['Main Stage', 'Creator Alley', 'Cosplay Zone'],
+    meetup_locations: ['Main Stage', 'Photo Zone A', 'Cosplay Lounge', 'Food Court'],
     event_date: archivedIsoAtMinutes(0),
     started_at: archivedIsoAtMinutes(0),
     ended_at: archivedIsoAtMinutes(600),
@@ -139,6 +141,7 @@ const SEED_EVENTS: Event[] = [
     cold_bounty_multiplier: 1.25,
     hidden_bounty_bonus_idr: 25000,
     venue_zones: ['Main Stage', 'Photo Zone A', 'Photo Zone B', 'Cosplay Lounge', 'Food Court'],
+    meetup_locations: ['Main Stage', 'Photo Zone A', 'Cosplay Lounge', 'Food Court'],
     event_date: isoAtOffsetMinutes(0),
     started_at: isoAtOffsetMinutes(0),
     ended_at: null,
@@ -1495,12 +1498,15 @@ const SEED_PARTICIPANTS: EventParticipant[] = PARTICIPANT_BLUEPRINTS.map((bp) =>
   updated_at: bp.created_at,
 }));
 
-const SEED_TENANTS: Tenant[] = TENANT_BLUEPRINTS.map((tb) => ({
-  ...tb,
-  event_sales_idr: tenantSalesMap.get(tb.id) ?? 0,
-  unique_stamps_count: tenantStampCountMap.get(tb.id) ?? 0,
-  updated_at: tb.created_at,
-}));
+const SEED_TENANTS: Tenant[] = withTotalBuyers(
+  TENANT_BLUEPRINTS.map((tb) => ({
+    ...tb,
+    event_sales_idr: tenantSalesMap.get(tb.id) ?? 0,
+    unique_stamps_count: tenantStampCountMap.get(tb.id) ?? 0,
+    updated_at: tb.created_at,
+  })),
+  SEED_TRANSACTIONS
+);
 
 // Roll up exact global user totals across archived + active events
 const userLifetimeActualMap = new Map<string, number>();

@@ -2,10 +2,13 @@ import { DEMO_SEED_DATA, USER_IDS } from '../db/seed';
 import {
   calculateDualIdrCheckout,
   computeLeaderboardStanding,
+  countTotalBuyers,
   evaluateVoidReversal,
   formatIdr,
   generateCryptographicQrCode,
+  withTotalBuyers,
 } from '../lib/ledgerEngine';
+import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import type {
   ChatMessageType,
   ChatSenderRole,
@@ -69,6 +72,19 @@ export interface EventsBootstrapResponse {
   ticket_uids: TicketUid[];
   meetups: EventChatMessage[];
   users: User[];
+}
+
+function normalizeEventMeetupLocations(event: Event): Event {
+  return {
+    ...event,
+    meetup_locations: Array.isArray(event.meetup_locations)
+      ? event.meetup_locations
+      : [...DEFAULT_MEETUP_LOCATIONS],
+  };
+}
+
+function boothNumberTakenMessage(boothNumber: string): string {
+  return `Booth number "${boothNumber}" is already taken at this event. Choose a different booth number.`;
 }
 
 export interface CheckInRequest {
@@ -199,8 +215,14 @@ export function loadLocalDataset(): DemoSeedDataset {
       memoryDatasetCache = fresh;
       return fresh;
     }
-    memoryDatasetCache = parsed;
-    return parsed;
+    const normalized = {
+      ...parsed,
+      events: parsed.events.map(normalizeEventMeetupLocations),
+      // Older saved demo datasets predate total_buyers; always derive it locally.
+      tenants: withTotalBuyers(parsed.tenants, parsed.transactions ?? []),
+    };
+    memoryDatasetCache = normalized;
+    return normalized;
   } catch {
     const fresh = cloneSeedDataset();
     memoryDatasetCache = fresh;
@@ -640,7 +662,7 @@ export const apiClient = {
   // --------------------------------------------------------------------------
 
   async getEvents(): Promise<EventsBootstrapResponse> {
-    return requestWithFallback<EventsBootstrapResponse>(
+    const response = await requestWithFallback<EventsBootstrapResponse>(
       '/api/events',
       { method: 'GET' },
       () => {
@@ -658,6 +680,10 @@ export const apiClient = {
         };
       }
     );
+    return {
+      ...response,
+      events: response.events.map(normalizeEventMeetupLocations),
+    };
   },
 
   async getEventLeaderboard(eventId: string): Promise<LeaderboardResponse> {
@@ -799,11 +825,21 @@ export const apiClient = {
 
           if (ticket.role_type === 'merchant' && !tenant) {
             isNewTenant = true;
-            const cleanBoothNumber =
-              payload.booth_number?.trim().toUpperCase() ||
-              `E-${String(
-                prev.tenants.filter((t) => t.event_id === eventId).length + 1
-              ).padStart(2, '0')}`;
+            const existingBooths = new Set(
+              prev.tenants
+                .filter((t) => t.event_id === eventId)
+                .map((t) => t.booth_number.toUpperCase())
+            );
+            let cleanBoothNumber = payload.booth_number?.trim().toUpperCase() ?? '';
+            if (cleanBoothNumber && existingBooths.has(cleanBoothNumber)) {
+              // Same contract as the backend's 409 Conflict.
+              throw new ApiHttpError(boothNumberTakenMessage(cleanBoothNumber), 409);
+            }
+            if (!cleanBoothNumber) {
+              let idx = existingBooths.size + 1;
+              while (existingBooths.has(`E-${String(idx).padStart(2, '0')}`)) idx += 1;
+              cleanBoothNumber = `E-${String(idx).padStart(2, '0')}`;
+            }
             const cleanBoothName =
               payload.booth_name?.trim() ||
               currentUser.merchant_brand_name ||
@@ -822,6 +858,7 @@ export const apiClient = {
               stamp_image_url: '',
               event_sales_idr: 0,
               unique_stamps_count: 0,
+              total_buyers: 0,
               is_cold_bounty: false,
               cold_bounty_expires_at: null,
               cold_bounty_multiplier: targetEvent.cold_bounty_multiplier,
@@ -1251,6 +1288,7 @@ export const apiClient = {
             event_sales_idr: tenant.event_sales_idr + calc.actualAmountIdr,
             unique_stamps_count:
               tenant.unique_stamps_count + (calc.shouldUnlockBoothStamp ? 1 : 0),
+            total_buyers: countTotalBuyers([newTx, ...prev.transactions], tenant.id),
             updated_at: nowIso,
           };
 
@@ -1392,8 +1430,13 @@ export const apiClient = {
             updated_at: nowIso,
           };
 
+          const nextTransactions = prev.transactions.map((item) =>
+            item.id === tx.id ? voidedTx : item
+          );
+
           const updatedTenant: Tenant = {
             ...tenant,
+            total_buyers: countTotalBuyers(nextTransactions, tenant.id),
             event_sales_idr: Math.max(
               0,
               tenant.event_sales_idr - reversal.deductActualIdr
@@ -1410,9 +1453,7 @@ export const apiClient = {
 
           const next: DemoSeedDataset = {
             ...prev,
-            transactions: prev.transactions.map((item) =>
-              item.id === tx.id ? voidedTx : item
-            ),
+            transactions: nextTransactions,
             event_participants: prev.event_participants.map((p) =>
               p.id === participant.id ? updatedParticipant : p
             ),
@@ -1559,10 +1600,11 @@ export const apiClient = {
       cold_bounty_multiplier?: number;
       hidden_bounty_bonus_idr?: number;
       venue_zones?: string[];
+      meetup_locations?: string[];
     },
     createdByUserId?: string
   ): Promise<{ event: Event }> {
-    return requestWithFallback<{ event: Event }>(
+    const response = await requestWithFallback<{ event: Event }>(
       '/api/organizer/events',
       {
         method: 'POST',
@@ -1586,6 +1628,8 @@ export const apiClient = {
               'Photo Zone B',
               'Cosplay Lounge',
             ],
+            meetup_locations:
+              payload.meetup_locations ?? [...DEFAULT_MEETUP_LOCATIONS],
             event_date: nowIso,
             started_at: null,
             ended_at: null,
@@ -1599,6 +1643,39 @@ export const apiClient = {
           };
         })
     );
+    return { event: normalizeEventMeetupLocations(response.event) };
+  },
+
+  async updateEventMeetupLocations(
+    eventId: string,
+    meetupLocations: string[]
+  ): Promise<{ event: Event }> {
+    const response = await requestWithFallback<{ event: Event }>(
+      `/api/organizer/events/${encodeURIComponent(eventId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ meetup_locations: meetupLocations }),
+      },
+      () =>
+        mutateLocalDataset((prev) => {
+          let updatedEvent: Event | null = null;
+          const events = prev.events.map((event) => {
+            if (event.id !== eventId) return event;
+            updatedEvent = {
+              ...event,
+              meetup_locations: [...meetupLocations],
+              updated_at: new Date().toISOString(),
+            };
+            return updatedEvent;
+          });
+          if (!updatedEvent) throw new Error('Event not found.');
+          return {
+            next: { ...prev, events },
+            result: { event: updatedEvent },
+          };
+        })
+    );
+    return { event: normalizeEventMeetupLocations(response.event) };
   },
 
   async updateEventStatus(

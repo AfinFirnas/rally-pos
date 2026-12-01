@@ -10,6 +10,13 @@ export type TransactionStatus = 'completed' | 'voided';
 export type ChatSenderRole = 'organizer' | 'buyer' | 'merchant';
 export type ChatMessageType = 'admin_announcement' | 'looking_for';
 
+export const DEFAULT_MEETUP_LOCATIONS = [
+  'Main Stage',
+  'Photo Zone A',
+  'Cosplay Lounge',
+  'Food Court',
+] as const;
+
 export interface User {
   id: string;
   email: string;
@@ -38,6 +45,7 @@ export interface Event {
   cold_bounty_multiplier: number;
   hidden_bounty_bonus_idr: number;
   venue_zones: string[];
+  meetup_locations: string[];
   event_date: string | null;
   started_at: string | null;
   ended_at: string | null;
@@ -78,6 +86,8 @@ export interface Tenant {
   stamp_image_url: string;
   event_sales_idr: number;
   unique_stamps_count: number;
+  /** Distinct buyers with >= 1 completed sale (server-computed in live mode). */
+  total_buyers: number;
   is_cold_bounty: boolean;
   cold_bounty_expires_at: string | null;
   cold_bounty_multiplier: number;

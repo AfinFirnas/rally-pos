@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from psycopg import Connection
+from psycopg import Connection, errors as pg_errors
 
 from ..database import get_db
 from ..ledger import generate_cryptographic_qr_code
@@ -27,6 +27,7 @@ from ..schemas import (
     UserOut,
 )
 from ..security import get_current_user, get_optional_current_user
+from ..tenant_stats import attach_total_buyers, attach_total_buyers_one
 
 router = APIRouter(prefix="/api/events", tags=["events"])
 
@@ -66,6 +67,13 @@ def _sanitize_event_for_viewer(
     return copy
 
 
+def _booth_number_taken(booth_number: str) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=f'Booth number "{booth_number}" is already taken at this event. Choose a different booth number.',
+    )
+
+
 @router.get("", response_model=EventsBootstrapResponse)
 def list_events_bootstrap(
     viewer: dict[str, Any] | None = Depends(get_optional_current_user),
@@ -79,7 +87,7 @@ def list_events_bootstrap(
         participant_rows = cur.fetchall()
 
         cur.execute("SELECT * FROM public.tenants ORDER BY booth_number ASC")
-        tenant_rows = cur.fetchall()
+        tenant_rows = attach_total_buyers(cur, cur.fetchall())
 
         cur.execute("SELECT * FROM public.tenant_items ORDER BY sort_order ASC, created_at ASC")
         item_rows = cur.fetchall()
@@ -168,7 +176,7 @@ def get_event_detail(
             "SELECT * FROM public.tenants WHERE event_id = %s ORDER BY booth_number ASC",
             (event_id,),
         )
-        tenants = cur.fetchall()
+        tenants = attach_total_buyers(cur, cur.fetchall())
 
         tenant_ids = [t["id"] for t in tenants]
         if tenant_ids:
@@ -203,6 +211,8 @@ def get_event_detail(
                 (event_id, viewer["id"]),
             )
             my_tenant = cur.fetchone()
+            if my_tenant:
+                my_tenant = attach_total_buyers_one(cur, my_tenant)
 
     return EventDetailResponse(
         event=EventOut.model_validate(_sanitize_event_for_viewer(event, viewer)),
@@ -341,7 +351,9 @@ def _execute_check_in(
             )
             existing_booths = {r["booth_number"].upper() for r in cur.fetchall()}
             clean_booth_number = (booth_number or "").strip().upper()
-            if not clean_booth_number or clean_booth_number in existing_booths:
+            if clean_booth_number and clean_booth_number in existing_booths:
+                raise _booth_number_taken(clean_booth_number)
+            if not clean_booth_number:
                 idx = len(existing_booths) + 1
                 while f"E-{idx:02d}" in existing_booths:
                     idx += 1
@@ -357,31 +369,40 @@ def _execute_check_in(
                 or current_user.get("merchant_bio")
                 or "Independent creator booth at the event."
             )
-            cur.execute(
-                """
-                INSERT INTO public.tenants (
-                    id, event_id, user_id, booth_number, booth_name, description,
-                    stamp_image_url, event_sales_idr, unique_stamps_count,
-                    is_cold_bounty, cold_bounty_expires_at, cold_bounty_multiplier,
-                    is_hidden_bounty, hidden_bounty_bonus_idr, created_at, updated_at
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO public.tenants (
+                        id, event_id, user_id, booth_number, booth_name, description,
+                        stamp_image_url, event_sales_idr, unique_stamps_count,
+                        is_cold_bounty, cold_bounty_expires_at, cold_bounty_multiplier,
+                        is_hidden_bounty, hidden_bounty_bonus_idr, created_at, updated_at
+                    )
+                    VALUES (%s, %s, %s, %s, %s, %s, '', 0, 0, FALSE, NULL, %s, FALSE, %s, %s, %s)
+                    RETURNING *
+                    """,
+                    (
+                        str(uuid.uuid4()),
+                        event_id,
+                        user_id,
+                        clean_booth_number,
+                        clean_booth_name,
+                        clean_bio,
+                        float(event["cold_bounty_multiplier"]),
+                        int(event["hidden_bounty_bonus_idr"]),
+                        now,
+                        now,
+                    ),
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, '', 0, 0, FALSE, NULL, %s, FALSE, %s, %s, %s)
-                RETURNING *
-                """,
-                (
-                    str(uuid.uuid4()),
-                    event_id,
-                    user_id,
-                    clean_booth_number,
-                    clean_booth_name,
-                    clean_bio,
-                    float(event["cold_bounty_multiplier"]),
-                    int(event["hidden_bounty_bonus_idr"]),
-                    now,
-                    now,
-                ),
-            )
+            except pg_errors.UniqueViolation as exc:
+                # Concurrent check-in claimed the same booth number first.
+                if exc.diag.constraint_name == "uq_tenant_event_booth":
+                    raise _booth_number_taken(clean_booth_number) from exc
+                raise
             tenant = cur.fetchone()
+
+        if tenant:
+            tenant = attach_total_buyers_one(cur, tenant)
 
         # Claim ticket_uids row (single-claim)
         cur.execute(
@@ -524,7 +545,7 @@ def link_booth(
                 """,
                 (clean_brand, clean_bio, now, tenant["id"]),
             )
-            tenant = cur.fetchone()
+            tenant = attach_total_buyers_one(cur, cur.fetchone())
 
     return LinkBoothResponse(
         user=UserOut.model_validate(res["user"]),

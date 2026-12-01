@@ -8,6 +8,8 @@
   MultiplierStackMode,
   StreakEvaluationInput,
   StreakEvaluationResult,
+  Tenant,
+  Transaction,
   VoidReversalInput,
   VoidReversalResult,
 } from '../types/types';
@@ -657,4 +659,43 @@ export function computeLeaderboardStanding(
     leaderAhead,
     gapToOvertakeIdr,
   };
+}
+
+// ============================================================================
+// BOOTH BUYER METRICS (mirrors backend app/tenant_stats.py)
+// ============================================================================
+
+/**
+ * Distinct buyers (participants) with at least one completed sale at a booth.
+ * Voided transactions are excluded, matching the server-side `total_buyers`.
+ */
+export function countTotalBuyers(
+  transactions: readonly Pick<Transaction, 'tenant_id' | 'participant_id' | 'status'>[],
+  tenantId: string
+): number {
+  const buyers = new Set<string>();
+  for (const tx of transactions) {
+    if (tx.tenant_id === tenantId && tx.status === 'completed') {
+      buyers.add(tx.participant_id);
+    }
+  }
+  return buyers.size;
+}
+
+/** Recomputes `total_buyers` for every tenant from a full local transaction list. */
+export function withTotalBuyers<T extends Omit<Tenant, 'total_buyers'>>(
+  tenants: readonly T[],
+  transactions: readonly Pick<Transaction, 'tenant_id' | 'participant_id' | 'status'>[]
+): (T & { total_buyers: number })[] {
+  const buyersByTenant = new Map<string, Set<string>>();
+  for (const tx of transactions) {
+    if (tx.status !== 'completed') continue;
+    const buyers = buyersByTenant.get(tx.tenant_id) ?? new Set<string>();
+    buyers.add(tx.participant_id);
+    buyersByTenant.set(tx.tenant_id, buyers);
+  }
+  return tenants.map((tenant) => ({
+    ...tenant,
+    total_buyers: buyersByTenant.get(tenant.id)?.size ?? 0,
+  }));
 }

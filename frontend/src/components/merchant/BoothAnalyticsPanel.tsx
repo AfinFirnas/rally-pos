@@ -62,13 +62,13 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
         (ordersPerBuyer.get(tx.participant_id) ?? 0) + 1
       );
     }
-    const uniqueBuyers = ordersPerBuyer.size;
+    const totalBuyers = ordersPerBuyer.size;
     let repeatBuyers = 0;
     for (const count of ordersPerBuyer.values()) {
       if (count >= 2) repeatBuyers += 1;
     }
     const repeatBuyerRatePct =
-      uniqueBuyers > 0 ? Math.round((repeatBuyers / uniqueBuyers) * 100) : 0;
+      totalBuyers > 0 ? Math.round((repeatBuyers / totalBuyers) * 100) : 0;
 
     // Hourly Peak Traffic Bar Chart buckets
     const hourBucketsMap = new Map<number, HourlyBucket>();
@@ -93,26 +93,18 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
       null
     );
 
-    const uniqueStamps = dataset.stamps.filter(
-      (s) =>
-        s.event_id === event.id &&
-        s.tenant_id === tenant.id &&
-        s.stamp_type === 'booth'
-    ).length;
-
     return {
       totalSalesIdr,
       totalOrders,
       voidedCount,
       avgOrderIdr,
-      uniqueBuyers,
+      totalBuyers,
       repeatBuyers,
       repeatBuyerRatePct,
-      uniqueStamps,
       hourlySeries,
       peakHourBucket,
     };
-  }, [dataset.transactions, dataset.stamps, event.id, tenant.id]);
+  }, [dataset.transactions, event.id, tenant.id]);
 
   return (
     <div className="space-y-6">
@@ -156,8 +148,9 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
             {analytics.totalOrders}
           </p>
           <p className="mt-1 text-xs text-slate-400">
-            {analytics.uniqueStamps} unique stamps issued
-            {analytics.voidedCount > 0 ? ` • ${analytics.voidedCount} voided` : ''}
+            {analytics.voidedCount > 0
+              ? `${analytics.voidedCount} voided`
+              : 'No voided orders'}
           </p>
         </div>
 
@@ -170,7 +163,7 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
             {formatIdr(analytics.avgOrderIdr)}
           </p>
           <p className="mt-1 text-xs text-slate-400">
-            Across {analytics.uniqueBuyers} unique buyer(s)
+            Across {analytics.totalBuyers} total {analytics.totalBuyers === 1 ? 'buyer' : 'buyers'}
           </p>
         </div>
 
@@ -183,7 +176,7 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
             {analytics.repeatBuyerRatePct}%
           </p>
           <p className="mt-1 text-xs text-slate-400">
-            {analytics.repeatBuyers} of {analytics.uniqueBuyers} buyers returned
+            {analytics.repeatBuyers} of {analytics.totalBuyers} buyers returned
           </p>
         </div>
       </div>
