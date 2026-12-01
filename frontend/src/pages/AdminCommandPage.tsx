@@ -225,7 +225,7 @@ export const AdminCommandPage: React.FC = () => {
           itemsLabel: tx.items
             .map((line) => `${line.quantity}x ${line.item_name_snapshot} @ ${line.unit_price_idr}`)
             .join('; '),
-          buyerUsername: buyer?.username ?? 'Attendee',
+          buyerUsername: buyer?.username ?? 'Visitor',
           buyerQr: part?.qr_code ?? '-',
         };
       })
@@ -879,7 +879,7 @@ export const AdminCommandPage: React.FC = () => {
                   Floor Traffic Radar &mdash; {selectedEvent.name}
                 </h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  Sorted from lowest to highest unique buyers. Select up to 3 quiet booths to
+                  Sorted from lowest to highest unique visitors. Select up to 3 quiet booths to
                   launch a 30-minute Gold Cold-Booth Bounty.
                 </p>
                 {organizerBooths.length > 0 && (
@@ -923,7 +923,7 @@ export const AdminCommandPage: React.FC = () => {
                   <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
                     <th className="py-2.5 pr-3">Select</th>
                     <th className="py-2.5 pr-3">Booth</th>
-                    <th className="py-2.5 pr-3">Total Buyers</th>
+                    <th className="py-2.5 pr-3">Total Visitors</th>
                     <th className="py-2.5 pr-3">Real Sales (IDR)</th>
                     <th className="py-2.5 pr-3">Cold-Booth Bounty Status</th>
                     <th className="py-2.5 text-right">Action</th>
@@ -964,7 +964,7 @@ export const AdminCommandPage: React.FC = () => {
                                 : 'bg-emerald-500/15 text-emerald-300'
                             }`}
                           >
-                            {booth.total_buyers} {booth.total_buyers === 1 ? 'buyer' : 'buyers'}
+                            {booth.total_buyers} {booth.total_buyers === 1 ? 'visitor' : 'visitors'}
                           </span>
                         </td>
                         <td className="py-3 pr-3 font-mono font-semibold text-slate-200">
@@ -1038,7 +1038,7 @@ export const AdminCommandPage: React.FC = () => {
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-bold text-white">
-                            {buyer?.username ?? 'Attendee'} ({part?.qr_code ?? '-'})
+                            {buyer?.username ?? 'Visitor'} ({part?.qr_code ?? '-'})
                           </span>
                           <span className="text-slate-400">&rarr;</span>
                           <span className="font-semibold text-indigo-300">
@@ -1170,7 +1170,7 @@ export const AdminCommandPage: React.FC = () => {
                   type="text"
                   value={ledgerSearch}
                   onChange={(e) => setLedgerSearch(e.target.value)}
-                  placeholder="Search buyer, QR, or booth..."
+                  placeholder="Search visitor, QR, or booth..."
                   className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-8 pr-3 text-xs text-white"
                 />
               </div>
@@ -1207,7 +1207,7 @@ export const AdminCommandPage: React.FC = () => {
                 <thead>
                   <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
                     <th className="py-2 pr-3">Time / Event</th>
-                    <th className="py-2 pr-3">Buyer</th>
+                    <th className="py-2 pr-3">Visitor</th>
                     <th className="py-2 pr-3">Booth</th>
                     <th className="py-2 pr-3">Actual IDR</th>
                     <th className="py-2 pr-3">Leaderboard IDR</th>
@@ -1321,7 +1321,7 @@ export const AdminCommandPage: React.FC = () => {
                 Generate Event Ticket Codes
               </h2>
               <p className="mt-1 text-xs text-slate-400">
-                Create Attendee or Booth Event Ticket Codes for <strong>{selectedEvent.name}</strong>.
+                Create Visitor or Booth Event Ticket Codes for <strong>{selectedEvent.name}</strong>.
               </p>
 
               <div className="mt-4 grid grid-cols-2 gap-2">
@@ -1330,8 +1330,8 @@ export const AdminCommandPage: React.FC = () => {
                   onChange={(e) => setTicketRole(e.target.value as TicketRoleType)}
                   className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-white"
                 >
-                  <option value="buyer">Buyer Ticket (BYR)</option>
-                  <option value="merchant">Merchant Booth (SLR)</option>
+                  <option value="buyer">Visitor Ticket (BYR)</option>
+                  <option value="merchant">Tenant Booth (SLR)</option>
                 </select>
                 <input
                   type="number"
@@ -1677,7 +1677,7 @@ export const AdminCommandPage: React.FC = () => {
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
                       <span className="text-emerald-200">
                         {ticketCount === 0
-                          ? 'No Event Ticket Codes yet. Attendees and booths need one to check in.'
+                          ? 'No Event Ticket Codes yet. Visitors and booths need one to check in.'
                           : 'Ready for check-in? Generate more Event Ticket Codes.'}
                       </span>
                       <button

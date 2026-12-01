@@ -95,10 +95,10 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
             </div>
             <div>
               <h2 id="become-merchant-title" className="text-lg font-bold text-white">
-                Unlock Your Booth
+                Register as Tenant
               </h2>
               <p className="text-xs text-slate-400">
-                Link your Booth Event Ticket Code to open your booth checkout terminal.
+                Link your Booth Event Ticket Code to open your Tenant POS terminal.
               </p>
             </div>
           </div>
@@ -257,8 +257,8 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
           <div className="flex items-start gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 text-xs text-slate-300">
             <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0 text-emerald-400" />
             <span>
-              Unlocking a booth enables the{' '}
-              <strong className="text-white">Buyer / Booth</strong> switcher in your top bar so
+              Registering as a tenant enables the{' '}
+              <strong className="text-white">Visitor / Tenant</strong> switcher in your top bar so
               you can manage booth sales and still collect stamps around the hall.
             </span>
           </div>
@@ -277,7 +277,7 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
               className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2 text-xs font-bold text-white shadow-lg shadow-emerald-500/20 transition hover:bg-emerald-500 disabled:opacity-60"
             >
               <Store className="h-3.5 w-3.5" />
-              <span>{submitting ? 'Unlocking...' : 'Unlock Booth Access'}</span>
+              <span>{submitting ? 'Registering...' : 'Register as Tenant'}</span>
             </button>
           </div>
         </form>

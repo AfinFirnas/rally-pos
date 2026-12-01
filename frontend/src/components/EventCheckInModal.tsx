@@ -18,7 +18,7 @@ interface EventCheckInModalProps {
 function humanizeCheckInError(rawMessage: string): string {
   const lower = rawMessage.toLowerCase();
   if (lower.includes('already been claimed')) {
-    return 'This Event Ticket Code has already been claimed by another attendee.';
+    return 'This Event Ticket Code has already been claimed by another visitor.';
   }
   if (lower.includes('invalid for')) {
     return 'That Event Ticket Code is not valid for this event. Check the code printed on your ticket.';
@@ -257,7 +257,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
             {needsMerchantBoothSetup && (
               <div className="space-y-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
                 <p className="text-xs font-semibold text-emerald-200">
-                  {existingBrand ? 'New Booth for Your Brand' : 'New Merchant Booth'}
+                  {existingBrand ? 'New Booth for Your Brand' : 'New Tenant Booth'}
                 </p>
                 {existingBrand && (
                   <p className="text-[11px] text-emerald-100/80">
@@ -318,7 +318,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
 
             <p className="text-xs leading-relaxed text-slate-400">
               Checking in generates your <span className="font-mono text-indigo-300">EV-XXXXXX</span>{' '}
-              Attendee Checkout QR, unlocks Stamp #1, and opens the Meetup board &amp; Leaderboard.
+              Visitor Checkout QR, unlocks Stamp #1, and opens the Meetup board &amp; Leaderboard.
             </p>
 
             <div className="flex items-center justify-end gap-2 pt-1">

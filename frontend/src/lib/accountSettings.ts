@@ -37,7 +37,7 @@ export function normalizeDisplayName(raw: string): string {
 export function leaderboardHandle(
   user: Pick<UserRecord, 'username' | 'anonymous_leaderboard'> | undefined
 ): string {
-  if (!user) return 'Attendee';
+  if (!user) return 'Visitor';
   return user.anonymous_leaderboard ? ANONYMOUS_HANDLE : user.username;
 }
 

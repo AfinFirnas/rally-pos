@@ -61,8 +61,8 @@ const ACTIVITY_TAGS = [
 ] as const;
 
 const ROLE_META: Record<ChatSenderRole, { label: string; dot: string }> = {
-  buyer: { label: 'Attendee', dot: 'bg-ink-dim' },
-  merchant: { label: 'Booth', dot: 'bg-brand' },
+  buyer: { label: 'Visitor', dot: 'bg-ink-dim' },
+  merchant: { label: 'Tenant', dot: 'bg-brand' },
   organizer: { label: 'Organizer', dot: 'bg-gold' },
 };
 

@@ -110,7 +110,7 @@ export const EventsDirectoryPage: React.FC = () => {
             <div>
               <span className="flex items-center gap-1 text-ink-dim">
                 <Users className="h-3.5 w-3.5" />
-                Attendees
+                Visitors
               </span>
               <p className="mt-0.5 font-semibold text-ink">{eventAttendees.length}</p>
             </div>
@@ -195,7 +195,7 @@ export const EventsDirectoryPage: React.FC = () => {
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
             Check in with your Event Ticket Code to unlock your{' '}
-            <span className="font-mono text-ink">EV-XXXXXX</span> Attendee Checkout QR
+            <span className="font-mono text-ink">EV-XXXXXX</span> Visitor Checkout QR
             and Stamp #1.
           </p>
         </div>
@@ -211,7 +211,7 @@ export const EventsDirectoryPage: React.FC = () => {
                   {t.code}
                 </code>
                 <span className="text-ink-dim">
-                  {t.role === 'merchant' ? 'Booth' : 'Attendee'}
+                  {t.role === 'merchant' ? 'Tenant' : 'Visitor'}
                 </span>
               </span>
             ))}

@@ -479,7 +479,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async (mode: ViewMode): Promise<void> => {
       if (!currentUser) return;
       if (mode === 'merchant' && !isMerchant(currentUser)) {
-        throw new Error('Complete "Unlock Your Booth" onboarding first.');
+        throw new Error('Complete "Register as Tenant" onboarding first.');
       }
 
       const { user: updatedUser } = await apiClient.switchViewMode(

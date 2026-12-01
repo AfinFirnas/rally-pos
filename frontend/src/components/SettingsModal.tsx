@@ -387,7 +387,7 @@ function ChangePasswordSetting({ isDemoMode }: { isDemoMode: boolean }) {
 
 /**
  * Account & Privacy settings are saved to the user's account (Synced mode) or
- * this browser's Demo Mode store; Booth POS preferences are localStorage only.
+ * this browser's Demo Mode store; Tenant POS preferences are localStorage only.
  */
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
   const { currentUser, isDemoMode, userTenants } = useApp();
@@ -448,7 +448,7 @@ function BoothPosSettings() {
 
   return (
     <>
-      <SectionLabel note="This device only">Booth POS</SectionLabel>
+      <SectionLabel note="This device only">Tenant POS</SectionLabel>
       <div className="divide-y divide-line">
         <SegmentedSetting
           label="POS Sound Effects"

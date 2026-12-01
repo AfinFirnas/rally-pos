@@ -173,35 +173,35 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
             {currentUser ? (
               <>
-                {/* Only show Buyer | Booth switcher after user has unlocked a booth.
+                {/* Only show Visitor | Tenant switcher after user has registered as a tenant.
                     Below sm the labels drop to icons so the bar never wraps. */}
                 {isMerchant(currentUser) && (
-                  <div className="tm-seg shrink-0 whitespace-nowrap" role="group" aria-label="Pass or Booth mode">
+                  <div className="tm-seg shrink-0 whitespace-nowrap" role="group" aria-label="Visitor or Tenant mode">
                     <button
                       type="button"
                       aria-pressed={activeViewMode === 'buyer'}
                       onClick={() => void handleModeToggle('buyer')}
-                      aria-label="Buyer view"
-                      title="Buyer view"
+                      aria-label="Visitor view"
+                      title="Visitor view"
                       className={`tm-seg-btn min-h-[30px] px-2 sm:px-2.5 ${
                         activeViewMode === 'buyer' ? 'tm-seg-btn-active' : ''
                       }`}
                     >
                       <ShoppingBag className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Buyer</span>
+                      <span className="hidden sm:inline">Visitor</span>
                     </button>
                     <button
                       type="button"
                       aria-pressed={activeViewMode === 'merchant'}
                       onClick={() => void handleModeToggle('merchant')}
-                      aria-label="Booth view"
-                      title="Booth view"
+                      aria-label="Tenant view"
+                      title="Tenant view"
                       className={`tm-seg-btn min-h-[30px] px-2 sm:px-2.5 ${
                         activeViewMode === 'merchant' ? 'tm-seg-btn-active' : ''
                       }`}
                     >
                       <Store className="h-3.5 w-3.5" />
-                      <span className="hidden sm:inline">Booth</span>
+                      <span className="hidden sm:inline">Tenant</span>
                     </button>
                   </div>
                 )}
@@ -285,10 +285,10 @@ const QrPassShortcutPage: React.FC = () => {
     <div className="mx-auto max-w-md px-4 py-10">
       <div className="rounded-3xl border border-indigo-500/35 bg-slate-900/90 p-6 text-center shadow-2xl">
         <p className="text-xs font-semibold text-indigo-300">
-          {match.event?.name ?? 'Attendee Checkout QR'}
+          {match.event?.name ?? 'Visitor Checkout QR'}
         </p>
         <h1 className="mt-2 text-xl font-extrabold text-white">
-          {match.user?.username ?? 'Attendee'}
+          {match.user?.username ?? 'Visitor'}
         </h1>
         <p className="mt-1 text-xs text-slate-400 tabular-nums">
           Leaderboard Score (IDR):{' '}

@@ -104,20 +104,20 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
             {formatIdr(analytics.avgOrderIdr)}
           </p>
           <p className="mt-1 text-xs tabular-nums text-ink-dim">
-            Across {analytics.totalBuyers} total {analytics.totalBuyers === 1 ? 'buyer' : 'buyers'}
+            Across {analytics.totalBuyers} total {analytics.totalBuyers === 1 ? 'visitor' : 'visitors'}
           </p>
         </div>
 
         <div className="rounded-2xl border border-line bg-surface p-5">
           <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-ink-muted">
-            <span>Repeat-Buyer Rate</span>
+            <span>Repeat-Visitor Rate</span>
             <Repeat className="h-4 w-4 text-ink-dim" />
           </div>
           <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
             {analytics.repeatBuyerRatePct}%
           </p>
           <p className="mt-1 text-xs tabular-nums text-ink-dim">
-            {analytics.repeatBuyers} of {analytics.totalBuyers} buyers returned
+            {analytics.repeatBuyers} of {analytics.totalBuyers} visitors returned
           </p>
         </div>
       </div>

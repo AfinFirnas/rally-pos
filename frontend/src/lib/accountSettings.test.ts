@@ -33,7 +33,7 @@ test('leaderboard handle respects the privacy flag (missing flag = visible)', ()
     leaderboardHandle({ username: 'Kitsune', anonymous_leaderboard: true }),
     ANONYMOUS_HANDLE
   );
-  assert.equal(leaderboardHandle(undefined), 'Attendee');
+  assert.equal(leaderboardHandle(undefined), 'Visitor');
 });
 
 test('has_password: only an explicit false hides Change Password', () => {

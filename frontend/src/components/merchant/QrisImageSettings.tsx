@@ -63,7 +63,7 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({ tenantId }
         <span className="text-[10px] text-ink-dim">Saved on this device</span>
       </div>
       <p className="text-[11px] text-ink-muted">
-        Shown to buyers in the POS &ldquo;Awaiting QRIS Payment&rdquo; step.
+        Shown to visitors in the POS &ldquo;Awaiting QRIS Payment&rdquo; step.
       </p>
 
       {imageUrl ? (

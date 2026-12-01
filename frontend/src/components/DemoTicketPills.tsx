@@ -14,8 +14,8 @@ interface DemoTicketPillsProps {
 }
 
 const ROLE_LABEL: Partial<Record<UserTypeCode, string>> = {
-  buyer: 'Attendee',
-  merchant: 'Booth',
+  buyer: 'Visitor',
+  merchant: 'Tenant',
   staff: 'Staff',
 };
 

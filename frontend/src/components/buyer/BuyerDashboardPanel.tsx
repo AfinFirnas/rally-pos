@@ -125,7 +125,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         participant_id: p.id,
         event_id: p.event_id,
         user_id: p.user_id,
-        username: userNameMap.get(p.user_id) ?? 'Attendee',
+        username: userNameMap.get(p.user_id) ?? 'Visitor',
         leaderboard_idr: p.leaderboard_idr,
         streak_expires_at: p.streak_expires_at,
         stamps_count: dataset.stamps.filter(
@@ -219,7 +219,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         <QrCode className="mx-auto h-10 w-10 text-slate-500" />
         <h2 className="mt-3 text-lg font-bold text-white">Event Pass Inactive</h2>
         <p className="mt-1 text-xs text-slate-400">
-          Complete Event Check-In with your Event Ticket Code to receive your Attendee Checkout QR
+          Complete Event Check-In with your Event Ticket Code to receive your Visitor Checkout QR
           and Stamp #1.
         </p>
       </div>
@@ -234,7 +234,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
 
   return (
     <div className="space-y-5">
-      {/* ABOVE THE FOLD: Compact Horizontal Attendee Checkout QR Card */}
+      {/* ABOVE THE FOLD: Compact Horizontal Visitor Checkout QR Card */}
       <section className="rounded-2xl border border-indigo-500/40 bg-gradient-to-r from-indigo-950/75 via-slate-900 to-slate-900 p-3.5 sm:p-5 shadow-xl">
         <div className="flex items-center gap-3.5 sm:gap-5">
           {/* Left: Tap-to-Enlarge QR Thumbnail */}
@@ -242,7 +242,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
             type="button"
             onClick={() => setEnlargedQrOpen(true)}
             className="group relative shrink-0 rounded-xl bg-white p-2 shadow-lg transition active:scale-[0.98]"
-            aria-label="Enlarge Attendee Checkout QR"
+            aria-label="Enlarge Visitor Checkout QR"
           >
             <QRCodeSVG
               value={participant.qr_code}
@@ -260,7 +260,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
           {/* Right: Pass ID + 1-Tap Copy + Enlarge CTA */}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-              <span className="font-semibold text-indigo-300">Attendee Checkout QR</span>
+              <span className="font-semibold text-indigo-300">Visitor Checkout QR</span>
               <span className="hidden sm:inline text-slate-500" aria-hidden="true">
                 &middot;
               </span>
@@ -636,7 +636,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
 
         {participantTxs.length === 0 ? (
           <p className="mt-3 text-xs text-slate-400">
-            No booth purchases recorded yet. Show your Attendee Checkout QR at any booth to start
+            No booth purchases recorded yet. Show your Visitor Checkout QR at any booth to start
             collecting stamps.
           </p>
         ) : (
@@ -703,14 +703,14 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         )}
       </section>
 
-      {/* Enlarged Full-Brightness Attendee Checkout QR Modal */}
+      {/* Enlarged Full-Brightness Visitor Checkout QR Modal */}
       {enlargedQrOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-4 backdrop-blur-sm"
           onClick={() => setEnlargedQrOpen(false)}
           role="dialog"
           aria-modal="true"
-          aria-label="Full brightness Attendee Checkout QR"
+          aria-label="Full brightness Visitor Checkout QR"
         >
           <div
             className="w-full max-w-sm rounded-3xl border border-slate-200/20 bg-white p-6 text-center text-slate-950 shadow-2xl"
@@ -718,7 +718,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
           >
             <div className="flex items-center justify-between">
               <div className="text-left">
-                <p className="text-xs font-bold text-indigo-600">Attendee Checkout QR</p>
+                <p className="text-xs font-bold text-indigo-600">Visitor Checkout QR</p>
                 <p className="text-xs font-medium text-slate-500">{event.name}</p>
               </div>
               <button

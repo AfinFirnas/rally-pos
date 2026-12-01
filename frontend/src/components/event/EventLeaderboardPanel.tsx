@@ -28,7 +28,7 @@ interface EventLeaderboardPanelProps {
 
 function formatMaskedDisplayName(username: string): string {
   const trimmed = username.trim();
-  if (!trimmed) return 'Attendee';
+  if (!trimmed) return 'Visitor';
   // Already anonymous by the attendee's own choice; "Anony***" reads like a leak.
   if (isAnonymousHandle(trimmed)) return trimmed;
 
@@ -124,7 +124,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
         participant_id: p.id,
         event_id: p.event_id,
         user_id: p.user_id,
-        username: userMap.get(p.user_id) ?? 'Attendee',
+        username: userMap.get(p.user_id) ?? 'Visitor',
         leaderboard_idr: p.leaderboard_idr,
         streak_expires_at: p.streak_expires_at,
         stamps_count: dataset.stamps.filter(
@@ -343,11 +343,11 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
       <div className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
         {standing.top10.length === 0 ? (
           <p className="py-8 text-center text-sm text-ink-muted">
-            No attendees have checked out at booths yet.
+            No visitors have checked out at booths yet.
           </p>
         ) : restTop10.length === 0 ? (
           <p className="py-4 text-center text-xs text-ink-muted">
-            All ranked attendees are shown on the podium above.
+            All ranked visitors are shown on the podium above.
           </p>
         ) : (
           <div className="divide-y divide-line">
