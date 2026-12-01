@@ -30,11 +30,16 @@ export const EventsDirectoryPage: React.FC = () => {
   const [checkInTargetEvent, setCheckInTargetEvent] = useState<Event | null>(null);
 
   const { activeEvents, archivedEvents } = useMemo(() => {
+    const live = dataset.events.filter((e) => e.status === 'active');
+    // Events the user is checked into (pass or booth, same rule as the card's
+    // joined state) come first. Partitioning keeps the existing order within
+    // each group.
+    const isJoined = (e: Event) => Boolean(getParticipantForEvent(e.id) || getBoothForEvent(e.id));
     return {
-      activeEvents: dataset.events.filter((e) => e.status === 'active'),
+      activeEvents: [...live.filter(isJoined), ...live.filter((e) => !isJoined(e))],
       archivedEvents: dataset.events.filter((e) => e.status === 'archived'),
     };
-  }, [dataset.events]);
+  }, [dataset.events, getParticipantForEvent, getBoothForEvent]);
 
   // Only advertise demo codes that can still be claimed at a live event.
   const claimableDemoCodes = useMemo(
