@@ -10,7 +10,35 @@ import {
   normalizeTicketRole,
   type Phase1Dataset,
 } from './demoMigration';
-import { grantRole, hasRole, isMerchant, isOrganizer, sortRoles, toApiUser } from './roles';
+import {
+  grantRole,
+  hasBoothAccess,
+  hasRole,
+  isMerchant,
+  isOrganizer,
+  sortRoles,
+  toApiUser,
+} from './roles';
+
+test('booth access: merchant / organizer / staff roles or an owned brand; attendees excluded', () => {
+  assert.equal(hasBoothAccess(null), false);
+  assert.equal(hasBoothAccess({ roles: ['buyer'], event_roles: [] }), false);
+  assert.equal(hasBoothAccess({ roles: ['buyer'], event_roles: [] }, true), true);
+  assert.equal(hasBoothAccess({ roles: ['buyer', 'merchant'] }), true);
+  assert.equal(hasBoothAccess({ roles: ['buyer', 'organizer'] }), true);
+  assert.equal(hasBoothAccess({ roles: ['buyer', 'staff'] }), true);
+  assert.equal(
+    hasBoothAccess({ roles: ['buyer'], event_roles: [{ event_id: 'e1', role: 'staff' }] }),
+    true
+  );
+
+  const ds = DEMO_SEED_DATA;
+  const seeded = (id: string) =>
+    toApiUser(ds.users.find((u) => u.id === id)!, ds.user_role_assignments);
+  assert.equal(hasBoothAccess(seeded(USER_IDS.BUYER_01)), false);
+  assert.equal(hasBoothAccess(seeded(USER_IDS.MERCHANT_01)), true);
+  assert.equal(hasBoothAccess(seeded(USER_IDS.ADMIN)), true);
+});
 
 let idCounter = 0;
 const nextId = () => `id-${++idCounter}`;

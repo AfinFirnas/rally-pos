@@ -23,6 +23,7 @@ import {
   evaluateSixtyMinuteStreak,
   formatIdr,
 } from '../../lib/ledgerEngine';
+import { leaderboardHandle } from '../../lib/accountSettings';
 import { buildEventBooths } from '../../lib/booths';
 import { TransactionItemsList } from '../TransactionItemsList';
 import type {
@@ -75,7 +76,8 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
   }, []);
 
   const userNameMap = useMemo(
-    () => new Map(dataset.users.map((u) => [u.id, u.username])),
+    // Public standings: respect each attendee's leaderboard privacy choice.
+    () => new Map(dataset.users.map((u) => [u.id, leaderboardHandle(u)])),
     [dataset.users]
   );
 

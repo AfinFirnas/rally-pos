@@ -172,6 +172,45 @@ Switch between Attendee (`buyer`) and Booth (`merchant`) views for users holding
 }
 ```
 
+#### Account & privacy fields (Phase 5)
+Every `User` also carries:
+- `anonymous_leaderboard` (boolean, default `false`): when `true`, public leaderboards and TV displays show `"Anonymous"` instead of `username`. Ranking is unchanged.
+- `has_password` (boolean): `false` for accounts that only sign in through Google (stored hash is a provider sentinel such as `OAUTH_...` / `GOOGLE_...`); clients hide Change Password for them.
+
+### `PATCH /api/auth/me`
+Update the caller's display name (`username`, alias `display_name`) and/or leaderboard privacy. Omitted fields stay unchanged; at least one is required. The session token stays valid and `GET /api/auth/me` returns the new values immediately.
+
+Display name rules: whitespace trimmed and collapsed, 2-32 characters, no control characters, `"Anonymous"` reserved, unique case-insensitively.
+
+**Request Body:**
+```json
+{
+  "username": "Night Owl",
+  "anonymous_leaderboard": true
+}
+```
+
+**Response (`200 OK`):** `{ "user": { "...User" } }`
+
+**Errors:** `409` name taken, `422` invalid name / empty body, `503` `anonymous_leaderboard` sent before migration 003 is applied.
+
+### `POST /api/auth/change-password`
+Verify the current password and store a new PBKDF2 hash.
+
+**Request Body:**
+```json
+{
+  "current_password": "old-password",
+  "new_password": "new-password-123"
+}
+```
+
+**Response (`200 OK`):** `{ "ok": true }`
+
+**Errors:** `400` Google-only account (no password), `403` current password incorrect, `422` new password shorter than 8 / longer than 128 characters, only spaces, or equal to the current one.
+
+Demo Mode does not change passwords: the client shows a "needs Synced mode" note instead.
+
 ---
 
 ## 2. Events & Bootstrap Hydration
@@ -198,7 +237,7 @@ Each `Event` includes `meetup_locations`; each `TenantEvent` includes server-com
 ```
 
 ### `GET /api/events/:eventId/leaderboard`
-Fetch ranked public leaderboard standings for an event (privacy-safe: omits `actual_spent_idr`).
+Fetch ranked public leaderboard standings for an event (privacy-safe: omits `actual_spent_idr`). Users with `anonymous_leaderboard = true` appear with `"username": "Anonymous"`; ranking is computed before masking.
 
 **Response (`200 OK`):**
 ```json

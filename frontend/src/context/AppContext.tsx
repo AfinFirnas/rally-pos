@@ -18,6 +18,7 @@ import {
   saveClientDataset,
   setLocalSessionUserId,
   type DemoPresetRole,
+  type UpdateProfileRequest,
 } from '../services/apiClient';
 import type {
   ClientDataset,
@@ -125,6 +126,9 @@ export interface AppContextValue {
   loginWithDemoAccount: (preset?: DemoPresetRole) => Promise<User>;
   logout: () => Promise<void>;
   switchViewMode: (mode: ViewMode) => Promise<void>;
+  /** Display name and/or leaderboard privacy; the session user updates in place. */
+  updateProfile: (payload: UpdateProfileRequest) => Promise<User>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   createEvent: (payload: CreateEventPayload) => Promise<Event>;
   updateEventMeetupLocations: (eventId: string, locations: string[]) => Promise<Event>;
   becomeMerchant: (
@@ -494,6 +498,38 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [currentUser, updateDataset]
   );
 
+  const updateProfile = useCallback(
+    async (payload: UpdateProfileRequest): Promise<User> => {
+      if (!currentUser) {
+        throw new Error('Please sign in first.');
+      }
+      const { user: updatedUser } = await apiClient.updateProfile(payload, currentUser.id);
+      setIsFallbackMode(apiClient.isFallbackActive());
+      // currentUser is derived from dataset.users, so the navbar, profile and
+      // every open screen pick up the change immediately.
+      updateDataset((prev) => ({
+        ...prev,
+        users: prev.users.map((u) => (u.id === updatedUser.id ? updatedUser : u)),
+      }));
+      return updatedUser;
+    },
+    [currentUser, updateDataset]
+  );
+
+  const changePassword = useCallback(
+    async (currentPassword: string, newPassword: string): Promise<void> => {
+      if (!currentUser) {
+        throw new Error('Please sign in first.');
+      }
+      await apiClient.changePassword({
+        current_password: currentPassword,
+        new_password: newPassword,
+      });
+      setIsFallbackMode(apiClient.isFallbackActive());
+    },
+    [currentUser]
+  );
+
   const createEvent = useCallback(
     async (payload: CreateEventPayload): Promise<Event> => {
       const { event } = await apiClient.createEvent(payload, currentUser?.id);
@@ -680,6 +716,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loginWithDemoAccount,
       logout,
       switchViewMode,
+      updateProfile,
+      changePassword,
       createEvent,
       updateEventMeetupLocations,
       becomeMerchant,
@@ -710,6 +748,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loginWithDemoAccount,
       logout,
       switchViewMode,
+      updateProfile,
+      changePassword,
       createEvent,
       updateEventMeetupLocations,
       becomeMerchant,

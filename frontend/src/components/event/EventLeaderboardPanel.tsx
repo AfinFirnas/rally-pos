@@ -10,6 +10,7 @@ import {
   Sparkles,
   Trophy,
 } from 'lucide-react';
+import { isAnonymousHandle, leaderboardHandle } from '../../lib/accountSettings';
 import { computeLeaderboardStanding, formatIdr } from '../../lib/ledgerEngine';
 import { apiClient } from '../../services/apiClient';
 import type { ClientDataset, Event, LeaderboardEntry } from '../../types/types';
@@ -23,6 +24,8 @@ interface EventLeaderboardPanelProps {
 function formatMaskedDisplayName(username: string): string {
   const trimmed = username.trim();
   if (!trimmed) return 'Attendee';
+  // Already anonymous by the attendee's own choice; "Anony***" reads like a leak.
+  if (isAnonymousHandle(trimmed)) return trimmed;
 
   const spaceParts = trimmed.split(/\s+/);
   if (spaceParts.length >= 2) {
@@ -86,7 +89,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
   }, [event.id]);
 
   const userMap = useMemo(
-    () => new Map(dataset.users.map((u) => [u.id, u.username])),
+    () => new Map(dataset.users.map((u) => [u.id, leaderboardHandle(u)])),
     [dataset.users]
   );
 
