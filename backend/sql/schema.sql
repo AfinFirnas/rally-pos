@@ -42,6 +42,8 @@ CREATE TABLE IF NOT EXISTS public.users (
     events_count INTEGER NOT NULL DEFAULT 0
         CHECK (events_count >= 0),
     earned_badges TEXT[] NOT NULL DEFAULT '{}'::TEXT[],
+    -- Phase 5 (migration 003): show "Anonymous" on public leaderboards / TV.
+    anonymous_leaderboard BOOLEAN NOT NULL DEFAULT FALSE,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

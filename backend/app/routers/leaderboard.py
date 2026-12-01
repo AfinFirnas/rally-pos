@@ -5,6 +5,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg import Connection
 
+from ..account import anonymize_leaderboard_entries, is_anonymous_on_leaderboard
 from ..database import get_db
 from ..ledger import compute_leaderboard_standing
 from ..schemas import LeaderboardEntryOut, LeaderboardResponse
@@ -25,7 +26,11 @@ def get_event_leaderboard(
                 detail="Event not found.",
             )
 
-        # Privacy rule: NEVER select or return actual_spent_idr on public leaderboard
+        # Privacy rules: NEVER select or return actual_spent_idr on the public
+        # leaderboard, and show "Anonymous" for users who opted out.
+        # anonymous_leaderboard is read through to_jsonb(u) so this query keeps
+        # working (everyone visible) on databases where migration 003 has not
+        # been applied yet.
         cur.execute(
             """
             SELECT
@@ -33,22 +38,28 @@ def get_event_leaderboard(
                 ep.event_id,
                 ep.user_id,
                 u.username,
+                COALESCE((to_jsonb(u) ->> 'anonymous_leaderboard')::BOOLEAN, FALSE)
+                    AS anonymous_leaderboard,
                 ep.leaderboard_idr,
                 ep.streak_expires_at,
-                COUNT(s.id)::INT AS stamps_count
+                (
+                    SELECT COUNT(*)::INT
+                    FROM public.stamps s
+                    WHERE s.event_id = ep.event_id
+                      AND s.participant_id = ep.id
+                ) AS stamps_count
             FROM public.event_participants ep
             JOIN public.users u ON u.id = ep.user_id
-            LEFT JOIN public.stamps s
-                ON s.event_id = ep.event_id
-               AND s.participant_id = ep.id
             WHERE ep.event_id = %s
-            GROUP BY ep.id, ep.event_id, ep.user_id, u.username, ep.leaderboard_idr, ep.streak_expires_at
             """,
             (event_id,),
         )
         raw_rows = cur.fetchall()
 
-    ranked = compute_leaderboard_standing(raw_rows)
+    anonymous_user_ids = {str(r["user_id"]) for r in raw_rows if is_anonymous_on_leaderboard(r)}
+    ranked = anonymize_leaderboard_entries(
+        compute_leaderboard_standing(raw_rows), anonymous_user_ids
+    )
     return LeaderboardResponse(
         event_id=event_id,
         entries=[LeaderboardEntryOut.model_validate(entry) for entry in ranked],

@@ -84,6 +84,22 @@ export const isMerchant = (user: RoleBearer | null | undefined): boolean => hasR
 export const isOrganizer = (user: RoleBearer | null | undefined): boolean =>
   hasRole(user, ORGANIZER);
 
+/**
+ * Whether booth tools (the POS terminal and its preferences) apply to this
+ * user: a global merchant or organizer role (organizers pass the backend's
+ * require_booth guard), staff globally or for any event, or an owned brand /
+ * booth. Attendee-only accounts get false.
+ */
+export function hasBoothAccess(
+  user: RoleBearer | null | undefined,
+  ownsBoothOrBrand = false
+): boolean {
+  if (!user) return false;
+  if (ownsBoothOrBrand) return true;
+  if (isMerchant(user) || isOrganizer(user) || hasRole(user, STAFF)) return true;
+  return (user.event_roles ?? []).some((r) => r.role === STAFF || r.role === MERCHANT);
+}
+
 /** Hydrate a stored user row with its roles (Demo Mode equivalent of attach_roles). */
 export function toApiUser(
   record: UserRecord,

@@ -6,17 +6,20 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from psycopg import Connection
+from psycopg import Connection, errors as pg_errors
 
+from ..account import account_has_password, validate_new_password
 from ..database import get_db
 from ..roles import BUYER, attach_roles_one, grant_role, is_merchant
 from ..schemas import (
     AuthResponse,
+    ChangePasswordRequest,
     DemoAuthRequest,
     LoginRequest,
     OkResponse,
     RegisterRequest,
     SwitchViewModeRequest,
+    UpdateProfileRequest,
     UserEnvelope,
     UserOut,
 )
@@ -167,6 +170,109 @@ def login_demo(
 @router.get("/me", response_model=UserEnvelope)
 def get_me(current_user: dict[str, Any] = Depends(get_current_user)) -> UserEnvelope:
     return UserEnvelope(user=UserOut.model_validate(current_user))
+
+
+_USERNAME_TAKEN = "That display name is already taken."
+_MIGRATION_003_MISSING = (
+    "Leaderboard privacy is not available yet: apply sql/migrations/003_phase5_account_privacy.sql."
+)
+
+
+@router.patch("/me", response_model=UserEnvelope)
+def update_me(
+    payload: UpdateProfileRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
+) -> UserEnvelope:
+    """Update the caller's display name (users.username) and/or leaderboard privacy.
+
+    The JWT only carries the user id, so the existing session stays valid and
+    every later request sees the new values.
+    """
+    assignments: list[str] = []
+    params: list[Any] = []
+    rename = payload.username is not None and payload.username != current_user["username"]
+    if rename:
+        assignments.append("username = %s")
+        params.append(payload.username)
+    if payload.anonymous_leaderboard is not None:
+        assignments.append("anonymous_leaderboard = %s")
+        params.append(payload.anonymous_leaderboard)
+
+    if not assignments:
+        return UserEnvelope(user=UserOut.model_validate(current_user))
+
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                if rename:
+                    cur.execute(
+                        "SELECT id FROM public.users WHERE LOWER(username) = LOWER(%s) AND id <> %s LIMIT 1",
+                        (payload.username, current_user["id"]),
+                    )
+                    if cur.fetchone():
+                        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_USERNAME_TAKEN)
+
+                cur.execute(
+                    f"""
+                    UPDATE public.users
+                    SET {", ".join(assignments)}, updated_at = NOW()
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (*params, current_user["id"]),
+                )
+                updated = attach_roles_one(cur, cur.fetchone())
+    except pg_errors.UniqueViolation as exc:
+        # Lost a race with another rename between the check and the UPDATE.
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_USERNAME_TAKEN) from exc
+    except pg_errors.UndefinedColumn as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=_MIGRATION_003_MISSING
+        ) from exc
+
+    if not updated:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authenticated user no longer exists.",
+        )
+    return UserEnvelope(user=UserOut.model_validate(updated))
+
+
+@router.post("/change-password", response_model=OkResponse)
+def change_password(
+    payload: ChangePasswordRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
+) -> OkResponse:
+    stored_hash = current_user.get("password_hash") or ""
+    if not account_has_password(stored_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="This account signs in with Google and has no password to change.",
+        )
+    if not verify_password(payload.current_password, stored_hash):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Current password is incorrect.",
+        )
+    try:
+        validate_new_password(payload.current_password, payload.new_password)
+    except ValueError as exc:
+        # Plain 422: the named constant differs between Starlette versions.
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                UPDATE public.users
+                SET password_hash = %s, updated_at = NOW()
+                WHERE id = %s
+                """,
+                (hash_password(payload.new_password), current_user["id"]),
+            )
+    return OkResponse(ok=True)
 
 
 @router.post("/logout", response_model=OkResponse)

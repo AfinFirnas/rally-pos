@@ -96,6 +96,16 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\002_phase2_use
 
 It runs in one transaction, grants every user `buyer` (plus `merchant` / `organizer` from the old flags), maps legacy ticket roles (`seller` -> `merchant`, `attendee` -> `buyer`, `admin` -> `organizer`, ...), aborts on any ticket role it cannot map, verifies per user that no privilege was lost or invented, prints `Migration 002 verified: ...`, and refuses to run twice.
 
+#### Account & privacy settings (migration 003)
+
+Phase 5 adds `users.anonymous_leaderboard BOOLEAN NOT NULL DEFAULT FALSE` for the "Show my handle as Anonymous" setting. The migration is additive and idempotent, and the API keeps serving the leaderboard before it runs (everyone shown), so the server can stay up:
+
+```powershell
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\003_phase5_account_privacy.sql
+```
+
+It prints `Migration 003 verified: ...`. Until it is applied, `PATCH /api/auth/me` with `anonymous_leaderboard` returns `503`; display name and password changes work either way.
+
 ### 5. Start the Development Server
 
 ```powershell
@@ -135,13 +145,16 @@ Start the frontend Vite dev server (`npm run dev`, typically on `http://localhos
 
 ## Running Unit Tests
 
-Run the pure-Python ledger, dual-IDR math and role tests without needing a live database:
+Run the pure-Python ledger, dual-IDR math, role and account-settings tests without needing a live database:
 
 ```powershell
-python -m unittest discover -s tests -v
+pip install -r requirements-dev.txt
+python -m pytest tests -q
 ```
 
-The Phase 2 role integration tests (`tests/test_phase2_roles_db.py`) also run when `RALLYPOS_TEST_DATABASE_URL` points at a **disposable** database whose name contains `test`. Each run drops and recreates that database's `public` schema, so never point it at real data:
+(`python -m unittest discover -s tests -v` still runs the unittest-style files.)
+
+The Phase 2 role and Phase 5 account integration tests (`tests/test_phase2_roles_db.py`, `tests/test_phase5_account_db.py`) also run when `RALLYPOS_TEST_DATABASE_URL` points at a **disposable** database whose name contains `test`. Each run drops and recreates that database's `public` schema, so never point it at real data:
 
 ```powershell
 createdb -U postgres rallypos_test

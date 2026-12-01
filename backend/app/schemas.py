@@ -14,6 +14,11 @@ from pydantic import (
     model_validator,
 )
 
+from .account import (
+    NEW_PASSWORD_MAX_LENGTH,
+    account_has_password,
+    normalize_display_name,
+)
 from .roles import MERCHANT, ORGANIZER
 
 ViewMode = Literal["buyer", "merchant"]
@@ -91,8 +96,27 @@ class UserOut(ApiBaseModel):
     lifetime_sales_idr: int = 0
     events_count: int = 0
     earned_badges: list[str] = Field(default_factory=list)
+    # Phase 5 (migration 003). Rows read before the migration has run have no
+    # such column and fall back to False (handle visible).
+    anonymous_leaderboard: bool = False
+    # False for accounts that only sign in through an external provider
+    # (e.g. Google): the client hides "Change Password" for them. Derived from
+    # the stored hash before it is redacted below.
+    has_password: bool = True
     created_at: str
     updated_at: str
+
+    @model_validator(mode="before")
+    @classmethod
+    def _derive_has_password(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "has_password" not in data:
+            return {**data, "has_password": account_has_password(data.get("password_hash"))}
+        return data
+
+    @field_validator("anonymous_leaderboard", mode="before")
+    @classmethod
+    def _coerce_anonymous(cls, v: Any) -> bool:
+        return bool(v) if v is not None else False
 
     @field_validator("id", mode="before")
     @classmethod
@@ -409,6 +433,34 @@ class DemoAuthRequest(BaseModel):
 
 class SwitchViewModeRequest(BaseModel):
     active_view_mode: ViewMode
+
+
+class UpdateProfileRequest(BaseModel):
+    """PATCH /api/auth/me. Omitted (or null) fields stay unchanged."""
+
+    username: str | None = Field(
+        default=None, validation_alias=AliasChoices("username", "display_name")
+    )
+    anonymous_leaderboard: bool | None = None
+
+    @field_validator("username")
+    @classmethod
+    def _clean_username(cls, v: str | None) -> str | None:
+        return None if v is None else normalize_display_name(v)
+
+    @model_validator(mode="after")
+    def _require_a_change(self) -> "UpdateProfileRequest":
+        if self.username is None and self.anonymous_leaderboard is None:
+            raise ValueError("Nothing to update: send username and/or anonymous_leaderboard.")
+        return self
+
+
+class ChangePasswordRequest(BaseModel):
+    """POST /api/auth/change-password. Strength rules live in account.validate_new_password."""
+
+    # Generous cap: older accounts were registered without a maximum length.
+    current_password: str = Field(min_length=1, max_length=1024)
+    new_password: str = Field(min_length=1, max_length=NEW_PASSWORD_MAX_LENGTH)
 
 
 class AuthResponse(BaseModel):

@@ -56,6 +56,12 @@ export interface UserRecord {
   lifetime_sales_idr: number;
   events_count: number;
   earned_badges: string[];
+  /**
+   * Phase 5: show "Anonymous" instead of the handle on public leaderboards and
+   * TV displays. Optional because older Demo Mode saves (and APIs before
+   * migration 003) do not have it; missing means false.
+   */
+  anonymous_leaderboard?: boolean;
   created_at: string;
   updated_at: string;
 }
@@ -70,6 +76,11 @@ export interface User extends UserRecord {
   roles: UserTypeCode[];
   /** Event-scoped roles. */
   event_roles: EventRole[];
+  /**
+   * API only: false for accounts that sign in through Google alone (no
+   * password to change). Missing (Demo Mode, older APIs) means true.
+   */
+  has_password?: boolean;
 }
 
 export interface Event {

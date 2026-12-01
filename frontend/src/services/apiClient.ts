@@ -10,6 +10,7 @@ import {
   generateCryptographicQrCode,
   withTotalBuyers,
 } from '../lib/ledgerEngine';
+import { leaderboardHandle, normalizeDisplayName } from '../lib/accountSettings';
 import { buildBoothMap, findUserBrands, isOrganizerOwnedBooth, upsertById } from '../lib/booths';
 import {
   isLegacyDemoDataset,
@@ -240,6 +241,19 @@ export interface LeaderboardResponse {
   event_id: string;
   entries: LeaderboardEntry[];
 }
+
+export interface UpdateProfileRequest {
+  username?: string;
+  anonymous_leaderboard?: boolean;
+}
+
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
+}
+
+export const DEMO_PASSWORD_CHANGE_MESSAGE =
+  'Password changes need Synced mode. Demo Mode accounts have no real password.';
 
 export interface MeetupsListResponse {
   event_id: string;
@@ -814,6 +828,70 @@ export const apiClient = {
     );
   },
 
+  /** PATCH /api/auth/me: display name and/or leaderboard privacy. Demo Mode updates the local store. */
+  async updateProfile(payload: UpdateProfileRequest, userId?: string): Promise<{ user: User }> {
+    const body: UpdateProfileRequest = {};
+    if (payload.username !== undefined) body.username = normalizeDisplayName(payload.username);
+    if (payload.anonymous_leaderboard !== undefined) {
+      body.anonymous_leaderboard = payload.anonymous_leaderboard;
+    }
+    if (body.username === undefined && body.anonymous_leaderboard === undefined) {
+      throw new Error('Nothing to update.');
+    }
+
+    return requestWithFallback<{ user: User }>(
+      '/api/auth/me',
+      { method: 'PATCH', body: JSON.stringify(body) },
+      () =>
+        mutateLocalDataset((prev) => {
+          const targetId = resolveCurrentLocalUserId(userId);
+          const nextName = body.username;
+          if (
+            nextName !== undefined &&
+            prev.users.some(
+              (u) => u.id !== targetId && u.username.toLowerCase() === nextName.toLowerCase()
+            )
+          ) {
+            throw new ApiHttpError('That display name is already taken.', 409);
+          }
+          let updatedUser: UserRecord | null = null;
+          const nextUsers = prev.users.map((u) => {
+            if (u.id !== targetId) return u;
+            updatedUser = {
+              ...u,
+              ...(nextName !== undefined ? { username: nextName } : {}),
+              ...(body.anonymous_leaderboard !== undefined
+                ? { anonymous_leaderboard: body.anonymous_leaderboard }
+                : {}),
+              updated_at: new Date().toISOString(),
+            };
+            return updatedUser;
+          });
+          if (!updatedUser) {
+            throw new Error('User not found.');
+          }
+          return {
+            next: { ...prev, users: nextUsers },
+            result: { user: hydrateUser(prev, updatedUser) },
+          };
+        })
+    );
+  },
+
+  /**
+   * POST /api/auth/change-password. Demo Mode keeps no real credentials, so it
+   * refuses with a clear message instead of pretending to change anything.
+   */
+  async changePassword(payload: ChangePasswordRequest): Promise<{ ok: boolean }> {
+    return requestWithFallback<{ ok: boolean }>(
+      '/api/auth/change-password',
+      { method: 'POST', body: JSON.stringify(payload) },
+      () => {
+        throw new ApiHttpError(DEMO_PASSWORD_CHANGE_MESSAGE, 409);
+      }
+    );
+  },
+
   // --------------------------------------------------------------------------
   // EVENTS & DATASET HYDRATION
   // --------------------------------------------------------------------------
@@ -851,14 +929,14 @@ export const apiClient = {
       { method: 'GET' },
       () => {
         const ds = loadLocalDataset();
-        const userMap = new Map(ds.users.map((u) => [u.id, u.username]));
+        const userMap = new Map(ds.users.map((u) => [u.id, u]));
         const rawEntries: LeaderboardEntry[] = ds.event_participants
           .filter((p) => p.event_id === eventId)
           .map((p) => ({
             participant_id: p.id,
             event_id: p.event_id,
             user_id: p.user_id,
-            username: userMap.get(p.user_id) ?? 'Attendee',
+            username: leaderboardHandle(userMap.get(p.user_id)),
             leaderboard_idr: p.leaderboard_idr,
             streak_expires_at: p.streak_expires_at,
             stamps_count: ds.stamps.filter(
