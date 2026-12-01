@@ -12,12 +12,14 @@ import {
   Users,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { listDemoTickets } from '../lib/demoTickets';
 import { EventCheckInModal } from '../components/EventCheckInModal';
 import { formatIdr } from '../lib/ledgerEngine';
 import type { Event } from '../types/types';
 
 export const EventsDirectoryPage: React.FC = () => {
   const {
+    currentUser,
     dataset,
     getParticipantForEvent,
     getBoothForEvent,
@@ -33,6 +35,17 @@ export const EventsDirectoryPage: React.FC = () => {
       archivedEvents: dataset.events.filter((e) => e.status === 'archived'),
     };
   }, [dataset.events]);
+
+  // Only advertise demo codes that can still be claimed at a live event.
+  const claimableDemoCodes = useMemo(
+    () =>
+      activeEvents.flatMap((ev) =>
+        listDemoTickets(dataset.ticket_uids, ev.id, currentUser?.id).filter(
+          (t) => t.status === 'available'
+        )
+      ),
+    [activeEvents, dataset.ticket_uids, currentUser?.id]
+  );
 
   const handleEnterJoinedEvent = (eventId: string) => {
     setActiveEventId(eventId);
@@ -186,17 +199,25 @@ export const EventsDirectoryPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-800 bg-slate-900/80 px-3.5 py-2 text-xs text-slate-300">
-          Demo Codes:{' '}
-          <code className="mx-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-indigo-300">
-            TKT-DEMO-BYR
-          </code>
-          <span className="text-slate-500">Attendee</span> &middot;{' '}
-          <code className="mx-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono text-emerald-300">
-            TKT-DEMO-SLR
-          </code>
-          <span className="text-slate-500">Booth</span>
-        </div>
+        {claimableDemoCodes.length > 0 && (
+          <div className="rounded-xl border border-slate-800 bg-slate-900/80 px-3.5 py-2 text-xs text-slate-300">
+            Demo Codes:
+            {claimableDemoCodes.map((t) => (
+              <span key={t.code} className="ml-1.5 inline-flex items-center">
+                <code
+                  className={`mr-1 rounded bg-slate-800 px-1.5 py-0.5 font-mono ${
+                    t.role === 'merchant' ? 'text-emerald-300' : 'text-indigo-300'
+                  }`}
+                >
+                  {t.code}
+                </code>
+                <span className="text-slate-500">
+                  {t.role === 'merchant' ? 'Booth' : 'Attendee'}
+                </span>
+              </span>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Live Active Events */}

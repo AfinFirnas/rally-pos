@@ -26,6 +26,7 @@ import { BoothAnalyticsPanel } from '../components/merchant/BoothAnalyticsPanel'
 import { EventLeaderboardPanel } from '../components/event/EventLeaderboardPanel';
 import { EventGroupChatPanel } from '../components/event/EventGroupChatPanel';
 import { isOrganizer } from '../lib/roles';
+import { DemoTicketPills } from '../components/DemoTicketPills';
 
 type HubTab =
   | 'buyer_dashboard'
@@ -508,8 +509,8 @@ const MissingEventBoothNotice: React.FC<{
         <h2 className="text-lg font-bold text-white">Link Booth for {eventName}</h2>
       </div>
       <p className="mt-1 text-xs text-slate-400">
-        You haven&apos;t registered a booth in this event yet. Enter a Booth Event Ticket Code
-        (e.g. <code className="text-emerald-300">TKT-DEMO-SLR</code>).
+        You haven&apos;t registered a booth in this event yet. Enter the Booth Event Ticket
+        Code you received from the organizer.
       </p>
       {error && (
         <div
@@ -527,7 +528,7 @@ const MissingEventBoothNotice: React.FC<{
             setUid(e.target.value.toUpperCase());
             if (error) setError(null);
           }}
-          placeholder="Booth Event Ticket Code (TKT-DEMO-SLR)"
+          placeholder="Booth Event Ticket Code"
           className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm uppercase text-white"
         />
         {existingBrand && (
@@ -560,17 +561,15 @@ const MissingEventBoothNotice: React.FC<{
             className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs uppercase text-white"
           />
         </div>
-        <div className="flex items-center justify-between pt-1">
-          <button
-            type="button"
-            onClick={() => {
-              setUid('TKT-DEMO-SLR');
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+          <DemoTicketPills
+            eventId={eventId}
+            role="merchant"
+            onPick={(code) => {
+              setUid(code);
               if (error) setError(null);
             }}
-            className="min-h-[38px] text-xs font-semibold text-emerald-300 hover:underline"
-          >
-            Fill TKT-DEMO-SLR
-          </button>
+          />
           <button
             type="submit"
             disabled={loading}

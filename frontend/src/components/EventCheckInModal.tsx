@@ -4,6 +4,7 @@ import { type JoinEventResult, useApp } from '../context/AppContext';
 import { findUserBooth, findUserBrands } from '../lib/booths';
 import { soundFeedback } from '../lib/soundFeedback';
 import { ApiHttpError } from '../services/apiClient';
+import { DemoTicketPills } from './DemoTicketPills';
 import type { Event } from '../types/types';
 
 interface EventCheckInModalProps {
@@ -20,7 +21,7 @@ function humanizeCheckInError(rawMessage: string): string {
     return 'This Event Ticket Code has already been claimed by another attendee.';
   }
   if (lower.includes('invalid for')) {
-    return 'That Event Ticket Code is not valid for this event. Try TKT-DEMO-BYR or TKT-DEMO-SLR.';
+    return 'That Event Ticket Code is not valid for this event. Check the code printed on your ticket.';
   }
   if (lower.includes('only active events')) {
     return 'Check-in is closed because this event has already ended.';
@@ -228,7 +229,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
                     setTicketCodeInput(e.target.value.toUpperCase());
                     if (inlineError) setInlineError(null);
                   }}
-                  placeholder="Enter code (e.g. TKT-DEMO-BYR)"
+                  placeholder="Enter your Event Ticket Code"
                   className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-10 pr-10 font-mono text-sm uppercase text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
                 />
                 {ticketCodeInput && (
@@ -243,28 +244,14 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
                 )}
               </div>
 
-              <div className="mt-2.5 flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTicketCodeInput('TKT-DEMO-BYR');
-                    setInlineError(null);
-                  }}
-                  className="min-h-[38px] rounded-lg border border-indigo-500/35 bg-indigo-500/10 px-3 py-1.5 text-xs font-semibold text-indigo-300 transition hover:bg-indigo-500/20"
-                >
-                  Attendee Demo: TKT-DEMO-BYR
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTicketCodeInput('TKT-DEMO-SLR');
-                    setInlineError(null);
-                  }}
-                  className="min-h-[38px] rounded-lg border border-emerald-500/35 bg-emerald-500/10 px-3 py-1.5 text-xs font-semibold text-emerald-300 transition hover:bg-emerald-500/20"
-                >
-                  Booth Demo: TKT-DEMO-SLR
-                </button>
-              </div>
+              <DemoTicketPills
+                eventId={event.id}
+                className="mt-2.5"
+                onPick={(code) => {
+                  setTicketCodeInput(code);
+                  setInlineError(null);
+                }}
+              />
             </div>
 
             {needsMerchantBoothSetup && (

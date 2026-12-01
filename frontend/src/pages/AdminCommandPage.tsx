@@ -2,9 +2,15 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Archive,
+  ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Copy,
   Download,
+  Eye,
+  EyeOff,
   FileSpreadsheet,
   Flame,
   Gift,
@@ -27,7 +33,7 @@ import {
 import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import { useApp } from '../context/AppContext';
 import { formatIdr, parseIdrInput } from '../lib/ledgerEngine';
-import { buildBoothMap, buildEventBooths, upsertById } from '../lib/booths';
+import { buildBoothMap, buildEventBooths, isOrganizerOwnedBooth, upsertById } from '../lib/booths';
 import { TransactionItemsList } from '../components/TransactionItemsList';
 import { soundFeedback } from '../lib/soundFeedback';
 import { apiClient } from '../services/apiClient';
@@ -39,6 +45,8 @@ import type {
 } from '../types/types';
 
 type AdminTab = 'lifecycle' | 'tickets' | 'radar' | 'bounty_fraud';
+
+const LEDGER_PAGE_SIZE = 25;
 
 function csvEscape(value: string | number | boolean | null | undefined): string {
   const str = value === null || value === undefined ? '' : String(value);
@@ -92,6 +100,11 @@ export const AdminCommandPage: React.FC = () => {
   const [meetupLocationInput, setMeetupLocationInput] = useState('');
   const [savingMeetupLocations, setSavingMeetupLocations] = useState(false);
   const [creatingEvent, setCreatingEvent] = useState(false);
+  // Existing-event meetup locations are edited inside that event's card only.
+  const [editingMeetupEventId, setEditingMeetupEventId] = useState<string | null>(null);
+  const [revealedPinEventIds, setRevealedPinEventIds] = useState<Set<string>>(() => new Set());
+  // Event that was just created/started: its card offers "Generate ticket codes".
+  const [ticketCtaEventId, setTicketCtaEventId] = useState<string | null>(null);
 
   // Ticket UID Generator & CSV State
   const [ticketRole, setTicketRole] = useState<TicketRoleType>('buyer');
@@ -110,6 +123,7 @@ export const AdminCommandPage: React.FC = () => {
     'all' | 'completed' | 'voided' | 'flagged'
   >('all');
   const [ledgerSearch, setLedgerSearch] = useState('');
+  const [ledgerPage, setLedgerPage] = useState(1);
 
   const selectedEvent = useMemo(
     () =>
@@ -118,15 +132,6 @@ export const AdminCommandPage: React.FC = () => {
       null,
     [liveDataset.events, selectedEventId]
   );
-
-  // Reset the meetup-location draft only when a different event is selected,
-  // so background dataset refreshes don't wipe unsaved edits.
-  const [meetupDraftEventId, setMeetupDraftEventId] = useState<string | null>(null);
-  if (selectedEvent && selectedEvent.id !== meetupDraftEventId) {
-    setMeetupDraftEventId(selectedEvent.id);
-    setMeetupLocationsDraft([...selectedEvent.meetup_locations]);
-    setMeetupLocationInput('');
-  }
 
   const userMap = useMemo(
     () => new Map(liveDataset.users.map((u) => [u.id, u])),
@@ -148,17 +153,34 @@ export const AdminCommandPage: React.FC = () => {
       .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   }, [liveDataset.ticket_uids, selectedEvent, ticketSearch, userMap]);
 
-  // Floor Traffic Radar: prioritize booths with the fewest unique buyers
-  const radarBooths = useMemo(() => {
-    if (!selectedEvent) return [];
-    return buildEventBooths(liveDataset, selectedEvent.id).sort((a, b) => {
-        const buyerDifference = a.total_buyers - b.total_buyers;
-        if (buyerDifference !== 0) {
-          return buyerDifference;
-        }
-        return a.event_sales_idr - b.event_sales_idr;
-      });
-  }, [liveDataset, selectedEvent]);
+  // Floor Traffic Radar: prioritize booths with the fewest unique buyers.
+  // Organizer-owned booths (e.g. Event HQ) are never boost / bounty targets.
+  const { radarBooths, organizerBooths } = useMemo(() => {
+    if (!selectedEvent) return { radarBooths: [], organizerBooths: [] };
+    const all = buildEventBooths(liveDataset, selectedEvent.id);
+    const isOrgBooth = (b: (typeof all)[number]) =>
+      isOrganizerOwnedBooth(b, liveDataset.tenants, userMap);
+    return {
+      radarBooths: all
+        .filter((b) => !isOrgBooth(b))
+        .sort((a, b) => {
+          const buyerDifference = a.total_buyers - b.total_buyers;
+          if (buyerDifference !== 0) {
+            return buyerDifference;
+          }
+          return a.event_sales_idr - b.event_sales_idr;
+        }),
+      organizerBooths: all.filter(isOrgBooth),
+    };
+  }, [liveDataset, selectedEvent, userMap]);
+
+  const ticketCountByEvent = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of liveDataset.ticket_uids) {
+      counts.set(t.event_id, (counts.get(t.event_id) ?? 0) + 1);
+    }
+    return counts;
+  }, [liveDataset.ticket_uids]);
 
   // tenant_events.id -> booth joined with its brand (for ledger / fraud rows)
   const boothMap = useMemo(() => buildBoothMap(liveDataset), [liveDataset]);
@@ -169,6 +191,11 @@ export const AdminCommandPage: React.FC = () => {
       .filter((tx) => tx.event_id === selectedEvent.id && tx.is_flagged)
       .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   }, [liveDataset.transactions, selectedEvent]);
+
+  const flaggedAllEventsCount = useMemo(
+    () => liveDataset.transactions.filter((tx) => tx.is_flagged).length,
+    [liveDataset.transactions]
+  );
 
   const masterLedgerRows = useMemo(() => {
     const q = ledgerSearch.trim().toLowerCase();
@@ -224,6 +251,53 @@ export const AdminCommandPage: React.FC = () => {
     userMap,
   ]);
 
+  // Back to page 1 whenever the filters change the row set.
+  useEffect(() => {
+    setLedgerPage(1);
+  }, [ledgerEventFilter, ledgerStatusFilter, ledgerSearch]);
+  const ledgerPageCount = Math.max(1, Math.ceil(masterLedgerRows.length / LEDGER_PAGE_SIZE));
+  const currentLedgerPage = Math.min(ledgerPage, ledgerPageCount);
+  const ledgerPageRows = masterLedgerRows.slice(
+    (currentLedgerPage - 1) * LEDGER_PAGE_SIZE,
+    currentLedgerPage * LEDGER_PAGE_SIZE
+  );
+
+  const openFlaggedQueue = () => {
+    setActiveTab('bounty_fraud');
+    window.setTimeout(() => {
+      document.getElementById('flagged-activity-queue')?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'start',
+      });
+    }, 50);
+  };
+
+  const togglePinReveal = (eventId: string) => {
+    setRevealedPinEventIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(eventId)) next.delete(eventId);
+      else next.add(eventId);
+      return next;
+    });
+  };
+
+  const openMeetupEditor = (ev: Event) => {
+    if (editingMeetupEventId === ev.id) {
+      setEditingMeetupEventId(null);
+      return;
+    }
+    setEditingMeetupEventId(ev.id);
+    setMeetupLocationsDraft([...ev.meetup_locations]);
+    setMeetupLocationInput('');
+  };
+
+  const goToTicketGenerator = (eventId: string) => {
+    setSelectedEventId(eventId);
+    setTicketCtaEventId(null);
+    setActiveTab('tickets');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const showToast = (msg: string) => {
     setErrorMsg(null);
     setNotice(msg);
@@ -263,12 +337,13 @@ export const AdminCommandPage: React.FC = () => {
         meetup_locations: newMeetupLocations,
       });
       setSelectedEventId(newEvent.id);
+      setTicketCtaEventId(newEvent.id);
       setNewEventName('');
       setNewEventDesc('');
       setNewMeetupLocations([...DEFAULT_MEETUP_LOCATIONS]);
       setNewMeetupLocationInput('');
       await soundFeedback.playSuccessChime(false);
-      showToast(`Created draft event "${newEvent.name}". Click Start Event to go live!`);
+      showToast(`Created draft event "${newEvent.name}". Generate its ticket codes, then Start Event to go live.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to create event.');
     } finally {
@@ -299,15 +374,16 @@ export const AdminCommandPage: React.FC = () => {
   };
 
   const handleSaveMeetupLocations = async () => {
-    if (!selectedEvent) return;
+    if (!editingMeetupEventId) return;
     setSavingMeetupLocations(true);
     setErrorMsg(null);
     try {
       const updatedEvent = await updateEventMeetupLocations(
-        selectedEvent.id,
+        editingMeetupEventId,
         meetupLocationsDraft
       );
       setMeetupLocationsDraft(updatedEvent.meetup_locations);
+      setEditingMeetupEventId(null);
       showToast(`Meetup locations saved for ${updatedEvent.name}.`);
     } catch (err) {
       setErrorMsg(
@@ -338,6 +414,7 @@ export const AdminCommandPage: React.FC = () => {
       }));
 
       await soundFeedback.playTapTick();
+      if (nextStatus === 'active') setTicketCtaEventId(updatedEvent.id);
       showToast(
         nextStatus === 'active'
           ? `${ev.name} is now LIVE! Event Hub, POS & Group Chat activated.`
@@ -709,7 +786,7 @@ export const AdminCommandPage: React.FC = () => {
               { id: 'radar', label: 'Floor Traffic Radar & Cold Bounty', icon: Radar },
               {
                 id: 'bounty_fraud',
-                label: `Hidden Bounties, Fraud (${flaggedTransactions.length}) & Ledger`,
+                label: 'Flagged, Bounties & Ledger',
                 icon: ShieldAlert,
               },
               { id: 'tickets', label: 'Event Ticket Codes & CSV Import', icon: Ticket },
@@ -730,11 +807,55 @@ export const AdminCommandPage: React.FC = () => {
               >
                 <Icon className="h-4 w-4" />
                 {tab.label}
+                {tab.id === 'bounty_fraud' && flaggedTransactions.length > 0 && (
+                  <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                    {flaggedTransactions.length}
+                  </span>
+                )}
               </button>
             );
           })}
         </div>
       </section>
+
+      {/* Unreviewed flagged activity: visible on every tab until handled */}
+      {flaggedAllEventsCount > 0 && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-rose-500/60 bg-rose-950/50 px-4 py-3"
+        >
+          <div className="flex items-center gap-3">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-600 text-white">
+              <AlertTriangle className="h-5 w-5" />
+            </span>
+            <div>
+              <p className="text-sm font-extrabold text-white">
+                {flaggedTransactions.length > 0
+                  ? `${flaggedTransactions.length} flagged ${
+                      flaggedTransactions.length === 1 ? 'transaction needs' : 'transactions need'
+                    } review in ${selectedEvent?.name ?? 'this event'}`
+                  : 'No flagged transactions in this event'}
+              </p>
+              {flaggedAllEventsCount > flaggedTransactions.length && (
+                <p className="text-xs text-rose-200">
+                  {flaggedAllEventsCount - flaggedTransactions.length} more in other events
+                  (switch &ldquo;Managing Event&rdquo; to review).
+                </p>
+              )}
+            </div>
+          </div>
+          {flaggedTransactions.length > 0 && (
+            <button
+              type="button"
+              onClick={openFlaggedQueue}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500"
+            >
+              Review Flagged Activity
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      )}
 
       {notice && (
         <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-3 text-xs font-semibold text-emerald-200">
@@ -758,9 +879,15 @@ export const AdminCommandPage: React.FC = () => {
                   Floor Traffic Radar &mdash; {selectedEvent.name}
                 </h2>
                 <p className="mt-1 text-xs text-slate-400">
-                  Sorted from lowest to highest unique stamps. Select up to 3 quiet booths to
+                  Sorted from lowest to highest unique buyers. Select up to 3 quiet booths to
                   launch a 30-minute Gold Cold-Booth Bounty.
                 </p>
+                {organizerBooths.length > 0 && (
+                  <p className="mt-1 text-[11px] text-slate-500">
+                    Organizer booths are excluded from boosts and bounties:{' '}
+                    {organizerBooths.map((b) => `${b.booth_number} ${b.brand_name}`).join(', ')}.
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -878,66 +1005,11 @@ export const AdminCommandPage: React.FC = () => {
       {/* TAB 2: HOURLY HIDDEN BOUNTIES, FRAUD QUEUE & MASTER LEDGER CSV */}
       {activeTab === 'bounty_fraud' && selectedEvent && (
         <div className="space-y-6">
-          {/* Hourly Hidden Bounty Scheduler */}
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/85 p-6 shadow-xl">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div>
-                <h2 className="flex items-center gap-2 text-lg font-bold text-white">
-                  <Gift className="h-5 w-5 text-violet-400" />
-                  Hourly Hidden Bounty Scheduler (3–5 Secret Booths)
-                </h2>
-                <p className="mt-1 text-xs text-slate-400">
-                  Secret booths trigger surprise prize alerts at POS checkout and award +
-                  {formatIdr(selectedEvent.hidden_bounty_bonus_idr)} Leaderboard IDR.
-                </p>
-              </div>
-
-              <button
-                type="button"
-                onClick={() => void handleRotateHourlyHiddenBounties()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white hover:bg-violet-500"
-              >
-                <Shuffle className="h-4 w-4" />
-                Rotate 3–5 Secret Booths
-              </button>
-            </div>
-
-            <div className="mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
-              {radarBooths.map((booth) => (
-                <button
-                  key={booth.id}
-                  type="button"
-                  onClick={() =>
-                    void handleToggleHiddenBounty(booth.id, !booth.is_hidden_bounty)
-                  }
-                  className={`flex items-center justify-between rounded-xl border p-3 text-left text-xs transition ${
-                    booth.is_hidden_bounty
-                      ? 'border-violet-400/60 bg-violet-500/15 text-white'
-                      : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
-                  }`}
-                >
-                  <div className="min-w-0 pr-2">
-                    <span className="font-mono text-[10px] font-bold text-indigo-300">
-                      {booth.booth_number}
-                    </span>
-                    <p className="truncate font-semibold text-white">{booth.brand_name}</p>
-                  </div>
-                  <span
-                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                      booth.is_hidden_bounty
-                        ? 'bg-violet-500 text-white'
-                        : 'bg-slate-800 text-slate-400'
-                    }`}
-                  >
-                    {booth.is_hidden_bounty ? 'SECRET ON' : 'OFF'}
-                  </span>
-                </button>
-              ))}
-            </div>
-          </section>
-
           {/* Flagged Rapid-Fire Fraud Queue */}
-          <section className="rounded-2xl border border-rose-500/30 bg-slate-900/85 p-6 shadow-xl">
+          <section
+            id="flagged-activity-queue"
+            className="scroll-mt-20 rounded-2xl border border-rose-500/30 bg-slate-900/85 p-6 shadow-xl"
+          >
             <h2 className="flex items-center gap-2 text-lg font-bold text-white">
               <AlertTriangle className="h-5 w-5 text-rose-400" />
               Flagged Activity Queue ({flaggedTransactions.length})
@@ -1007,6 +1079,64 @@ export const AdminCommandPage: React.FC = () => {
                 })}
               </div>
             )}
+          </section>
+
+          {/* Hourly Hidden Bounty Scheduler */}
+          <section className="rounded-2xl border border-slate-800 bg-slate-900/85 p-6 shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="flex items-center gap-2 text-lg font-bold text-white">
+                  <Gift className="h-5 w-5 text-violet-400" />
+                  Hourly Hidden Bounty Scheduler (3–5 Secret Booths)
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Secret booths trigger surprise prize alerts at POS checkout and award +
+                  {formatIdr(selectedEvent.hidden_bounty_bonus_idr)} Leaderboard IDR.
+                </p>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => void handleRotateHourlyHiddenBounties()}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white hover:bg-violet-500"
+              >
+                <Shuffle className="h-4 w-4" />
+                Rotate 3–5 Secret Booths
+              </button>
+            </div>
+
+            <div className="mt-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
+              {radarBooths.map((booth) => (
+                <button
+                  key={booth.id}
+                  type="button"
+                  onClick={() =>
+                    void handleToggleHiddenBounty(booth.id, !booth.is_hidden_bounty)
+                  }
+                  className={`flex items-center justify-between rounded-xl border p-3 text-left text-xs transition ${
+                    booth.is_hidden_bounty
+                      ? 'border-violet-400/60 bg-violet-500/15 text-white'
+                      : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
+                  }`}
+                >
+                  <div className="min-w-0 pr-2">
+                    <span className="font-mono text-[10px] font-bold text-indigo-300">
+                      {booth.booth_number}
+                    </span>
+                    <p className="truncate font-semibold text-white">{booth.brand_name}</p>
+                  </div>
+                  <span
+                    className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
+                      booth.is_hidden_bounty
+                        ? 'bg-violet-500 text-white'
+                        : 'bg-slate-800 text-slate-400'
+                    }`}
+                  >
+                    {booth.is_hidden_bounty ? 'SECRET ON' : 'OFF'}
+                  </span>
+                </button>
+              ))}
+            </div>
           </section>
 
           {/* Searchable Master Dual-IDR Ledger + CSV Export */}
@@ -1085,7 +1215,7 @@ export const AdminCommandPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-800/70">
-                  {masterLedgerRows.slice(0, 50).map((row) => (
+                  {ledgerPageRows.map((row) => (
                     <tr key={row.tx.id} className="hover:bg-slate-950/50">
                       <td className="py-2.5 pr-3">
                         <p className="font-medium text-white">{row.eventName}</p>
@@ -1140,6 +1270,42 @@ export const AdminCommandPage: React.FC = () => {
                   ))}
                 </tbody>
               </table>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+              <span>
+                {masterLedgerRows.length === 0
+                  ? 'No rows'
+                  : `Rows ${(currentLedgerPage - 1) * LEDGER_PAGE_SIZE + 1}–${Math.min(
+                      currentLedgerPage * LEDGER_PAGE_SIZE,
+                      masterLedgerRows.length
+                    )} of ${masterLedgerRows.length}`}
+              </span>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={currentLedgerPage <= 1}
+                  onClick={() => setLedgerPage(currentLedgerPage - 1)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                  aria-label="Previous ledger page"
+                >
+                  <ChevronLeft className="h-3.5 w-3.5" />
+                  Prev
+                </button>
+                <span className="font-mono">
+                  Page {currentLedgerPage} / {ledgerPageCount}
+                </span>
+                <button
+                  type="button"
+                  disabled={currentLedgerPage >= ledgerPageCount}
+                  onClick={() => setLedgerPage(currentLedgerPage + 1)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                  aria-label="Next ledger page"
+                >
+                  Next
+                  <ChevronRight className="h-3.5 w-3.5" />
+                </button>
+              </div>
             </div>
           </section>
         </div>
@@ -1334,7 +1500,7 @@ export const AdminCommandPage: React.FC = () => {
             </div>
             <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
               <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
-                Venue Meetup Locations
+                Meetup Locations for this new event
               </h3>
               <div className="flex gap-2">
                 <input
@@ -1424,128 +1590,182 @@ export const AdminCommandPage: React.FC = () => {
             <h2 className="text-lg font-bold text-white">
               All Events ({liveDataset.events.length})
             </h2>
-            {liveDataset.events.map((ev) => (
-              <div
-                key={ev.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/70 p-4"
-              >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-base font-bold text-white">{ev.name}</span>
-                    <span
-                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
-                        ev.status === 'active'
-                          ? 'bg-emerald-500/20 text-emerald-300'
-                          : ev.status === 'draft'
-                            ? 'bg-indigo-500/20 text-indigo-300'
-                            : 'bg-slate-800 text-slate-400'
-                      }`}
-                    >
-                      {ev.status}
-                    </span>
+            {liveDataset.events.map((ev) => {
+              const pinRevealed = revealedPinEventIds.has(ev.id);
+              const ticketCount = ticketCountByEvent.get(ev.id) ?? 0;
+              const showTicketCta =
+                ev.status !== 'archived' && (ticketCtaEventId === ev.id || ticketCount === 0);
+              const editingMeetups = editingMeetupEventId === ev.id;
+              return (
+                <div
+                  key={ev.id}
+                  className={`rounded-xl border bg-slate-950/70 p-4 ${
+                    ticketCtaEventId === ev.id ? 'border-emerald-500/50' : 'border-slate-800'
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-base font-bold text-white">{ev.name}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                            ev.status === 'active'
+                              ? 'bg-emerald-500/20 text-emerald-300'
+                              : ev.status === 'draft'
+                                ? 'bg-indigo-500/20 text-indigo-300'
+                                : 'bg-slate-800 text-slate-400'
+                          }`}
+                        >
+                          {ev.status}
+                        </span>
+                      </div>
+                      <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-slate-400">
+                        Min Stamp: {formatIdr(ev.min_stamp_spend_idr)} &middot; {ticketCount}{' '}
+                        {ticketCount === 1 ? 'ticket' : 'tickets'} &middot; Void PIN:
+                        <code className="font-mono text-amber-300">
+                          {pinRevealed ? ev.admin_void_pin : '••••••'}
+                        </code>
+                        <button
+                          type="button"
+                          onClick={() => togglePinReveal(ev.id)}
+                          className="rounded p-0.5 text-slate-400 hover:text-white"
+                          aria-label={pinRevealed ? `Hide void PIN for ${ev.name}` : `Show void PIN for ${ev.name}`}
+                          title={pinRevealed ? 'Hide PIN' : 'Show PIN'}
+                        >
+                          {pinRevealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                        </button>
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openMeetupEditor(ev)}
+                        aria-expanded={editingMeetups}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                      >
+                        <MapPin className="h-3.5 w-3.5 text-sky-400" />
+                        Meetup Locations ({ev.meetup_locations.length})
+                        <ChevronDown
+                          className={`h-3.5 w-3.5 transition ${editingMeetups ? 'rotate-180' : ''}`}
+                        />
+                      </button>
+                      {ev.status === 'draft' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSetEventStatus(ev, 'active')}
+                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500"
+                        >
+                          <Play className="h-3.5 w-3.5" />
+                          Start Event
+                        </button>
+                      )}
+                      {ev.status === 'active' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleSetEventStatus(ev, 'archived')}
+                          className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25"
+                        >
+                          <Archive className="h-3.5 w-3.5" />
+                          End &amp; Archive
+                        </button>
+                      )}
+                    </div>
                   </div>
-                  <p className="mt-1 text-xs text-slate-400">
-                    Min Stamp: {formatIdr(ev.min_stamp_spend_idr)} &middot; Void PIN:{' '}
-                    <code className="text-amber-300">{ev.admin_void_pin}</code>
-                  </p>
-                </div>
 
-                <div className="flex items-center gap-2">
-                  {ev.status === 'draft' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleSetEventStatus(ev, 'active')}
-                      className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500"
-                    >
-                      <Play className="h-3.5 w-3.5" />
-                      Start Event
-                    </button>
+                  {showTicketCta && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
+                      <span className="text-emerald-200">
+                        {ticketCount === 0
+                          ? 'No Event Ticket Codes yet. Attendees and booths need one to check in.'
+                          : 'Ready for check-in? Generate more Event Ticket Codes.'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => goToTicketGenerator(ev.id)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-500"
+                      >
+                        <Ticket className="h-3.5 w-3.5" />
+                        Generate Ticket Codes
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   )}
-                  {ev.status === 'active' && (
-                    <button
-                      type="button"
-                      onClick={() => void handleSetEventStatus(ev, 'archived')}
-                      className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25"
-                    >
-                      <Archive className="h-3.5 w-3.5" />
-                      End &amp; Archive
-                    </button>
+
+                  {editingMeetups && (
+                    <div className="mt-3 space-y-2 rounded-lg border border-sky-500/30 bg-slate-900/70 p-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                        Edit meetup locations &mdash; {ev.name}
+                      </p>
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={meetupLocationInput}
+                          onChange={(e) => setMeetupLocationInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              addMeetupLocation();
+                            }
+                          }}
+                          placeholder="e.g. Gaming Arena"
+                          aria-label={`New meetup location for ${ev.name}`}
+                          className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                        />
+                        <button
+                          type="button"
+                          onClick={addMeetupLocation}
+                          className="rounded-lg border border-indigo-500/40 px-3 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/15"
+                        >
+                          Add
+                        </button>
+                      </div>
+                      <div className="flex flex-wrap gap-2">
+                        {meetupLocationsDraft.map((location) => (
+                          <span
+                            key={location}
+                            className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200"
+                          >
+                            {location}
+                            <button
+                              type="button"
+                              disabled={meetupLocationsDraft.length <= 1}
+                              onClick={() =>
+                                setMeetupLocationsDraft((locations) =>
+                                  locations.filter((item) => item !== location)
+                                )
+                              }
+                              className="text-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                              aria-label={`Remove ${location}`}
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        ))}
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setEditingMeetupEventId(null)}
+                          className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void handleSaveMeetupLocations()}
+                          disabled={savingMeetupLocations}
+                          className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-60"
+                        >
+                          {savingMeetupLocations ? 'Saving...' : 'Save Locations'}
+                        </button>
+                      </div>
+                    </div>
                   )}
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
-
-          {selectedEvent && (
-            <section className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/85 p-6 lg:col-span-12">
-              <div className="flex items-center gap-2">
-                <MapPin className="h-4 w-4 text-sky-400" />
-                <div>
-                  <h2 className="text-base font-bold text-white">
-                    Venue Meetup Locations
-                  </h2>
-                  <p className="text-xs text-slate-400">
-                    Configure locations for {selectedEvent.name}.
-                  </p>
-                </div>
-              </div>
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={meetupLocationInput}
-                  onChange={(e) => setMeetupLocationInput(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      addMeetupLocation();
-                    }
-                  }}
-                  placeholder="e.g. Gaming Arena"
-                  className="min-w-0 flex-1 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white"
-                />
-                <button
-                  type="button"
-                  onClick={addMeetupLocation}
-                  className="rounded-xl border border-indigo-500/40 px-4 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/15"
-                >
-                  Add Location
-                </button>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {meetupLocationsDraft.map((location) => (
-                  <span
-                    key={location}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-slate-200"
-                  >
-                    {location}
-                    <button
-                      type="button"
-                      disabled={meetupLocationsDraft.length <= 1}
-                      onClick={() =>
-                        setMeetupLocationsDraft((locations) =>
-                          locations.filter((item) => item !== location)
-                        )
-                      }
-                      className="text-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
-                      aria-label={`Remove ${location}`}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </span>
-                ))}
-              </div>
-              <div className="flex justify-end">
-                <button
-                  type="button"
-                  onClick={() => void handleSaveMeetupLocations()}
-                  disabled={savingMeetupLocations}
-                  className="rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-60"
-                >
-                  {savingMeetupLocations ? 'Saving...' : 'Save Meetup Locations'}
-                </button>
-              </div>
-            </section>
-          )}
         </div>
       )}
     </div>

@@ -15,6 +15,7 @@ import { formatIdr, parseIdrInput } from '../../lib/ledgerEngine';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { apiClient } from '../../services/apiClient';
 import { upsertById } from '../../lib/booths';
+import { IdrInput } from '../IdrInput';
 import type { ClientDataset, Event, EventBooth, TenantItem } from '../../types/types';
 
 interface BoothSetupPanelProps {
@@ -460,17 +461,12 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
             placeholder="Item name (e.g. Sticker Pack)"
             className="sm:col-span-6 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
           />
-          <input
-            type="text"
-            inputMode="numeric"
-            value={
-              newItemPriceRaw
-                ? formatIdr(parseIdrInput(newItemPriceRaw))
-                : ''
-            }
-            onChange={(e) => setNewItemPriceRaw(e.target.value)}
-            placeholder="Rp 15.000"
-            className="sm:col-span-4 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 font-mono text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+          <IdrInput
+            aria-label="Item price"
+            value={newItemPriceRaw ? parseIdrInput(newItemPriceRaw) : null}
+            onValueChange={(v) => setNewItemPriceRaw(v === null ? '' : String(v))}
+            placeholder="15.000"
+            className="sm:col-span-4"
           />
           <button
             type="submit"
@@ -509,12 +505,12 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                         onChange={(e) => setEditItemName(e.target.value)}
                         className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
                       />
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={formatIdr(parseIdrInput(editItemPriceRaw))}
-                        onChange={(e) => setEditItemPriceRaw(e.target.value)}
-                        className="w-32 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-white"
+                      <IdrInput
+                        aria-label="Edit item price"
+                        value={editItemPriceRaw ? parseIdrInput(editItemPriceRaw) : null}
+                        onValueChange={(v) => setEditItemPriceRaw(v === null ? '' : String(v))}
+                        className="w-36"
+                        inputClassName="py-1.5"
                       />
                       <button
                         type="button"

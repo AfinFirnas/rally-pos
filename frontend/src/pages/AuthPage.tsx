@@ -112,7 +112,7 @@ export const AuthPage: React.FC = () => {
           </h1>
 
           <p className="text-sm leading-relaxed text-slate-300 sm:text-base">
-            Check in with your Event Ticket Code, collect 1:1 custom booth stamps, trigger
+            Check in with your Event Ticket Code, collect a custom stamp from every booth, trigger
             60-minute <strong className="text-white">1.25x</strong> leaderboard streaks, or
             unlock a booth terminal anytime.
           </p>

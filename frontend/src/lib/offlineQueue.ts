@@ -37,7 +37,7 @@ export interface EnqueueOfflineTransactionInput {
   hiddenBountyBonusIdr: number;
   isFlagged: boolean;
   flagReason: string | null;
-  /** Keranjang lines exactly as charged (see buildCheckoutItems). */
+  /** Keranjang lines exactly as charged (see posCart.toCheckoutItems). */
   items: CheckoutItemInput[];
   createdAt?: string;
 }

@@ -4,7 +4,8 @@
 // global brand (tenants). Most UI wants both, so these helpers build EventBooth.
 // ============================================================================
 
-import type { DemoSeedDataset, EventBooth, Tenant, TenantEvent } from '../types/types';
+import type { DemoSeedDataset, EventBooth, Tenant, TenantEvent, User } from '../types/types';
+import { hasRole } from './roles';
 
 type BoothSource = Pick<DemoSeedDataset, 'tenants' | 'tenant_events'>;
 
@@ -76,4 +77,20 @@ export function upsertById<T extends { id: string }>(rows: readonly T[], row: T)
   return rows.some((r) => r.id === row.id)
     ? rows.map((r) => (r.id === row.id ? row : r))
     : [...rows, row];
+}
+
+/**
+ * True for an organizer's own booth (e.g. "E-00 Event HQ Organizer"): its
+ * brand owner holds the organizer role globally or for that event. Such booths
+ * are never targets of floor-traffic boosts or hidden bounties (mirrors
+ * ORGANIZER_OWNED_BOOTH_PREDICATE in backend app/roles.py).
+ */
+export function isOrganizerOwnedBooth(
+  booth: Pick<TenantEvent, 'tenant_id' | 'event_id'>,
+  tenants: readonly Pick<Tenant, 'id' | 'owner_user_id'>[],
+  usersById: ReadonlyMap<string, Pick<User, 'roles' | 'event_roles'>>
+): boolean {
+  const ownerId = tenants.find((t) => t.id === booth.tenant_id)?.owner_user_id;
+  const owner = ownerId ? usersById.get(ownerId) : undefined;
+  return hasRole(owner, 'organizer', booth.event_id);
 }

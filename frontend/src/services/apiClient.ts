@@ -10,7 +10,7 @@ import {
   generateCryptographicQrCode,
   withTotalBuyers,
 } from '../lib/ledgerEngine';
-import { buildBoothMap, findUserBrands, upsertById } from '../lib/booths';
+import { buildBoothMap, findUserBrands, isOrganizerOwnedBooth, upsertById } from '../lib/booths';
 import {
   isLegacyDemoDataset,
   isPrePhase2DemoDataset,
@@ -434,6 +434,16 @@ function resolveCurrentLocalUserId(explicitUserId?: string): string {
 /** Demo Mode equivalent of attach_roles(): a stored user row plus its roles. */
 function hydrateUser(ds: Pick<DemoSeedDataset, 'user_role_assignments'>, record: UserRecord): User {
   return toApiUser(record, ds.user_role_assignments);
+}
+
+/** Organizer-owned booths of an event (never bounty targets; see backend roles.py). */
+function organizerBoothIds(ds: DemoSeedDataset, eventId: string): Set<string> {
+  const usersById = new Map(ds.users.map((u) => [u.id, hydrateUser(ds, u)]));
+  return new Set(
+    ds.tenant_events
+      .filter((te) => te.event_id === eventId && isOrganizerOwnedBooth(te, ds.tenants, usersById))
+      .map((te) => te.id)
+  );
 }
 
 function isNetworkFailure(err: unknown): boolean {
@@ -907,7 +917,7 @@ export const apiClient = {
           );
           if (!ticket) {
             throw new Error(
-              `Event Ticket Code "${normalizedCode}" is invalid for ${targetEvent.name}. Try TKT-DEMO-BYR or TKT-DEMO-SLR.`
+              `Event Ticket Code "${normalizedCode}" is invalid for ${targetEvent.name}.`
             );
           }
           if (!TICKET_CLAIMABLE_ROLES.has(ticket.role_type)) {
@@ -2068,7 +2078,8 @@ export const apiClient = {
           const expiresIso = new Date(
             Date.now() + durationMinutes * 60_000
           ).toISOString();
-          const targetSet = new Set(payload.tenant_event_ids);
+          const excluded = organizerBoothIds(prev, eventId);
+          const targetSet = new Set(payload.tenant_event_ids.filter((id) => !excluded.has(id)));
           const updatedBooths: TenantEvent[] = [];
 
           const tenant_events = prev.tenant_events.map((te) => {
@@ -2171,6 +2182,9 @@ export const apiClient = {
         mutateLocalDataset((prev) => {
           const booth = prev.tenant_events.find((te) => te.id === tenantEventId);
           if (!booth) throw new ApiHttpError('Booth not found.', 404);
+          if (isHiddenBounty && organizerBoothIds(prev, booth.event_id).has(booth.id)) {
+            throw new ApiHttpError('Organizer booths cannot hold a hidden bounty.', 400);
+          }
           const updated: TenantEvent = { ...booth, is_hidden_bounty: isHiddenBounty };
           return {
             next: { ...prev, tenant_events: upsertById(prev.tenant_events, updated) },
@@ -2192,7 +2206,10 @@ export const apiClient = {
       },
       () =>
         mutateLocalDataset((prev) => {
-          const eventBooths = prev.tenant_events.filter((te) => te.event_id === eventId);
+          const excluded = organizerBoothIds(prev, eventId);
+          const eventBooths = prev.tenant_events.filter(
+            (te) => te.event_id === eventId && !excluded.has(te.id)
+          );
           const targetCount = Math.min(
             eventBooths.length,
             count ?? Math.max(3, Math.min(5, Math.ceil(eventBooths.length / 2)))

@@ -211,6 +211,63 @@ class Phase2RolesDbTests(unittest.TestCase):
         self.assertTrue(all(e.admin_void_pin == "" for e in as_buyer.events))
         self.assertTrue(any(e.admin_void_pin for e in as_organizer.events))
 
+    def test_non_organizers_only_see_unclaimed_demo_tickets(self) -> None:
+        from app.routers.events import list_events_bootstrap
+
+        self._insert_ticket("TKT-SECRET-BYR", "buyer")
+        with self.request_conn() as conn:
+            anon = list_events_bootstrap(None, conn)
+        with self.request_conn() as conn:
+            organizer = list_events_bootstrap(self.load_user(ORGANIZER_ID), conn)
+
+        anon_codes = {t.uid_code for t in anon.ticket_uids}
+        self.assertIn("TKT-DEMO-BYR", anon_codes)
+        self.assertNotIn("TKT-SECRET-BYR", anon_codes, "organizer-issued codes must stay private")
+        self.assertTrue(all(t.uid_code.startswith("TKT-DEMO-") for t in anon.ticket_uids))
+        self.assertIn("TKT-SECRET-BYR", {t.uid_code for t in organizer.ticket_uids})
+
+    # ------------------------------------------------ organizer booth exclusion
+    def test_organizer_booth_is_never_a_bounty_target(self) -> None:
+        from fastapi import HTTPException
+
+        from app.routers.admin import activate_cold_bounty, rotate_hidden_bounties, toggle_hidden_bounty
+        from app.schemas import (
+            ActivateColdBountyRequest,
+            RotateHiddenBountyRequest,
+            ToggleHiddenBountyRequest,
+        )
+
+        organizer = self.load_user(ORGANIZER_ID)
+        self._insert_ticket("TKT-TEST-HQ01", "merchant")
+        res = self._check_in(organizer, "TKT-TEST-HQ01")
+        assert res.tenant_event is not None
+        hq_booth = res.tenant_event.id
+        self.assertEqual(res.tenant.brand_name if res.tenant else None, "Event HQ Organizer")
+
+        with self.request_conn() as conn:
+            rotated = rotate_hidden_bounties(
+                ACTIVE_EVENT, RotateHiddenBountyRequest(count=20), organizer, conn
+            )
+        by_id = {te.id: te for te in rotated.tenant_events}
+        self.assertFalse(by_id[hq_booth].is_hidden_bounty)
+        self.assertTrue(
+            all(te.is_hidden_bounty for bid, te in by_id.items() if bid != hq_booth),
+            "every other booth is eligible when count >= booths",
+        )
+
+        with self.request_conn() as conn, self.assertRaises(HTTPException) as ctx:
+            toggle_hidden_bounty(hq_booth, ToggleHiddenBountyRequest(is_hidden_bounty=True), organizer, conn)
+        self.assertEqual(ctx.exception.status_code, 400)
+
+        with self.request_conn() as conn, self.assertRaises(HTTPException) as ctx:
+            activate_cold_bounty(
+                ACTIVE_EVENT,
+                ActivateColdBountyRequest(tenant_event_ids=[hq_booth], multiplier=1.5, duration_minutes=30),
+                organizer,
+                conn,
+            )
+        self.assertEqual(ctx.exception.status_code, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

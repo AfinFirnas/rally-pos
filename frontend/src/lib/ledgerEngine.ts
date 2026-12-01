@@ -710,29 +710,3 @@ export const CUSTOM_AMOUNT_ITEM_NAME = 'Custom Amount';
 export function cartTotalIdr(cart: readonly CheckoutItemInput[]): number {
   return cart.reduce((sum, line) => sum + line.unit_price_idr * line.quantity, 0);
 }
-
-/**
- * Turns the cashier keranjang plus the keypad total into checkout lines whose
- * subtotals add up exactly to `amountIdr`: catalog lines as tapped, then one
- * ad-hoc "Custom Amount" line for any keypad/quick-add remainder. Returns null
- * when the amount is below the cart total (the cart would be under-charged).
- */
-export function buildCheckoutItems(
-  cart: readonly CheckoutItemInput[],
-  amountIdr: number
-): CheckoutItemInput[] | null {
-  const lines = cart
-    .filter((line) => line.quantity > 0)
-    .map((line) => ({ ...line, item_name: line.item_name.trim() || 'Item' }));
-  const remainder = amountIdr - cartTotalIdr(lines);
-  if (remainder < 0) return null;
-  if (remainder > 0) {
-    lines.push({
-      tenant_item_id: null,
-      item_name: CUSTOM_AMOUNT_ITEM_NAME,
-      unit_price_idr: remainder,
-      quantity: 1,
-    });
-  }
-  return lines;
-}

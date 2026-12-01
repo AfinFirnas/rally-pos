@@ -11,6 +11,7 @@ from ..database import get_db
 from ..ledger import generate_cryptographic_qr_code
 from ..roles import (
     BUYER,
+    is_demo_ticket_code,
     MERCHANT,
     STAFF,
     TICKET_CLAIMABLE_ROLES,
@@ -153,7 +154,7 @@ def list_events_bootstrap(
         visible_tickets = [
             t
             for t in ticket_rows
-            if t["claimed_by_user_id"] is None
+            if (t["claimed_by_user_id"] is None and is_demo_ticket_code(t["uid_code"]))
             or (viewer_id is not None and str(t["claimed_by_user_id"]) == viewer_id)
         ]
 
@@ -356,7 +357,7 @@ def _execute_check_in(
         if not ticket:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f'Event Ticket Code "{normalized_code}" is invalid for {event["name"]}. Try TKT-DEMO-BYR or TKT-DEMO-SLR.',
+                detail=f'Event Ticket Code "{normalized_code}" is invalid for {event["name"]}.',
             )
         ticket_role = str(ticket["role_type"])
         if ticket_role not in TICKET_CLAIMABLE_ROLES:

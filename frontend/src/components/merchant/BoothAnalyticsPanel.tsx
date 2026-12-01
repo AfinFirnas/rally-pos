@@ -12,24 +12,20 @@ import {
   Award,
   BarChart3,
   Clock,
+  Crown,
   Lock,
   Repeat,
   ShoppingBag,
   TrendingUp,
 } from 'lucide-react';
 import { formatIdr } from '../../lib/ledgerEngine';
+import { computeBoothAnalytics, EVENT_TIME_ZONE_LABEL } from '../../lib/boothAnalytics';
 import type { ClientDataset, Event, EventBooth } from '../../types/types';
 
 interface BoothAnalyticsPanelProps {
   event: Event;
   booth: EventBooth;
   dataset: ClientDataset;
-}
-
-interface HourlyBucket {
-  hourLabel: string;
-  orders: number;
-  salesIdr: number;
 }
 
 export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
@@ -39,72 +35,17 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
 }) => {
   const [chartMetric, setChartMetric] = useState<'salesIdr' | 'orders'>('salesIdr');
 
-  const analytics = useMemo(() => {
-    const boothTxs = dataset.transactions.filter(
-      (tx) => tx.event_id === event.id && tx.tenant_event_id === booth.id
-    );
-    const completedTxs = boothTxs.filter((tx) => tx.status === 'completed');
-    const voidedCount = boothTxs.length - completedTxs.length;
-
-    // Strictly real actual_amount_idr (never multiplied leaderboard score)
-    const totalSalesIdr = completedTxs.reduce(
-      (sum, tx) => sum + tx.actual_amount_idr,
-      0
-    );
-    const totalOrders = completedTxs.length;
-    const avgOrderIdr = totalOrders > 0 ? Math.round(totalSalesIdr / totalOrders) : 0;
-
-    // Repeat-Buyer Rate (%)
-    const ordersPerBuyer = new Map<string, number>();
-    for (const tx of completedTxs) {
-      ordersPerBuyer.set(
-        tx.participant_id,
-        (ordersPerBuyer.get(tx.participant_id) ?? 0) + 1
-      );
-    }
-    const totalBuyers = ordersPerBuyer.size;
-    let repeatBuyers = 0;
-    for (const count of ordersPerBuyer.values()) {
-      if (count >= 2) repeatBuyers += 1;
-    }
-    const repeatBuyerRatePct =
-      totalBuyers > 0 ? Math.round((repeatBuyers / totalBuyers) * 100) : 0;
-
-    // Hourly Peak Traffic Bar Chart buckets
-    const hourBucketsMap = new Map<number, HourlyBucket>();
-    for (const tx of completedTxs) {
-      const hour = new Date(tx.created_at).getHours();
-      const existing = hourBucketsMap.get(hour) ?? {
-        hourLabel: `${String(hour).padStart(2, '0')}:00`,
-        orders: 0,
-        salesIdr: 0,
-      };
-      existing.orders += 1;
-      existing.salesIdr += tx.actual_amount_idr;
-      hourBucketsMap.set(hour, existing);
-    }
-
-    const hourlySeries: HourlyBucket[] = Array.from(hourBucketsMap.entries())
-      .sort(([hA], [hB]) => hA - hB)
-      .map(([, bucket]) => bucket);
-
-    const peakHourBucket = hourlySeries.reduce<HourlyBucket | null>(
-      (best, cur) => (!best || cur.orders > best.orders ? cur : best),
-      null
-    );
-
-    return {
-      totalSalesIdr,
-      totalOrders,
-      voidedCount,
-      avgOrderIdr,
-      totalBuyers,
-      repeatBuyers,
-      repeatBuyerRatePct,
-      hourlySeries,
-      peakHourBucket,
-    };
-  }, [dataset.transactions, event.id, booth.id]);
+  // One completed-only source for every number on this page (voids excluded),
+  // with hours bucketed in event time (WIB) rather than the browser's zone.
+  const analytics = useMemo(
+    () =>
+      computeBoothAnalytics(dataset.transactions, {
+        eventId: event.id,
+        tenantEventId: booth.id,
+      }),
+    [dataset.transactions, event.id, booth.id]
+  );
+  const peak = analytics.peakHour;
 
   return (
     <div className="space-y-6">
@@ -149,7 +90,7 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
           </p>
           <p className="mt-1 text-xs text-slate-400">
             {analytics.voidedCount > 0
-              ? `${analytics.voidedCount} voided`
+              ? `Completed only · ${analytics.voidedCount} voided excluded`
               : 'No voided orders'}
           </p>
         </div>
@@ -190,12 +131,15 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
               <h3 className="text-base font-bold text-white">
                 Hourly Peak Traffic
               </h3>
-              {analytics.peakHourBucket && (
-                <p className="flex items-center gap-1 text-xs text-slate-400">
+              {peak && (
+                <p className="flex flex-wrap items-center gap-1 text-xs text-slate-400">
                   <Clock className="h-3 w-3 text-amber-400" />
-                  Peak hour: <strong className="text-white">{analytics.peakHourBucket.hourLabel}</strong> (
-                  {analytics.peakHourBucket.orders} orders &middot;{' '}
-                  {formatIdr(analytics.peakHourBucket.salesIdr)})
+                  Peak hour:{' '}
+                  <strong className="text-white">
+                    {peak.hourLabel} {EVENT_TIME_ZONE_LABEL}
+                  </strong>{' '}
+                  ({peak.orders} {peak.orders === 1 ? 'order' : 'orders'} &middot;{' '}
+                  {formatIdr(peak.salesIdr)})
                 </p>
               )}
             </div>
@@ -245,6 +189,7 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                   fontSize={12}
                   tickLine={false}
                   axisLine={{ stroke: '#334155' }}
+                  interval={0}
                 />
                 <YAxis
                   stroke="#94a3b8"
@@ -267,6 +212,10 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                     fontSize: '12px',
                     color: '#f8fafc',
                   }}
+                  labelFormatter={(label: unknown) => {
+                    const startLabel = String(label ?? '');
+                    return `${startLabel}–${startLabel.slice(0, 2)}:59 ${EVENT_TIME_ZONE_LABEL}`;
+                  }}
                   formatter={(value: unknown) => {
                     const num = typeof value === 'number' ? value : Number(value ?? 0);
                     return chartMetric === 'salesIdr'
@@ -284,6 +233,76 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
             </ResponsiveContainer>
           )}
         </div>
+        <p className="mt-2 text-[11px] text-slate-500">
+          Hours shown in event time ({EVENT_TIME_ZONE_LABEL}). Voided orders are excluded.
+        </p>
+      </div>
+
+      {/* Top-Selling Items (transaction_items of completed sales) */}
+      <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-6 shadow-xl">
+        <div className="flex items-center gap-2">
+          <Crown className="h-5 w-5 text-amber-400" />
+          <div>
+            <h3 className="text-base font-bold text-white">Top-Selling Items</h3>
+            <p className="text-xs text-slate-400">
+              From itemized receipts of completed sales (voided orders excluded).
+            </p>
+          </div>
+        </div>
+
+        {analytics.topItems.length === 0 ? (
+          <p className="mt-4 rounded-xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-500">
+            No items sold yet.
+          </p>
+        ) : (
+          <div className="mt-4 overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead>
+                <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                  <th className="py-2 pr-3">#</th>
+                  <th className="py-2 pr-3">Item</th>
+                  <th className="py-2 pr-3 text-right">Qty Sold</th>
+                  <th className="py-2 pr-3 text-right">Orders</th>
+                  <th className="py-2 pr-3 text-right">Revenue</th>
+                  <th className="py-2 text-right">Share</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/70">
+                {analytics.topItems.map((item, index) => (
+                  <tr key={item.key}>
+                    <td className="py-2 pr-3 font-mono text-slate-500">{index + 1}</td>
+                    <td className="py-2 pr-3">
+                      <span className="font-semibold text-white">{item.name}</span>
+                      {item.isCustom && (
+                        <span className="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                          keypad
+                        </span>
+                      )}
+                    </td>
+                    <td className="py-2 pr-3 text-right font-mono font-bold text-white">
+                      {item.quantity}
+                    </td>
+                    <td className="py-2 pr-3 text-right font-mono text-slate-300">{item.orders}</td>
+                    <td className="py-2 pr-3 text-right font-mono font-bold text-emerald-300">
+                      {formatIdr(item.revenueIdr)}
+                    </td>
+                    <td className="py-2 text-right">
+                      <div className="ml-auto flex w-24 items-center justify-end gap-2">
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+                          <div
+                            className="h-full rounded-full bg-emerald-500"
+                            style={{ width: `${item.revenueSharePct}%` }}
+                          />
+                        </div>
+                        <span className="w-8 font-mono text-slate-400">{item.revenueSharePct}%</span>
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </div>
     </div>
   );

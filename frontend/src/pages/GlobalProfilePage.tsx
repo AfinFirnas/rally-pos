@@ -465,8 +465,7 @@ export const GlobalProfilePage: React.FC = () => {
               You haven&apos;t joined any events yet.
             </p>
             <p className="mt-1 text-xs text-slate-400">
-              Head to Events and enter an Event Ticket Code (e.g.{' '}
-              <code className="text-indigo-300">TKT-DEMO-BYR</code>) to unlock Stamp #1!
+              Head to Events and enter your Event Ticket Code to unlock Stamp #1!
             </p>
             <Link
               to="/events"
