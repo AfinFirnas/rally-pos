@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg import Connection, errors as pg_errors
 
 from ..database import get_db
+from ..media import MIGRATION_004_MISSING
 from ..roles import is_organizer
 from ..schemas import (
     BoothAnalyticsResponse,
@@ -36,6 +37,10 @@ from ..tenant_stats import (
 router = APIRouter(prefix="/api/booths", tags=["booths"])
 # Global brand endpoints (keyed by tenants.id): the reusable menu
 tenants_router = APIRouter(prefix="/api/tenants", tags=["tenants"])
+
+
+def _migration_004_missing(exc: pg_errors.UndefinedColumn) -> HTTPException:
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_004_MISSING)
 
 
 def _assert_owner(owner_user_id: Any, current_user: dict[str, Any], message: str) -> None:
@@ -209,23 +214,23 @@ def create_menu_item(
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> BoothItemEnvelope:
     _assert_brand_access(conn, tenant_id, current_user)
-    with conn.transaction():
-        with conn.cursor() as cur:
-            sort_order = payload.sort_order
-            if sort_order is None:
-                cur.execute(
-                    "SELECT COALESCE(MAX(sort_order), 0)::INT + 1 AS next_order FROM public.tenant_items WHERE tenant_id = %s",
-                    (tenant_id,),
-                )
-                sort_order = int(cur.fetchone()["next_order"])
+    # image_url is only written when a photo was sent, so photo-less items can
+    # still be created before migration 004 has added the column.
+    columns = ["id", "tenant_id", "item_name", "price_idr", "sort_order", "is_active", "created_at"]
+    if payload.image_url:
+        columns.append("image_url")
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                sort_order = payload.sort_order
+                if sort_order is None:
+                    cur.execute(
+                        "SELECT COALESCE(MAX(sort_order), 0)::INT + 1 AS next_order FROM public.tenant_items WHERE tenant_id = %s",
+                        (tenant_id,),
+                    )
+                    sort_order = int(cur.fetchone()["next_order"])
 
-            cur.execute(
-                """
-                INSERT INTO public.tenant_items (id, tenant_id, item_name, price_idr, sort_order, is_active, created_at)
-                VALUES (%s, %s, %s, %s, %s, %s, %s)
-                RETURNING *
-                """,
-                (
+                values: list[Any] = [
                     str(uuid.uuid4()),
                     tenant_id,
                     payload.item_name.strip(),
@@ -233,9 +238,20 @@ def create_menu_item(
                     sort_order,
                     payload.is_active,
                     datetime.now(timezone.utc),
-                ),
-            )
-            item = cur.fetchone()
+                ]
+                if payload.image_url:
+                    values.append(payload.image_url)
+                cur.execute(
+                    f"""
+                    INSERT INTO public.tenant_items ({", ".join(columns)})
+                    VALUES ({", ".join(["%s"] * len(columns))})
+                    RETURNING *
+                    """,
+                    tuple(values),
+                )
+                item = cur.fetchone()
+    except pg_errors.UndefinedColumn as exc:
+        raise _migration_004_missing(exc) from exc
 
     return BoothItemEnvelope(item=TenantItemOut.model_validate(item))
 
@@ -250,39 +266,50 @@ def update_menu_item(
 ) -> BoothItemEnvelope:
     """Editing a menu price never touches past receipts (transaction_items are snapshots)."""
     _assert_brand_access(conn, tenant_id, current_user)
-    with conn.transaction():
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM public.tenant_items WHERE id = %s AND tenant_id = %s FOR UPDATE",
-                (item_id, tenant_id),
-            )
-            existing = cur.fetchone()
-            if not existing:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Catalog item not found.",
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM public.tenant_items WHERE id = %s AND tenant_id = %s FOR UPDATE",
+                    (item_id, tenant_id),
                 )
+                existing = cur.fetchone()
+                if not existing:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Catalog item not found.",
+                    )
 
-            cur.execute(
-                """
-                UPDATE public.tenant_items
-                SET item_name = %s,
-                    price_idr = %s,
-                    is_active = %s,
-                    sort_order = %s
-                WHERE id = %s AND tenant_id = %s
-                RETURNING *
-                """,
-                (
-                    payload.item_name.strip() if payload.item_name is not None else existing["item_name"],
-                    payload.price_idr if payload.price_idr is not None else existing["price_idr"],
-                    payload.is_active if payload.is_active is not None else existing["is_active"],
-                    payload.sort_order if payload.sort_order is not None else existing["sort_order"],
-                    item_id,
-                    tenant_id,
-                ),
-            )
-            updated = cur.fetchone()
+                # image_url is only touched when the client sent it (null removes the photo).
+                image_assignment = ""
+                image_params: tuple[Any, ...] = ()
+                if payload.image_sent and payload.image_url != existing.get("image_url"):
+                    image_assignment = ", image_url = %s"
+                    image_params = (payload.image_url,)
+
+                cur.execute(
+                    f"""
+                    UPDATE public.tenant_items
+                    SET item_name = %s,
+                        price_idr = %s,
+                        is_active = %s,
+                        sort_order = %s{image_assignment}
+                    WHERE id = %s AND tenant_id = %s
+                    RETURNING *
+                    """,
+                    (
+                        payload.item_name.strip() if payload.item_name is not None else existing["item_name"],
+                        payload.price_idr if payload.price_idr is not None else existing["price_idr"],
+                        payload.is_active if payload.is_active is not None else existing["is_active"],
+                        payload.sort_order if payload.sort_order is not None else existing["sort_order"],
+                        *image_params,
+                        item_id,
+                        tenant_id,
+                    ),
+                )
+                updated = cur.fetchone()
+    except pg_errors.UndefinedColumn as exc:
+        raise _migration_004_missing(exc) from exc
 
     return BoothItemEnvelope(item=TenantItemOut.model_validate(updated))
 

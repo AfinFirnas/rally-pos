@@ -80,6 +80,13 @@ interface MerchantPosTerminalProps {
 
 type WorkspaceTab = 'catalog' | 'keypad';
 
+/**
+ * Feature flag: the custom-amount Keypad tab (and the Catalog | Keypad
+ * switcher) is hidden for now. The keypad logic below stays intact; flip this
+ * to true to bring it back.
+ */
+const SHOW_POS_KEYPAD = false;
+
 type CashSelection =
   | { kind: 'exact' }
   | { kind: 'preset'; amountIdr: number }
@@ -151,6 +158,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const [cart, setCart] = useState<CartLine[]>([]);
   const [keypadDraftIdr, setKeypadDraftIdr] = useState<number>(0);
   const [workspaceTab, setWorkspaceTab] = useState<WorkspaceTab>('catalog');
+  const activeWorkspace: WorkspaceTab = SHOW_POS_KEYPAD ? workspaceTab : 'catalog';
   const cartTotal = useMemo(() => cartTotalIdr(cart), [cart]);
   const cartItemCount = useMemo(() => cart.reduce((sum, l) => sum + l.quantity, 0), [cart]);
 
@@ -853,14 +861,14 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       }
       if (voidTargetTx || hiddenBountyAlert) return;
 
-      if (/^[0-9]$/.test(e.key)) {
+      if (SHOW_POS_KEYPAD && /^[0-9]$/.test(e.key)) {
         e.preventDefault();
         setWorkspaceTab('keypad');
         appendDigit(e.key);
-      } else if (e.key === 'Backspace') {
+      } else if (SHOW_POS_KEYPAD && e.key === 'Backspace') {
         e.preventDefault();
         backspaceDigit();
-      } else if (e.key === 'Escape') {
+      } else if (SHOW_POS_KEYPAD && e.key === 'Escape') {
         e.preventDefault();
         clearKeypadDraft();
       } else if (e.key === 'Enter') {
@@ -997,6 +1005,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       >
         {/* LEFT: Catalog | Keypad workspace */}
         <section className="flex min-h-0 flex-col rounded-2xl border border-line bg-surface p-3 lg:col-span-7">
+          {SHOW_POS_KEYPAD && (
           <div
             role="tablist"
             aria-label="POS input mode"
@@ -1028,23 +1037,30 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               )}
             </button>
           </div>
+          )}
 
-          {workspaceTab === 'catalog' ? (
-            <div className="mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
+          {activeWorkspace === 'catalog' ? (
+            <div className={`${SHOW_POS_KEYPAD ? 'mt-2' : ''} min-h-0 flex-1 overflow-y-auto pr-1`}>
               {activeCatalogItems.length === 0 ? (
                 <div className="flex h-full min-h-[160px] flex-col items-center justify-center rounded-xl border border-dashed border-line p-6 text-center text-xs text-ink-muted">
                   <p>No active menu items yet.</p>
-                  <p className="mt-1">
-                    Add items in <strong>Booth Setup</strong>, or switch to{' '}
-                    <button
-                      type="button"
-                      onClick={() => setWorkspaceTab('keypad')}
-                      className="font-semibold text-brand-hover hover:underline"
-                    >
-                      Keypad
-                    </button>{' '}
-                    for a custom amount.
-                  </p>
+                  {SHOW_POS_KEYPAD ? (
+                    <p className="mt-1">
+                      Add items in <strong>Booth Setup</strong>, or switch to{' '}
+                      <button
+                        type="button"
+                        onClick={() => setWorkspaceTab('keypad')}
+                        className="font-semibold text-brand-hover hover:underline"
+                      >
+                        Keypad
+                      </button>{' '}
+                      for a custom amount.
+                    </p>
+                  ) : (
+                    <p className="mt-1">
+                      Add items in <strong>Booth Setup</strong> to start taking orders.
+                    </p>
+                  )}
                 </div>
               ) : (
                 <div
@@ -1056,33 +1072,56 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 >
                   {activeCatalogItems.map((item) => {
                     const inCart = cartQuantityByItemId.get(item.id) ?? 0;
+                    const hasImage = Boolean(item.image_url);
                     return (
                       <button
                         key={item.id}
                         type="button"
                         onClick={() => tapCatalogItem(item)}
                         aria-label={`${item.item_name}, ${formatIdr(item.price_idr)}${inCart > 0 ? `, ${inCart} in cart` : ''}`}
-                        className={`relative flex flex-col items-start justify-between rounded-xl border text-left transition active:scale-[0.97] ${
-                          isCompactCatalog ? 'min-h-[60px] p-2' : 'min-h-[84px] p-3'
-                        } ${
+                        className={`relative flex rounded-xl border text-left transition active:scale-[0.97] ${
+                          hasImage
+                            ? `flex-row items-center ${isCompactCatalog ? 'gap-2' : 'gap-2.5'}`
+                            : 'flex-col items-start justify-between'
+                        } ${isCompactCatalog ? 'min-h-[60px] p-2' : 'min-h-[84px] p-3'} ${
                           inCart > 0
                             ? 'border-brand/50 bg-raised'
                             : 'border-line bg-raised/60 hover:border-line-strong hover:bg-raised'
                         }`}
                       >
+                        {hasImage && (
+                          <img
+                            src={item.image_url ?? undefined}
+                            alt=""
+                            loading="lazy"
+                            decoding="async"
+                            draggable={false}
+                            className={`shrink-0 rounded-lg border border-line bg-surface object-cover ${
+                              isCompactCatalog ? 'h-10 w-10' : 'h-14 w-14'
+                            }`}
+                          />
+                        )}
                         <span
-                          className={`line-clamp-2 pr-8 font-semibold leading-snug text-ink ${
-                            isCompactCatalog ? 'text-xs' : 'text-[13px]'
-                          }`}
+                          className={
+                            hasImage
+                              ? 'flex min-w-0 flex-1 flex-col justify-center self-stretch'
+                              : 'contents'
+                          }
                         >
-                          {item.item_name}
-                        </span>
-                        <span
-                          className={`font-semibold tabular-nums text-ink-muted ${
-                            isCompactCatalog ? 'mt-1 text-xs' : 'mt-1.5 text-sm'
-                          }`}
-                        >
-                          {formatIdr(item.price_idr)}
+                          <span
+                            className={`line-clamp-2 pr-8 font-semibold leading-snug text-ink ${
+                              isCompactCatalog ? 'text-xs' : 'text-[13px]'
+                            }`}
+                          >
+                            {item.item_name}
+                          </span>
+                          <span
+                            className={`font-semibold tabular-nums text-ink-muted ${
+                              isCompactCatalog ? 'mt-1 text-xs' : 'mt-1.5 text-sm'
+                            }`}
+                          >
+                            {formatIdr(item.price_idr)}
+                          </span>
                         </span>
                         {inCart > 0 && (
                           <span className="absolute right-2 top-2 rounded-md bg-brand px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-white">
@@ -1325,7 +1364,9 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             <ul aria-label="Cart lines" className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto pr-2">
               {cart.length === 0 ? (
                 <li className="flex h-full min-h-[80px] items-center justify-center rounded-xl border border-dashed border-line text-center text-xs text-ink-dim">
-                  Tap catalog items or add a custom amount.
+                  {SHOW_POS_KEYPAD
+                    ? 'Tap catalog items or add a custom amount.'
+                    : 'Tap catalog items to start an order.'}
                 </li>
               ) : (
                 cart.map((line) => {

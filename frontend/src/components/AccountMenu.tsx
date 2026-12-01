@@ -17,6 +17,7 @@ import { BecomeMerchantModal } from './BecomeMerchantModal';
 import { usePwaInstall } from './InstallPwaBanner';
 import { RallyGuideModal } from './RallyGuideModal';
 import { SettingsModal } from './SettingsModal';
+import { UserAvatar } from './UserAvatar';
 
 type DialogId = 'merchant' | 'settings' | 'guide' | null;
 
@@ -82,7 +83,6 @@ export const AccountMenu: React.FC = () => {
   const merchant = isMerchant(currentUser);
   const organizer = isOrganizer(currentUser);
   const brandName = merchant ? userTenants[0]?.brand_name ?? null : null;
-  const initial = currentUser.username.slice(0, 1).toUpperCase();
 
   const closeDialog = () => {
     setDialog(null);
@@ -150,15 +150,15 @@ export const AccountMenu: React.FC = () => {
         title={currentUser.username}
         className="group flex min-h-[36px] items-center gap-1 rounded-full py-0.5 pl-0.5 pr-1.5 transition hover:bg-raised"
       >
-        <span
-          className={`flex h-8 w-8 items-center justify-center rounded-full border bg-raised text-xs font-semibold text-ink transition ${
+        <UserAvatar
+          name={currentUser.username}
+          src={currentUser.avatar_url}
+          className={`h-8 w-8 rounded-full border transition ${
             isOnProfile
               ? 'border-brand ring-2 ring-brand/35'
               : 'border-line group-hover:border-line-strong'
           }`}
-        >
-          {initial}
-        </span>
+        />
         <ChevronDown
           className={`h-3 w-3 text-ink-muted transition-transform ${open ? 'rotate-180' : ''}`}
           aria-hidden="true"
@@ -176,8 +176,18 @@ export const AccountMenu: React.FC = () => {
         >
           {/* Header (not interactive) */}
           <div className="px-3.5 py-3">
-            <p className="truncate text-sm font-semibold text-ink">{currentUser.username}</p>
-            <p className="truncate text-xs text-ink-muted">{currentUser.email}</p>
+            <div className="flex items-center gap-2.5">
+              <UserAvatar
+                name={currentUser.username}
+                src={currentUser.avatar_url}
+                className="h-9 w-9 rounded-full border border-line-strong"
+                initialClassName="text-sm"
+              />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-semibold text-ink">{currentUser.username}</p>
+                <p className="truncate text-xs text-ink-muted">{currentUser.email}</p>
+              </div>
+            </div>
             {brandName && (
               <p className="mt-1 truncate text-[11px] text-ink-dim" title={brandName}>
                 Booth: <span className="text-ink-muted">{brandName}</span>

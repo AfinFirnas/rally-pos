@@ -17,6 +17,8 @@ import { apiClient } from '../../services/apiClient';
 import { upsertById } from '../../lib/booths';
 import { IdrInput } from '../IdrInput';
 import { QrisImageSettings } from './QrisImageSettings';
+import { SquareImagePicker } from '../SquareImagePicker';
+import { cropImageToSquareDataUrl } from '../../lib/squareImage';
 import type { ClientDataset, Event, EventBooth, TenantItem } from '../../types/types';
 
 interface BoothSetupPanelProps {
@@ -41,37 +43,6 @@ const PRESET_STAMP_ARTWORKS = [
   { id: 'arcade', label: 'Arcade', url: makePresetStampSvg('ARCADE', '#334155', '#38BDF8', '🕹️') },
 ];
 
-/**
-- Center-crops any uploaded image file into a crisp 256x256 (1:1) PNG data URL.
- */
-async function cropImageToSquareDataUrl(file: File, targetSize = 256): Promise<string> {
-  const objectUrl = URL.createObjectURL(file);
-  try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const image = new Image();
-      image.onload = () => resolve(image);
-      image.onerror = () => reject(new Error('Could not decode uploaded image file.'));
-      image.src = objectUrl;
-    });
-
-    const side = Math.min(img.naturalWidth, img.naturalHeight);
-    const offsetX = Math.floor((img.naturalWidth - side) / 2);
-    const offsetY = Math.floor((img.naturalHeight - side) / 2);
-
-    const canvas = document.createElement('canvas');
-    canvas.width = targetSize;
-    canvas.height = targetSize;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) {
-      throw new Error('Canvas 2D context is unavailable.');
-    }
-    ctx.drawImage(img, offsetX, offsetY, side, side, 0, 0, targetSize, targetSize);
-    return canvas.toDataURL('image/png');
-  } finally {
-    URL.revokeObjectURL(objectUrl);
-  }
-}
-
 export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   event,
   booth,
@@ -94,9 +65,11 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   // Quick-Tap Item Creation / Editing State
   const [newItemName, setNewItemName] = useState('');
   const [newItemPriceRaw, setNewItemPriceRaw] = useState('');
+  const [newItemImage, setNewItemImage] = useState<string | null>(null);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editItemName, setEditItemName] = useState('');
   const [editItemPriceRaw, setEditItemPriceRaw] = useState('');
+  const [editItemImage, setEditItemImage] = useState<string | null>(null);
   const [itemError, setItemError] = useState<string | null>(null);
   const [itemBusy, setItemBusy] = useState(false);
 
@@ -110,10 +83,11 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
     setProfileError(null);
     try {
-      const squareDataUrl = await cropImageToSquareDataUrl(file, 256);
+      const squareDataUrl = await cropImageToSquareDataUrl(file);
       setStampImageUrl(squareDataUrl);
       await soundFeedback.playTapTick();
     } catch (err) {
@@ -189,6 +163,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
         price_idr: priceIdr,
         sort_order: nextSort,
         is_active: true,
+        ...(newItemImage ? { image_url: newItemImage } : {}),
       });
 
       onDatasetChange((prev) => ({
@@ -198,6 +173,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
 
       setNewItemName('');
       setNewItemPriceRaw('');
+      setNewItemImage(null);
       await soundFeedback.playTapTick();
     } catch (err) {
       setItemError(err instanceof Error ? err.message : 'Failed to add item.');
@@ -210,6 +186,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
     setEditingItemId(item.id);
     setEditItemName(item.item_name);
     setEditItemPriceRaw(String(item.price_idr));
+    setEditItemImage(item.image_url ?? null);
     setItemError(null);
   };
 
@@ -221,12 +198,20 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       return;
     }
 
+    const original = boothItems.find((i) => i.id === itemId);
+    const imageChanged = (original?.image_url ?? null) !== editItemImage;
+
     setItemBusy(true);
     try {
       const { item: updatedItem } = await apiClient.updateBoothItem(
         brandId,
         itemId,
-        { item_name: cleanName, price_idr: priceIdr }
+        {
+          item_name: cleanName,
+          price_idr: priceIdr,
+          // Only send the photo when it changed (null removes it).
+          ...(imageChanged ? { image_url: editItemImage } : {}),
+        }
       );
 
       onDatasetChange((prev) => ({
@@ -436,8 +421,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
             <div>
               <h2 className="text-lg font-semibold text-ink">Quick-Tap POS Catalog</h2>
               <p className="text-xs text-ink-muted">
-                1-tap merchandise buttons for your brand, reused at every event. Price edits
-                never change past receipts.
+                1-tap merchandise buttons for your brand, reused at every event. Add an
+                optional 1:1 photo per item. Price edits never change past receipts.
               </p>
             </div>
           </div>
@@ -455,26 +440,35 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
         {/* Add Item Form */}
         <form
           onSubmit={handleAddItem}
-          className="mt-5 grid gap-2 rounded-xl border border-line bg-recess p-3 sm:grid-cols-12"
+          className="mt-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-recess p-3"
         >
+          <SquareImagePicker
+            value={newItemImage}
+            onChange={setNewItemImage}
+            label={newItemName.trim() || 'new item'}
+            disabled={itemBusy}
+            sizeClassName="h-9 w-9"
+            onError={setItemError}
+          />
           <input
             type="text"
             value={newItemName}
             onChange={(e) => setNewItemName(e.target.value)}
             placeholder="Item name (e.g. Sticker Pack)"
-            className="tm-input sm:col-span-6 rounded-lg px-3 py-2 text-xs"
+            aria-label="Item name"
+            className="tm-input min-w-[8rem] flex-[3] rounded-lg px-3 py-2 text-xs"
           />
           <IdrInput
             aria-label="Item price"
             value={newItemPriceRaw ? parseIdrInput(newItemPriceRaw) : null}
             onValueChange={(v) => setNewItemPriceRaw(v === null ? '' : String(v))}
             placeholder="15.000"
-            className="sm:col-span-4"
+            className="min-w-[7rem] flex-[2]"
           />
           <button
             type="submit"
             disabled={itemBusy}
-            className="tm-btn-primary sm:col-span-2 gap-1 rounded-lg px-3 py-2 text-xs"
+            className="tm-btn-primary shrink-0 gap-1 rounded-lg px-3 py-2 text-xs"
           >
             <Plus className="h-3.5 w-3.5" />
             Add
@@ -502,6 +496,14 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                 >
                   {isEditing ? (
                     <div className="flex w-full flex-wrap items-center gap-2">
+                      <SquareImagePicker
+                        value={editItemImage}
+                        onChange={setEditItemImage}
+                        label={editItemName.trim() || item.item_name}
+                        disabled={itemBusy}
+                        sizeClassName="h-8 w-8"
+                        onError={setItemError}
+                      />
                       <input
                         type="text"
                         value={editItemName}
@@ -534,13 +536,22 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                     </div>
                   ) : (
                     <>
-                      <div>
-                        <p className={`text-sm font-semibold ${item.is_active ? 'text-ink' : 'text-ink-muted line-through decoration-ink-dim'}`}>
-                          {item.item_name}
-                        </p>
-                        <p className="text-xs font-medium tabular-nums text-ink-muted">
-                          {formatIdr(item.price_idr)}
-                        </p>
+                      <div className="flex min-w-0 items-center gap-2.5">
+                        {item.image_url && (
+                          <img
+                            src={item.image_url}
+                            alt=""
+                            className={`h-9 w-9 shrink-0 rounded-lg border border-line object-cover ${item.is_active ? '' : 'opacity-50 grayscale'}`}
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <p className={`truncate text-sm font-semibold ${item.is_active ? 'text-ink' : 'text-ink-muted line-through decoration-ink-dim'}`}>
+                            {item.item_name}
+                          </p>
+                          <p className="text-xs font-medium tabular-nums text-ink-muted">
+                            {formatIdr(item.price_idr)}
+                          </p>
+                        </div>
                       </div>
 
                       <div className="flex items-center gap-1.5">

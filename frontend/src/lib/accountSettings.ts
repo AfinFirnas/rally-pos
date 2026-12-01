@@ -41,6 +41,14 @@ export function leaderboardHandle(
   return user.anonymous_leaderboard ? ANONYMOUS_HANDLE : user.username;
 }
 
+/** The photo a public leaderboard shows: none for anonymous users (it would identify them). */
+export function leaderboardAvatar(
+  user: Pick<UserRecord, 'avatar_url' | 'anonymous_leaderboard'> | undefined
+): string | null {
+  if (!user || user.anonymous_leaderboard) return null;
+  return user.avatar_url || null;
+}
+
 export function isAnonymousHandle(name: string): boolean {
   return name === ANONYMOUS_HANDLE;
 }

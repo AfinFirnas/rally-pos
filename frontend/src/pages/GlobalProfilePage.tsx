@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { BecomeMerchantModal } from '../components/BecomeMerchantModal';
+import { ProfileAvatarHero } from '../components/ProfileAvatarEditor';
 import { formatIdr } from '../lib/ledgerEngine';
 import { buildEventBooths } from '../lib/booths';
 import { isMerchant, isOrganizer } from '../lib/roles';
@@ -297,10 +298,8 @@ export const GlobalProfilePage: React.FC = () => {
       {/* Identity Header */}
       <section className="rounded-2xl border border-line bg-surface p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-line-strong bg-raised text-2xl font-semibold text-ink">
-              {currentUser.username.slice(0, 1).toUpperCase()}
-            </div>
+          <div className="flex items-start gap-4">
+            <ProfileAvatarHero />
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-2xl font-semibold text-ink">

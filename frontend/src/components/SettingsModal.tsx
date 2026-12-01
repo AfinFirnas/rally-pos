@@ -11,6 +11,7 @@ import {
   VolumeX,
 } from 'lucide-react';
 import { ModalShell } from './ModalShell';
+import { ProfileAvatarSetting } from './ProfileAvatarEditor';
 import { useApp } from '../context/AppContext';
 import {
   DISPLAY_NAME_MAX_LENGTH,
@@ -421,6 +422,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
           <SectionLabel note={isDemoMode ? 'Demo Mode' : 'Synced'}>Account</SectionLabel>
           {/* Keyed by user so drafts never leak between accounts. */}
           <div className="divide-y divide-line" key={currentUser.id}>
+            <ProfileAvatarSetting />
             <DisplayNameSetting />
             <LeaderboardPrivacySetting />
             {showPassword && <ChangePasswordSetting isDemoMode={isDemoMode} />}

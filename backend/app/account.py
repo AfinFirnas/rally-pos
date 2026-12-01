@@ -72,7 +72,7 @@ def anonymize_leaderboard_entries(
     ranked: Iterable[dict[str, Any]],
     anonymous_user_ids: set[str],
 ) -> list[dict[str, Any]]:
-    """Replace the handle of opted-out users after ranking.
+    """Replace the handle (and hide the photo) of opted-out users after ranking.
 
     Ranking happens first (it tie-breaks on the real handle) so standings never
     depend on who is anonymous.
@@ -80,6 +80,7 @@ def anonymize_leaderboard_entries(
     result: list[dict[str, Any]] = []
     for entry in ranked:
         if str(entry["user_id"]) in anonymous_user_ids:
-            entry = {**entry, "username": ANONYMOUS_HANDLE}
+            # The photo would identify them just as well as the handle.
+            entry = {**entry, "username": ANONYMOUS_HANDLE, "avatar_url": None}
         result.append(entry)
     return result
