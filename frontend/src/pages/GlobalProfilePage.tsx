@@ -20,6 +20,7 @@ import { useApp } from '../context/AppContext';
 import { BecomeMerchantModal } from '../components/BecomeMerchantModal';
 import { formatIdr } from '../lib/ledgerEngine';
 import { buildEventBooths } from '../lib/booths';
+import { isMerchant, isOrganizer } from '../lib/roles';
 import type { EventBooth } from '../types/types';
 
 interface BadgeDefinition {
@@ -228,12 +229,12 @@ export const GlobalProfilePage: React.FC = () => {
                 <span className="text-xs font-medium text-indigo-300">
                   &middot; Attendee
                 </span>
-                {currentUser.is_merchant && (
+                {isMerchant(currentUser) && (
                   <span className="text-xs font-medium text-emerald-300">
                     &middot; Booth Creator
                   </span>
                 )}
-                {currentUser.is_admin && (
+                {isOrganizer(currentUser) && (
                   <span className="text-xs font-medium text-amber-300">
                     &middot; Organizer
                   </span>
@@ -250,7 +251,7 @@ export const GlobalProfilePage: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            {!currentUser.is_merchant && (
+            {!isMerchant(currentUser) && (
               <button
                 type="button"
                 onClick={() => setMerchantModalOpen(true)}
@@ -367,7 +368,7 @@ export const GlobalProfilePage: React.FC = () => {
       </section>
 
       {/* Lifetime Merchant Stats (Visible for Merchant Accounts) */}
-      {currentUser.is_merchant && (
+      {isMerchant(currentUser) && (
         <section className="space-y-4 rounded-2xl border border-emerald-500/30 bg-emerald-950/15 p-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">

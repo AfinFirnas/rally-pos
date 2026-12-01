@@ -17,17 +17,18 @@ import { useApp } from '../../context/AppContext';
 import { buildEventBooths } from '../../lib/booths';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { apiClient } from '../../services/apiClient';
+import { isOrganizer } from '../../lib/roles';
 import type {
   ChatSenderRole,
-  DemoSeedDataset,
+  ClientDataset,
   Event,
   EventChatMessage,
 } from '../../types/types';
 
 interface EventGroupChatPanelProps {
   event: Event;
-  dataset: DemoSeedDataset;
-  onDatasetChange: (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => void;
+  dataset: ClientDataset;
+  onDatasetChange: (updater: (prev: ClientDataset) => ClientDataset) => void;
 }
 
 const POPULAR_CHARACTER_CHIPS = [
@@ -63,7 +64,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   const [announcementText, setAnnouncementText] = useState('');
   const [pinAnnouncement, setPinAnnouncement] = useState(true);
   const [composerMode, setComposerMode] = useState<'announcement' | 'looking_for'>(() =>
-    currentUser?.is_admin ? 'announcement' : 'looking_for'
+    isOrganizer(currentUser) ? 'announcement' : 'looking_for'
   );
 
   // Feed Filters
@@ -96,7 +97,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     };
   }, [event.id, onDatasetChange]);
 
-  const isOrganizer = Boolean(currentUser?.is_admin);
+  const viewerIsOrganizer = isOrganizer(currentUser);
   const isEventArchived = event.status === 'archived';
 
   const eventBooths = useMemo(
@@ -121,7 +122,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
   const canPostToEvent = useMemo(() => {
     if (!currentUser || isEventArchived) return false;
-    if (currentUser.is_admin) return true;
+    if (isOrganizer(currentUser)) return true;
     const hasParticipant = dataset.event_participants.some(
       (p) => p.event_id === event.id && p.user_id === currentUser.id
     );
@@ -130,7 +131,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   }, [currentUser, isEventArchived, dataset.event_participants, eventBooths, event.id]);
 
   const senderRole: ChatSenderRole = useMemo(() => {
-    if (currentUser?.is_admin) return 'organizer';
+    if (isOrganizer(currentUser)) return 'organizer';
     if (
       activeViewMode === 'merchant' &&
       eventBooths.some((b) => b.owner_user_id === currentUser?.id)
@@ -184,7 +185,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
   const handlePostAnnouncement = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!currentUser || !isOrganizer) return;
+    if (!currentUser || !viewerIsOrganizer) return;
     const cleanText = announcementText.trim();
     if (!cleanText) {
       setPostingError('Please write an announcement message before posting.');
@@ -294,7 +295,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
             </span>
           </div>
 
-          {isOrganizer && (
+          {viewerIsOrganizer && (
             <div className="mt-3 grid grid-cols-2 rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
               <button
                 type="button"
@@ -342,7 +343,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                 ? 'This event has ended. Meetup posts are read-only.'
                 : 'Check in with an Event Ticket Code to post or join meetups.'}
             </div>
-          ) : isOrganizer && composerMode === 'announcement' ? (
+          ) : viewerIsOrganizer && composerMode === 'announcement' ? (
             <form onSubmit={handlePostAnnouncement} noValidate className="mt-4 space-y-3">
               <div>
                 <label

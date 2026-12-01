@@ -9,6 +9,16 @@ from psycopg import Connection, Cursor, errors as pg_errors
 
 from ..database import get_db
 from ..ledger import generate_cryptographic_qr_code
+from ..roles import (
+    BUYER,
+    MERCHANT,
+    STAFF,
+    TICKET_CLAIMABLE_ROLES,
+    attach_roles,
+    attach_roles_one,
+    grant_role,
+    is_organizer,
+)
 from ..schemas import (
     CheckInRequest,
     CheckInResponse,
@@ -47,8 +57,7 @@ def _sanitize_participant_for_viewer(
 ) -> dict[str, Any]:
     copy = dict(row)
     is_owner = viewer is not None and str(row["user_id"]) == str(viewer["id"])
-    is_admin = viewer is not None and bool(viewer.get("is_admin"))
-    if not (is_owner or is_admin):
+    if not (is_owner or is_organizer(viewer)):
         copy["actual_spent_idr"] = 0
     return copy
 
@@ -59,8 +68,7 @@ def _sanitize_user_for_viewer(
 ) -> dict[str, Any]:
     copy = dict(row)
     is_owner = viewer is not None and str(row["id"]) == str(viewer["id"])
-    is_admin = viewer is not None and bool(viewer.get("is_admin"))
-    if not (is_owner or is_admin):
+    if not (is_owner or is_organizer(viewer)):
         copy["lifetime_actual_spent_idr"] = 0
     return copy
 
@@ -70,8 +78,7 @@ def _sanitize_event_for_viewer(
     viewer: dict[str, Any] | None,
 ) -> dict[str, Any]:
     copy = dict(row)
-    is_admin = viewer is not None and bool(viewer.get("is_admin"))
-    if not is_admin:
+    if not is_organizer(viewer):
         copy["admin_void_pin"] = ""
     return copy
 
@@ -112,12 +119,12 @@ def list_events_bootstrap(
         meetup_rows = cur.fetchall()
 
         cur.execute("SELECT * FROM public.users ORDER BY created_at ASC")
-        user_rows = cur.fetchall()
+        user_rows = attach_roles(cur, cur.fetchall())
 
         # Privacy-aware transaction visibility
         if viewer is None:
             visible_txs: list[dict[str, Any]] = []
-        elif viewer.get("is_admin"):
+        elif is_organizer(viewer):
             visible_txs = tx_rows
         else:
             viewer_id = str(viewer["id"])
@@ -139,7 +146,7 @@ def list_events_bootstrap(
         visible_txs = attach_transaction_items(cur, visible_txs)
 
     # Non-organizers only see their own claimed tickets or unclaimed demo codes
-    if viewer and viewer.get("is_admin"):
+    if is_organizer(viewer):
         visible_tickets = ticket_rows
     else:
         viewer_id = str(viewer["id"]) if viewer else None
@@ -351,7 +358,13 @@ def _execute_check_in(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f'Event Ticket Code "{normalized_code}" is invalid for {event["name"]}. Try TKT-DEMO-BYR or TKT-DEMO-SLR.',
             )
-        if require_merchant_role and ticket["role_type"] != "merchant":
+        ticket_role = str(ticket["role_type"])
+        if ticket_role not in TICKET_CLAIMABLE_ROLES:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="This Event Ticket Code cannot be claimed at check-in. Ask the organizer for access.",
+            )
+        if require_merchant_role and ticket_role != MERCHANT:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="This Event Ticket Code is an Attendee ticket. Please enter a Booth Event Ticket Code.",
@@ -418,7 +431,7 @@ def _execute_check_in(
         brand: dict[str, Any] | None = None
         is_new_tenant_event = False
         is_new_brand = False
-        if ticket["role_type"] == "merchant" and not tenant_event:
+        if ticket_role == MERCHANT and not tenant_event:
             is_new_tenant_event = True
             cur.execute(
                 "SELECT booth_number FROM public.tenant_events WHERE event_id = %s",
@@ -506,27 +519,33 @@ def _execute_check_in(
         )
         events_count = int(cur.fetchone()["cnt"])
 
-        upgrading_to_merchant = ticket["role_type"] == "merchant"
-        new_is_merchant = bool(current_user.get("is_merchant")) or upgrading_to_merchant
+        # Role grants (idempotent). Merchant access is global, like the Phase 1
+        # is_merchant flag; staff tickets grant access to this event only.
+        grant_role(cur, user_id=user_id, role=BUYER)
+        if ticket_role == MERCHANT:
+            grant_role(cur, user_id=user_id, role=MERCHANT)
+        elif ticket_role == STAFF:
+            grant_role(cur, user_id=user_id, role=STAFF, event_id=event_id)
+
+        upgrading_to_merchant = ticket_role == MERCHANT
         new_view_mode = "merchant" if upgrading_to_merchant else current_user["active_view_mode"]
 
         cur.execute(
             """
             UPDATE public.users
-            SET is_merchant = %s,
-                active_view_mode = %s,
+            SET active_view_mode = %s,
                 events_count = %s,
                 updated_at = %s
             WHERE id = %s
             RETURNING *
             """,
-            (new_is_merchant, new_view_mode, events_count, now, user_id),
+            (new_view_mode, events_count, now, user_id),
         )
-        updated_user = cur.fetchone()
+        updated_user = attach_roles_one(cur, cur.fetchone())
 
     return {
         "event": event,
-        "role_type": ticket["role_type"],
+        "role_type": ticket_role,
         "participant": participant,
         "tenant": brand,
         "tenant_event": tenant_event,

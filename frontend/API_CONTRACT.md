@@ -69,6 +69,8 @@ Authenticate a user with email and password.
     "email": "attendee@example.com",
     "username": "AkiraCosplay",
     "password_hash": "",
+    "roles": ["buyer"],
+    "event_roles": [],
     "is_merchant": false,
     "is_admin": false,
     "active_view_mode": "buyer",
@@ -141,8 +143,20 @@ Invalidate the current session token.
 }
 ```
 
+#### User roles (Phase 2)
+
+Roles come from `user_role_assignments` (catalog: `user_types`):
+
+| Field | Meaning |
+| --- | --- |
+| `roles` | Global role codes, e.g. `["buyer", "merchant", "organizer"]`. Every user has `buyer`. |
+| `event_roles` | Event-scoped roles: `[{ "event_id": "uuid", "role": "staff" }]`. |
+| `is_merchant` / `is_admin` | Read-only, derived: `"merchant" in roles` / `"organizer" in roles`. Kept for older clients; the web app uses `roles`. |
+
+Check-in grants roles from the ticket's `role_type` (a `user_types.code`): `buyer` -> `buyer`, `merchant` -> global `merchant`, `staff` -> `staff` for that event only. `organizer` tickets are rejected with `403`.
+
 ### `PATCH /api/auth/view-mode`
-Switch between Attendee (`buyer`) and Booth (`merchant`) views for users with `is_merchant: true`.
+Switch between Attendee (`buyer`) and Booth (`merchant`) views for users holding the global `merchant` role.
 
 **Request Body:**
 ```json
@@ -270,7 +284,7 @@ Upgrade the signed-in attendee to Merchant / Booth mode by claiming a Booth Even
 **Response (`200 OK`):**
 ```json
 {
-  "user": { "...User (is_merchant: true, active_view_mode: 'merchant')" },
+  "user": { "...User (roles includes 'merchant', active_view_mode: 'merchant')" },
   "tenant": { "...Tenant" },
   "tenant_event": { "...TenantEvent" },
   "is_new_brand": true,

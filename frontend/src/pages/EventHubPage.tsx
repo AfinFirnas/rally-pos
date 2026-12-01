@@ -25,6 +25,7 @@ import { MerchantPosTerminal } from '../components/merchant/MerchantPosTerminal'
 import { BoothAnalyticsPanel } from '../components/merchant/BoothAnalyticsPanel';
 import { EventLeaderboardPanel } from '../components/event/EventLeaderboardPanel';
 import { EventGroupChatPanel } from '../components/event/EventGroupChatPanel';
+import { isOrganizer } from '../lib/roles';
 
 type HubTab =
   | 'buyer_dashboard'
@@ -146,7 +147,7 @@ export const EventHubPage: React.FC = () => {
     );
   }
 
-  const isEnrolled = Boolean(participant || booth || currentUser?.is_admin);
+  const isEnrolled = Boolean(participant || booth || isOrganizer(currentUser));
   const meetupCount = liveDataset.event_chat_messages.filter(
     (m) => m.event_id === event.id
   ).length;

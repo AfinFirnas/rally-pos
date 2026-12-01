@@ -10,9 +10,12 @@ import type {
   TicketUid,
   Transaction,
   TransactionItem,
-  User,
+  UserRecord,
+  UserRoleAssignment,
+  UserTypeCode,
 } from '../types/types';
 import { CUSTOM_AMOUNT_ITEM_NAME, withTotalBuyers } from '../lib/ledgerEngine';
+import { buildSystemUserTypes } from '../lib/roles';
 
 // ============================================================================
 // DETERMINISTIC UUIDs (RFC-4122 UUIDv4 formatted for PostgreSQL UUID columns)
@@ -1729,14 +1732,12 @@ const MERCHANT_PROFILES: Array<{
   { id: USER_IDS.MERCHANT_08, email: 'retroarcade@demo.id', username: 'RetroArcade', badges: [] },
 ];
 
-const SEED_USERS: User[] = [
+const SEED_USERS: UserRecord[] = [
   {
     id: USER_IDS.ADMIN,
     email: 'organizer@comifuro-demo.id',
     username: 'ComifuroAdmin',
     password_hash: 'DEMO_HASH_ADMIN',
-    is_merchant: true,
-    is_admin: true,
     active_view_mode: 'buyer',
     lifetime_actual_spent_idr: 0,
     lifetime_sales_idr: 0,
@@ -1745,13 +1746,11 @@ const SEED_USERS: User[] = [
     created_at: archivedIsoAtMinutes(-2880),
     updated_at: isoAtOffsetMinutes(0),
   },
-  ...MERCHANT_PROFILES.map((m): User => ({
+  ...MERCHANT_PROFILES.map((m): UserRecord => ({
     id: m.id,
     email: m.email,
     username: m.username,
     password_hash: 'DEMO_HASH_MERCHANT',
-    is_merchant: true,
-    is_admin: false,
     active_view_mode: 'merchant',
     lifetime_actual_spent_idr: userLifetimeActualMap.get(m.id) ?? 0,
     lifetime_sales_idr: userLifetimeSalesMap.get(m.id) ?? 0,
@@ -1760,13 +1759,11 @@ const SEED_USERS: User[] = [
     created_at: archivedIsoAtMinutes(-2000),
     updated_at: isoAtOffsetMinutes(10),
   })),
-  ...BUYER_PROFILES.map((b): User => ({
+  ...BUYER_PROFILES.map((b): UserRecord => ({
     id: b.id,
     email: b.email,
     username: b.username,
     password_hash: 'DEMO_HASH_BUYER',
-    is_merchant: false,
-    is_admin: false,
     active_view_mode: 'buyer',
     lifetime_actual_spent_idr: userLifetimeActualMap.get(b.id) ?? 0,
     lifetime_sales_idr: 0,
@@ -1776,6 +1773,36 @@ const SEED_USERS: User[] = [
     updated_at: isoAtOffsetMinutes(10),
   })),
 ];
+
+// ----------------------------------------------------------------------------
+// 6b. ROLES (user_types + user_role_assignments; mirrors seed.sql section 1b)
+// Every user is a buyer; the 8 merchants are merchants; the organizer holds
+// buyer + merchant + organizer (its Event HQ brand can run a test booth).
+// ----------------------------------------------------------------------------
+
+const ROLES_GRANTED_AT = archivedIsoAtMinutes(-2880);
+
+const SEED_USER_TYPES = buildSystemUserTypes(ROLES_GRANTED_AT);
+
+const roleAssignmentId = (index: number): string =>
+  `a0000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+
+const SEED_ROLE_CODES_BY_USER = new Map<string, UserTypeCode[]>([
+  [USER_IDS.ADMIN, ['buyer', 'merchant', 'organizer']],
+  ...MERCHANT_PROFILES.map((m): [string, UserTypeCode[]] => [m.id, ['buyer', 'merchant']]),
+  ...BUYER_PROFILES.map((b): [string, UserTypeCode[]] => [b.id, ['buyer']]),
+]);
+
+const SEED_USER_ROLE_ASSIGNMENTS: UserRoleAssignment[] = SEED_USERS.flatMap((u) =>
+  (SEED_ROLE_CODES_BY_USER.get(u.id) ?? []).map((code) => ({ userId: u.id, code }))
+).map(({ userId, code }, index) => ({
+  id: roleAssignmentId(index + 1),
+  user_id: userId,
+  user_type_code: code,
+  event_id: null,
+  granted_by_user_id: null,
+  created_at: ROLES_GRANTED_AT,
+}));
 
 // ----------------------------------------------------------------------------
 // 7. TICKET UIDS (Including Ready-to-Claim TKT-DEMO-BYR & TKT-DEMO-SLR)
@@ -1949,6 +1976,8 @@ const SEED_CHAT_MESSAGES: EventChatMessage[] = [
 
 export const DEMO_SEED_DATA: DemoSeedDataset = {
   users: SEED_USERS,
+  user_types: SEED_USER_TYPES,
+  user_role_assignments: SEED_USER_ROLE_ASSIGNMENTS,
   events: SEED_EVENTS,
   ticket_uids: SEED_TICKET_UIDS,
   event_participants: SEED_PARTICIPANTS,
@@ -1989,6 +2018,40 @@ export function verifySeedIntegrity(dataset: DemoSeedDataset = DEMO_SEED_DATA): 
   for (const item of dataset.tenant_items) {
     if (!brandById.has(item.tenant_id)) {
       issues.push(`Menu item ${item.id} references missing brand ${item.tenant_id}`);
+    }
+  }
+
+  // Phase 2 roles: same guarantees as the FKs, partial unique indexes and the
+  // merchant view-mode trigger in schema.sql.
+  const userTypeCodes = new Set(dataset.user_types.map((t) => t.code));
+  const userIds = new Set(dataset.users.map((u) => u.id));
+  const seenAssignments = new Set<string>();
+  for (const a of dataset.user_role_assignments) {
+    if (!userIds.has(a.user_id)) issues.push(`Role assignment ${a.id} references missing user`);
+    if (!userTypeCodes.has(a.user_type_code)) {
+      issues.push(`Role assignment ${a.id} references unknown user type ${a.user_type_code}`);
+    }
+    const key = `${a.user_id}|${a.user_type_code}|${a.event_id ?? ''}`;
+    if (seenAssignments.has(key)) issues.push(`Duplicate role assignment ${key}`);
+    seenAssignments.add(key);
+  }
+  for (const u of dataset.users) {
+    const globalRoles = dataset.user_role_assignments.filter(
+      (a) => a.user_id === u.id && a.event_id === null
+    );
+    if (!globalRoles.some((a) => a.user_type_code === 'buyer')) {
+      issues.push(`User ${u.username} has no buyer role`);
+    }
+    if (
+      u.active_view_mode === 'merchant' &&
+      !globalRoles.some((a) => a.user_type_code === 'merchant')
+    ) {
+      issues.push(`User ${u.username} is in merchant view mode without the merchant role`);
+    }
+  }
+  for (const t of dataset.ticket_uids) {
+    if (!userTypeCodes.has(t.role_type)) {
+      issues.push(`Ticket ${t.uid_code} has unknown role_type ${t.role_type}`);
     }
   }
 

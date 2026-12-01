@@ -18,12 +18,12 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { formatIdr } from '../../lib/ledgerEngine';
-import type { DemoSeedDataset, Event, EventBooth } from '../../types/types';
+import type { ClientDataset, Event, EventBooth } from '../../types/types';
 
 interface BoothAnalyticsPanelProps {
   event: Event;
   booth: EventBooth;
-  dataset: DemoSeedDataset;
+  dataset: ClientDataset;
 }
 
 interface HourlyBucket {

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg import Connection
 
 from ..database import get_db
+from ..roles import is_merchant, is_organizer
 from ..schemas import (
     CreateMeetupRequest,
     EventChatMessageOut,
@@ -57,7 +58,7 @@ def create_meetup_message(
     current_user: dict[str, Any] = Depends(require_attendee),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> MeetupMessageEnvelope:
-    if payload.message_type == "admin_announcement" and not current_user.get("is_admin"):
+    if payload.message_type == "admin_announcement" and not is_organizer(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Only organizers can post official announcements.",
@@ -71,9 +72,9 @@ def create_meetup_message(
         target_activity = None
         is_pinned = bool(payload.is_pinned)
     else:
-        if payload.sender_role == "merchant" and current_user.get("is_merchant"):
+        if payload.sender_role == "merchant" and is_merchant(current_user):
             sender_role = "merchant"
-        elif payload.sender_role == "organizer" and current_user.get("is_admin"):
+        elif payload.sender_role == "organizer" and is_organizer(current_user):
             sender_role = "organizer"
         else:
             sender_role = "buyer"

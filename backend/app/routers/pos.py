@@ -10,6 +10,7 @@ from psycopg import Connection
 from ..config import settings
 from ..database import get_db
 from ..ledger import calculate_dual_idr_checkout, evaluate_void_reversal
+from ..roles import is_organizer
 from ..schemas import (
     EventParticipantOut,
     PosCheckoutRequest,
@@ -92,7 +93,7 @@ def pos_checkout(
                 )
             owner_user_id = str(booth_row["owner_user_id"])
             booth = strip_owner_columns(booth_row)
-            if not current_user.get("is_admin") and owner_user_id != str(current_user["id"]):
+            if not is_organizer(current_user) and owner_user_id != str(current_user["id"]):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="You do not own this booth terminal.",
@@ -319,7 +320,7 @@ def pos_reverse(
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booth record not found.")
             owner_user_id = str(booth_row["owner_user_id"])
 
-            is_admin = bool(current_user.get("is_admin"))
+            is_admin = is_organizer(current_user)
             is_booth_owner = owner_user_id == str(current_user["id"])
             if not is_admin and not is_booth_owner:
                 raise HTTPException(

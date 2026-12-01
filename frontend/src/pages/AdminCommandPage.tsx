@@ -32,7 +32,7 @@ import { TransactionItemsList } from '../components/TransactionItemsList';
 import { soundFeedback } from '../lib/soundFeedback';
 import { apiClient } from '../services/apiClient';
 import type {
-  DemoSeedDataset,
+  ClientDataset,
   Event,
   TicketRoleType,
   Transaction,
@@ -58,7 +58,7 @@ export const AdminCommandPage: React.FC = () => {
   } = useApp();
   const liveDataset = dataset;
 
-  const updateLiveDataset = (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => {
+  const updateLiveDataset = (updater: (prev: ClientDataset) => ClientDataset) => {
     updateDataset(updater);
   };
 

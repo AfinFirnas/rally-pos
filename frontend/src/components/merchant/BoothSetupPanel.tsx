@@ -15,14 +15,14 @@ import { formatIdr, parseIdrInput } from '../../lib/ledgerEngine';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { apiClient } from '../../services/apiClient';
 import { upsertById } from '../../lib/booths';
-import type { DemoSeedDataset, Event, EventBooth, TenantItem } from '../../types/types';
+import type { ClientDataset, Event, EventBooth, TenantItem } from '../../types/types';
 
 interface BoothSetupPanelProps {
   event: Event;
   /** This event's booth joined with its global brand. */
   booth: EventBooth;
-  dataset: DemoSeedDataset;
-  onDatasetChange: (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => void;
+  dataset: ClientDataset;
+  onDatasetChange: (updater: (prev: ClientDataset) => ClientDataset) => void;
 }
 
 function makePresetStampSvg(label: string, bg: string, accent: string, emoji: string): string {

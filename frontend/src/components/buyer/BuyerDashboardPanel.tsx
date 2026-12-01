@@ -26,7 +26,7 @@ import {
 import { buildEventBooths } from '../../lib/booths';
 import { TransactionItemsList } from '../TransactionItemsList';
 import type {
-  DemoSeedDataset,
+  ClientDataset,
   Event,
   EventBooth,
   EventParticipant,
@@ -36,7 +36,7 @@ import type {
 interface BuyerDashboardPanelProps {
   event: Event;
   participant: EventParticipant | null;
-  dataset: DemoSeedDataset;
+  dataset: ClientDataset;
 }
 
 type AlbumFilter = 'all' | 'unlocked' | 'remaining' | 'bounty';

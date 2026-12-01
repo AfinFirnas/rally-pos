@@ -85,6 +85,17 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\001_phase1_ten
 
 The migration runs in a single transaction, verifies row counts and sales totals before dropping legacy columns, and refuses to run twice.
 
+#### Upgrading to the Phase 2 role model (migration 002)
+
+Phase 2 replaces `users.is_merchant` / `users.is_admin` with `user_types` + `user_role_assignments` and turns `ticket_uids.role_type` into a foreign key to `user_types.code`. Apply it after 001, with the API server stopped, and back up first:
+
+```powershell
+pg_dump -U postgres -d rallypos -F c -f rallypos_before_002.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\002_phase2_user_types_and_roles.sql
+```
+
+It runs in one transaction, grants every user `buyer` (plus `merchant` / `organizer` from the old flags), maps legacy ticket roles (`seller` -> `merchant`, `attendee` -> `buyer`, `admin` -> `organizer`, ...), aborts on any ticket role it cannot map, verifies per user that no privilege was lost or invented, prints `Migration 002 verified: ...`, and refuses to run twice.
+
 ### 5. Start the Development Server
 
 ```powershell
@@ -124,9 +135,17 @@ Start the frontend Vite dev server (`npm run dev`, typically on `http://localhos
 
 ## Running Unit Tests
 
-Run the pure-Python ledger and dual-IDR math tests without needing a live database:
+Run the pure-Python ledger, dual-IDR math and role tests without needing a live database:
 
 ```powershell
+python -m unittest discover -s tests -v
+```
+
+The Phase 2 role integration tests (`tests/test_phase2_roles_db.py`) also run when `RALLYPOS_TEST_DATABASE_URL` points at a **disposable** database whose name contains `test`. Each run drops and recreates that database's `public` schema, so never point it at real data:
+
+```powershell
+createdb -U postgres rallypos_test
+$env:RALLYPOS_TEST_DATABASE_URL = "postgresql://postgres:postgres@localhost:5432/rallypos_test"
 python -m unittest discover -s tests -v
 ```
 
@@ -137,4 +156,5 @@ python -m unittest discover -s tests -v
 - **Dual-IDR Privacy:** `actual_spent_idr` and `leaderboard_idr` are stored separately. `GET /api/events/{event_id}/leaderboard` never returns `actual_spent_idr`, and `GET /api/events` masks `actual_spent_idr` and `admin_void_pin` for non-owners/non-organizers.
 - **Atomic Checkout & Idempotency:** `POST /api/pos/checkout` runs inside a PostgreSQL transaction (`FOR UPDATE` row locks) keyed by `client_tx_id` (`transaction_uuid` alias supported) so offline queue replays never double-charge or double-award stamps, while enforcing a 10-second duplicate-scan cooldown per attendee + booth.
 - **PIN-Verified Reversals:** `POST /api/pos/reverse` verifies the booth `admin_void_pin`, restores `actual_spent_idr` and `leaderboard_idr`, and revokes stamps if remaining booth spend drops below `min_spend_for_stamp`.
+- **Role-Based Access (Phase 2):** Every guard reads `user_role_assignments`: organizer endpoints need the global `organizer` role, booth endpoints `merchant` or `organizer`. A deferred constraint trigger keeps `active_view_mode = 'merchant'` limited to users holding the global `merchant` role.
 - **Single-Claim Tickets:** `POST /api/events/{event_id}/check-in` locks ticket codes (`TKT-DEMO-BYR`, `TKT-DEMO-SLR`, and organizer-generated batches) with `FOR UPDATE` and mints unique `EV-XXXXXX` Event Pass IDs.

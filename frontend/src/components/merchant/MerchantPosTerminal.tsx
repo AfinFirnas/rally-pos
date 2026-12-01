@@ -39,7 +39,7 @@ import { soundFeedback } from '../../lib/soundFeedback';
 import { apiClient } from '../../services/apiClient';
 import type {
   CheckoutItemInput,
-  DemoSeedDataset,
+  ClientDataset,
   Event,
   EventBooth,
   EventParticipant,
@@ -51,8 +51,8 @@ interface MerchantPosTerminalProps {
   event: Event;
   /** This event's booth (tenant_events) joined with its global brand. */
   booth: EventBooth;
-  dataset: DemoSeedDataset;
-  onDatasetChange: (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => void;
+  dataset: ClientDataset;
+  onDatasetChange: (updater: (prev: ClientDataset) => ClientDataset) => void;
 }
 
 const QUICK_ADD_AMOUNTS = [10_000, 25_000, 50_000, 100_000] as const;
