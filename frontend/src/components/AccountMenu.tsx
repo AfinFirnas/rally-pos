@@ -1,0 +1,306 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  BookOpen,
+  ChevronDown,
+  Download,
+  LogOut,
+  Settings,
+  Shield,
+  Store,
+  Trophy,
+} from 'lucide-react';
+import { useApp } from '../context/AppContext';
+import { isMerchant, isOrganizer } from '../lib/roles';
+import { BecomeMerchantModal } from './BecomeMerchantModal';
+import { usePwaInstall } from './InstallPwaBanner';
+import { RallyGuideModal } from './RallyGuideModal';
+import { SettingsModal } from './SettingsModal';
+
+type DialogId = 'merchant' | 'settings' | 'guide' | null;
+
+/**
+ * Top-right account trigger (avatar + chevron) and its popover menu: account
+ * navigation, device preferences / help, and Sign Out. Buyer | Booth switching
+ * stays on the navbar pill right next to it.
+ */
+export const AccountMenu: React.FC = () => {
+  const { currentUser, userTenants, logout } = useApp();
+  const navigate = useNavigate();
+  const location = useLocation();
+  const { canNativeInstall, isInstalled, isIosSafari, promptInstall } = usePwaInstall();
+
+  const [open, setOpen] = useState(false);
+  const [dialog, setDialog] = useState<DialogId>(null);
+  const [installTip, setInstallTip] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  const isOnProfile = location.pathname.startsWith('/profile');
+  const isOnAdmin = location.pathname.startsWith('/admin');
+
+  const close = useCallback((restoreFocus = false) => {
+    setOpen(false);
+    if (restoreFocus) triggerRef.current?.focus();
+  }, []);
+
+  // Outside click and Esc close the menu.
+  useEffect(() => {
+    if (!open) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (!containerRef.current?.contains(e.target as Node)) close();
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        close(true);
+      }
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [open, close]);
+
+  // Move focus into the menu when it opens; reset the install tip when it closes.
+  useEffect(() => {
+    if (open) menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    else setInstallTip(null);
+  }, [open]);
+
+  // Any route change closes it.
+  useEffect(() => {
+    setOpen(false);
+  }, [location.pathname]);
+
+  if (!currentUser) return null;
+
+  const merchant = isMerchant(currentUser);
+  const organizer = isOrganizer(currentUser);
+  const brandName = merchant ? userTenants[0]?.brand_name ?? null : null;
+  const initial = currentUser.username.slice(0, 1).toUpperCase();
+
+  const closeDialog = () => {
+    setDialog(null);
+    // The menu item that opened it is gone; hand focus back to the avatar.
+    triggerRef.current?.focus();
+  };
+
+  const runAndClose = (action: () => void | Promise<void>) => {
+    setOpen(false);
+    void action();
+  };
+
+  const handleInstall = async () => {
+    if (canNativeInstall) {
+      setOpen(false);
+      await promptInstall();
+      return;
+    }
+    // No native prompt: leave the menu open and explain in one line.
+    setInstallTip(
+      isInstalled
+        ? 'RallyPOS is already installed on this device.'
+        : isIosSafari
+          ? 'In Safari, tap Share, then Add to Home Screen.'
+          : "Use your browser menu's Install app / Add to Home screen option."
+    );
+  };
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') {
+      return;
+    }
+    e.preventDefault();
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []
+    );
+    if (items.length === 0) return;
+    const current = items.indexOf(document.activeElement as HTMLElement);
+    let next = 0;
+    if (e.key === 'ArrowDown') next = (current + 1) % items.length;
+    else if (e.key === 'ArrowUp') next = (current - 1 + items.length) % items.length;
+    else if (e.key === 'End') next = items.length - 1;
+    items[next].focus();
+  };
+
+  const itemClass = (active = false) =>
+    `flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition focus:outline-none ${
+      active
+        ? 'bg-raised text-ink'
+        : 'text-ink-muted hover:bg-raised hover:text-ink focus-visible:bg-raised focus-visible:text-ink'
+    }`;
+  const pillClass =
+    'rounded-full border border-line bg-raised px-2 py-0.5 text-[10px] font-medium leading-4 text-ink-muted';
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        ref={triggerRef}
+        type="button"
+        onClick={() => setOpen((prev) => !prev)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls="account-menu"
+        aria-label={`Account menu for ${currentUser.username}`}
+        title={currentUser.username}
+        className="group flex min-h-[36px] items-center gap-1 rounded-full py-0.5 pl-0.5 pr-1.5 transition hover:bg-raised"
+      >
+        <span
+          className={`flex h-8 w-8 items-center justify-center rounded-full border bg-raised text-xs font-semibold text-ink transition ${
+            isOnProfile
+              ? 'border-brand ring-2 ring-brand/35'
+              : 'border-line group-hover:border-line-strong'
+          }`}
+        >
+          {initial}
+        </span>
+        <ChevronDown
+          className={`h-3 w-3 text-ink-muted transition-transform ${open ? 'rotate-180' : ''}`}
+          aria-hidden="true"
+        />
+      </button>
+
+      {open && (
+        <div
+          id="account-menu"
+          ref={menuRef}
+          role="menu"
+          aria-label="Account"
+          onKeyDown={handleMenuKeyDown}
+          className="absolute right-0 top-full z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-line bg-overlay shadow-2xl shadow-black/50"
+        >
+          {/* Header (not interactive) */}
+          <div className="px-3.5 py-3">
+            <p className="truncate text-sm font-semibold text-ink">{currentUser.username}</p>
+            <p className="truncate text-xs text-ink-muted">{currentUser.email}</p>
+            {brandName && (
+              <p className="mt-1 truncate text-[11px] text-ink-dim" title={brandName}>
+                Booth: <span className="text-ink-muted">{brandName}</span>
+              </p>
+            )}
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <span className={pillClass}>Attendee</span>
+              {merchant && <span className={pillClass}>Booth Creator</span>}
+              {organizer && <span className={pillClass}>Organizer</span>}
+            </div>
+          </div>
+
+          {/* Navigation */}
+          <div className="border-t border-line p-1.5" role="group" aria-label="Navigation">
+            <button
+              type="button"
+              role="menuitem"
+              aria-current={isOnProfile ? 'page' : undefined}
+              onClick={() => runAndClose(() => navigate('/profile'))}
+              className={itemClass(isOnProfile)}
+            >
+              <Trophy className="h-4 w-4 shrink-0" />
+              <span className="flex-1">Profile &amp; Trophy Case</span>
+              {isOnProfile && <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />}
+            </button>
+
+            {!merchant && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => runAndClose(() => setDialog('merchant'))}
+                className={itemClass()}
+              >
+                <Store className="h-4 w-4 shrink-0" />
+                Unlock a Booth
+              </button>
+            )}
+
+            {organizer && (
+              <button
+                type="button"
+                role="menuitem"
+                aria-current={isOnAdmin ? 'page' : undefined}
+                onClick={() => runAndClose(() => navigate('/admin'))}
+                className={itemClass(isOnAdmin)}
+              >
+                <Shield className="h-4 w-4 shrink-0" />
+                <span className="flex-1">Organizer Console</span>
+                {isOnAdmin && <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />}
+              </button>
+            )}
+          </div>
+
+          {/* Preferences & utility */}
+          <div className="border-t border-line p-1.5" role="group" aria-label="Preferences">
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="dialog"
+              onClick={() => runAndClose(() => setDialog('settings'))}
+              className={itemClass()}
+            >
+              <Settings className="h-4 w-4 shrink-0" />
+              Settings
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="dialog"
+              onClick={() => runAndClose(() => setDialog('guide'))}
+              className={itemClass()}
+            >
+              <BookOpen className="h-4 w-4 shrink-0" />
+              Rally Guide &amp; Shortcuts
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void handleInstall()}
+              aria-describedby={installTip ? 'account-menu-install-tip' : undefined}
+              className={itemClass()}
+            >
+              <Download className="h-4 w-4 shrink-0" />
+              Install App
+            </button>
+            {installTip && (
+              <p
+                id="account-menu-install-tip"
+                role="status"
+                className="px-2.5 pb-1.5 pl-9 text-[11px] leading-snug text-ink-dim"
+              >
+                {installTip}
+              </p>
+            )}
+          </div>
+
+          {/* Session */}
+          <div className="border-t border-line p-1.5">
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() =>
+                runAndClose(async () => {
+                  await logout();
+                  navigate('/auth');
+                })
+              }
+              className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm text-ink-muted transition hover:bg-danger/10 hover:text-danger focus:outline-none focus-visible:bg-danger/10 focus-visible:text-danger"
+            >
+              <LogOut className="h-4 w-4 shrink-0" />
+              Sign Out
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Portaled: the header's backdrop-filter would otherwise trap a fixed modal. */}
+      {createPortal(
+        <BecomeMerchantModal isOpen={dialog === 'merchant'} onClose={closeDialog} />,
+        document.body
+      )}
+      <SettingsModal isOpen={dialog === 'settings'} onClose={closeDialog} />
+      <RallyGuideModal isOpen={dialog === 'guide'} onClose={closeDialog} />
+    </div>
+  );
+};

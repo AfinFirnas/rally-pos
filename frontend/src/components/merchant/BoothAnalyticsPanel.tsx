@@ -52,14 +52,14 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
       {/* Scope & Truth Header */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h2 className="text-lg font-bold text-white">
+          <h2 className="text-lg font-semibold text-ink">
             {booth.brand_name} &mdash; Event Analytics
           </h2>
-          <p className="text-xs text-slate-400">
+          <p className="text-xs text-ink-muted">
             Strictly scoped to <strong>{event.name}</strong> ({booth.booth_number}).
           </p>
         </div>
-        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300">
+        <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
           <Lock className="h-3.5 w-3.5" />
           Real Booth Sales &middot; Private
         </span>
@@ -67,75 +67,75 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
 
       {/* 4 Core KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-5">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <div className="rounded-2xl border border-line bg-surface p-5">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-ink-muted">
             <span>Total Event Sales</span>
-            <TrendingUp className="h-4 w-4 text-emerald-400" />
+            <TrendingUp className="h-4 w-4 text-ink-dim" />
           </div>
-          <p className="mt-2 text-2xl font-extrabold text-emerald-300">
+          <p className="mt-2 text-2xl font-semibold tabular-nums text-money">
             {formatIdr(analytics.totalSalesIdr)}
           </p>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs tabular-nums text-ink-dim">
             Exact unmultiplied IDR earned at this booth
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-5">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <div className="rounded-2xl border border-line bg-surface p-5">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-ink-muted">
             <span>Total Orders</span>
-            <ShoppingBag className="h-4 w-4 text-indigo-400" />
+            <ShoppingBag className="h-4 w-4 text-ink-dim" />
           </div>
-          <p className="mt-2 text-2xl font-extrabold text-white">
+          <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
             {analytics.totalOrders}
           </p>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs tabular-nums text-ink-dim">
             {analytics.voidedCount > 0
               ? `Completed only · ${analytics.voidedCount} voided excluded`
               : 'No voided orders'}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-5">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <div className="rounded-2xl border border-line bg-surface p-5">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-ink-muted">
             <span>Avg Transaction Size</span>
-            <Award className="h-4 w-4 text-amber-400" />
+            <Award className="h-4 w-4 text-ink-dim" />
           </div>
-          <p className="mt-2 text-2xl font-extrabold text-amber-300">
+          <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
             {formatIdr(analytics.avgOrderIdr)}
           </p>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs tabular-nums text-ink-dim">
             Across {analytics.totalBuyers} total {analytics.totalBuyers === 1 ? 'buyer' : 'buyers'}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-5">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-slate-400">
+        <div className="rounded-2xl border border-line bg-surface p-5">
+          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-ink-muted">
             <span>Repeat-Buyer Rate</span>
-            <Repeat className="h-4 w-4 text-sky-400" />
+            <Repeat className="h-4 w-4 text-ink-dim" />
           </div>
-          <p className="mt-2 text-2xl font-extrabold text-sky-300">
+          <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
             {analytics.repeatBuyerRatePct}%
           </p>
-          <p className="mt-1 text-xs text-slate-400">
+          <p className="mt-1 text-xs tabular-nums text-ink-dim">
             {analytics.repeatBuyers} of {analytics.totalBuyers} buyers returned
           </p>
         </div>
       </div>
 
       {/* Hourly Peak Traffic Recharts Bar Chart */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-6 shadow-xl">
+      <div className="rounded-2xl border border-line bg-surface p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
-            <BarChart3 className="h-5 w-5 text-indigo-400" />
+            <BarChart3 className="h-5 w-5 text-ink-muted" />
             <div>
-              <h3 className="text-base font-bold text-white">
+              <h3 className="text-base font-semibold text-ink">
                 Hourly Peak Traffic
               </h3>
               {peak && (
-                <p className="flex flex-wrap items-center gap-1 text-xs text-slate-400">
-                  <Clock className="h-3 w-3 text-amber-400" />
+                <p className="flex flex-wrap items-center gap-1 text-xs tabular-nums text-ink-muted">
+                  <Clock className="h-3 w-3 text-ink-dim" />
                   Peak hour:{' '}
-                  <strong className="text-white">
+                  <strong className="font-semibold text-ink">
                     {peak.hourLabel} {EVENT_TIME_ZONE_LABEL}
                   </strong>{' '}
                   ({peak.orders} {peak.orders === 1 ? 'order' : 'orders'} &middot;{' '}
@@ -145,26 +145,20 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
             </div>
           </div>
 
-          <div className="inline-flex rounded-xl border border-slate-700 bg-slate-950 p-0.5 text-xs">
+          <div className="tm-seg" role="group" aria-label="Chart metric">
             <button
               type="button"
               onClick={() => setChartMetric('salesIdr')}
-              className={`rounded-lg px-3 py-1 font-semibold transition ${
-                chartMetric === 'salesIdr'
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-400 hover:text-white'
-              }`}
+              aria-pressed={chartMetric === 'salesIdr'}
+              className={`tm-seg-btn min-h-[28px] px-3 ${chartMetric === 'salesIdr' ? 'tm-seg-btn-active' : ''}`}
             >
               Sales (IDR)
             </button>
             <button
               type="button"
               onClick={() => setChartMetric('orders')}
-              className={`rounded-lg px-3 py-1 font-semibold transition ${
-                chartMetric === 'orders'
-                  ? 'bg-indigo-600 text-white'
-                  : 'text-slate-400 hover:text-white'
-              }`}
+              aria-pressed={chartMetric === 'orders'}
+              className={`tm-seg-btn min-h-[28px] px-3 ${chartMetric === 'orders' ? 'tm-seg-btn-active' : ''}`}
             >
               Order Count
             </button>
@@ -173,7 +167,7 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
 
         <div className="mt-6 h-72 w-full">
           {analytics.hourlySeries.length === 0 ? (
-            <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-slate-800 text-xs text-slate-500">
+            <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-line text-xs text-ink-dim">
               Complete your first booth transaction to plot hourly traffic.
             </div>
           ) : (
@@ -182,17 +176,17 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                 data={analytics.hourlySeries}
                 margin={{ top: 10, right: 12, left: 8, bottom: 4 }}
               >
-                <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" vertical={false} />
+                <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
                 <XAxis
                   dataKey="hourLabel"
-                  stroke="#94a3b8"
+                  stroke="#64748B"
                   fontSize={12}
                   tickLine={false}
-                  axisLine={{ stroke: '#334155' }}
+                  axisLine={{ stroke: '#262F42' }}
                   interval={0}
                 />
                 <YAxis
-                  stroke="#94a3b8"
+                  stroke="#64748B"
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
@@ -204,14 +198,17 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                   }
                 />
                 <Tooltip
-                  cursor={{ fill: 'rgba(148, 163, 184, 0.08)' }}
+                  cursor={{ fill: 'rgba(255, 255, 255, 0.04)' }}
                   contentStyle={{
-                    backgroundColor: '#0f172a',
-                    borderColor: '#334155',
+                    backgroundColor: '#222B3E',
+                    borderColor: '#384560',
                     borderRadius: '0.75rem',
                     fontSize: '12px',
-                    color: '#f8fafc',
+                    color: '#F1F5F9',
+                    fontVariantNumeric: 'tabular-nums',
                   }}
+                  labelStyle={{ color: '#94A3B8' }}
+                  itemStyle={{ color: '#F1F5F9' }}
                   labelFormatter={(label: unknown) => {
                     const startLabel = String(label ?? '');
                     return `${startLabel}–${startLabel.slice(0, 2)}:59 ${EVENT_TIME_ZONE_LABEL}`;
@@ -225,40 +222,40 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                 />
                 <Bar
                   dataKey={chartMetric}
-                  fill={chartMetric === 'salesIdr' ? '#10b981' : '#6366f1'}
-                  radius={[8, 8, 0, 0]}
+                  fill={chartMetric === 'salesIdr' ? '#22C55E' : '#6366F1'}
+                  radius={[6, 6, 0, 0]}
                   maxBarSize={56}
                 />
               </BarChart>
             </ResponsiveContainer>
           )}
         </div>
-        <p className="mt-2 text-[11px] text-slate-500">
+        <p className="mt-2 text-[11px] text-ink-dim">
           Hours shown in event time ({EVENT_TIME_ZONE_LABEL}). Voided orders are excluded.
         </p>
       </div>
 
       {/* Top-Selling Items (transaction_items of completed sales) */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-6 shadow-xl">
+      <div className="rounded-2xl border border-line bg-surface p-6">
         <div className="flex items-center gap-2">
-          <Crown className="h-5 w-5 text-amber-400" />
+          <Crown className="h-5 w-5 text-ink-muted" />
           <div>
-            <h3 className="text-base font-bold text-white">Top-Selling Items</h3>
-            <p className="text-xs text-slate-400">
+            <h3 className="text-base font-semibold text-ink">Top-Selling Items</h3>
+            <p className="text-xs text-ink-muted">
               From itemized receipts of completed sales (voided orders excluded).
             </p>
           </div>
         </div>
 
         {analytics.topItems.length === 0 ? (
-          <p className="mt-4 rounded-xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-500">
+          <p className="mt-4 rounded-xl border border-dashed border-line p-6 text-center text-xs text-ink-dim">
             No items sold yet.
           </p>
         ) : (
           <div className="mt-4 overflow-x-auto">
-            <table className="w-full text-left text-xs">
+            <table className="w-full text-left text-xs tabular-nums">
               <thead>
-                <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                <tr className="border-b border-line text-[11px] uppercase tracking-wider text-ink-dim">
                   <th className="py-2 pr-3">#</th>
                   <th className="py-2 pr-3">Item</th>
                   <th className="py-2 pr-3 text-right">Qty Sold</th>
@@ -267,34 +264,34 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                   <th className="py-2 text-right">Share</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-800/70">
+              <tbody className="divide-y divide-line/70">
                 {analytics.topItems.map((item, index) => (
                   <tr key={item.key}>
-                    <td className="py-2 pr-3 font-mono text-slate-500">{index + 1}</td>
+                    <td className="py-2 pr-3 text-ink-dim">{index + 1}</td>
                     <td className="py-2 pr-3">
-                      <span className="font-semibold text-white">{item.name}</span>
+                      <span className="font-semibold text-ink">{item.name}</span>
                       {item.isCustom && (
-                        <span className="ml-1.5 rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                        <span className="ml-1.5 rounded border border-line bg-raised px-1.5 py-0.5 text-[10px] text-ink-muted">
                           keypad
                         </span>
                       )}
                     </td>
-                    <td className="py-2 pr-3 text-right font-mono font-bold text-white">
+                    <td className="py-2 pr-3 text-right font-semibold text-ink">
                       {item.quantity}
                     </td>
-                    <td className="py-2 pr-3 text-right font-mono text-slate-300">{item.orders}</td>
-                    <td className="py-2 pr-3 text-right font-mono font-bold text-emerald-300">
+                    <td className="py-2 pr-3 text-right text-ink-muted">{item.orders}</td>
+                    <td className="py-2 pr-3 text-right font-semibold text-ink">
                       {formatIdr(item.revenueIdr)}
                     </td>
                     <td className="py-2 text-right">
                       <div className="ml-auto flex w-24 items-center justify-end gap-2">
-                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-800">
+                        <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-recess">
                           <div
-                            className="h-full rounded-full bg-emerald-500"
+                            className="h-full rounded-full bg-brand"
                             style={{ width: `${item.revenueSharePct}%` }}
                           />
                         </div>
-                        <span className="w-8 font-mono text-slate-400">{item.revenueSharePct}%</span>
+                        <span className="w-8 text-ink-dim">{item.revenueSharePct}%</span>
                       </div>
                     </td>
                   </tr>

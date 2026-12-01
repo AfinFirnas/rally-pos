@@ -57,9 +57,9 @@ export const IdrInput: React.FC<IdrInputProps> = ({
 
   return (
     <div
-      className={`flex items-center rounded-lg border border-slate-700 bg-slate-900 focus-within:border-indigo-500 ${className}`}
+      className={`flex items-center rounded-lg border border-line bg-canvas transition focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/30 ${className}`}
     >
-      <span className="select-none pl-2.5 font-mono text-xs text-slate-500">Rp</span>
+      <span className="select-none pl-2.5 text-xs text-ink-dim">Rp</span>
       <input
         {...inputProps}
         ref={inputRef}
@@ -73,7 +73,7 @@ export const IdrInput: React.FC<IdrInputProps> = ({
           digitsAfterCaret.current = text.slice(caret).replace(/\D/g, '').length;
           onValueChange(parseGroupedIdr(text));
         }}
-        className={`min-w-0 flex-1 bg-transparent px-1.5 py-2 font-mono text-xs text-white placeholder-slate-500 focus:outline-none ${inputClassName}`}
+        className={`min-w-0 flex-1 bg-transparent px-1.5 py-2 text-xs tabular-nums text-ink placeholder-ink-dim focus:outline-none ${inputClassName}`}
       />
     </div>
   );

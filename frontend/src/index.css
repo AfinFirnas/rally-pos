@@ -3,16 +3,55 @@
 @tailwind utilities;
 
 @layer base {
+  /*
+   * Tokyo Midnight (70-20-10). Channels are space-separated RGB so Tailwind's
+   * `<alpha-value>` works; see tailwind.config.js for the class names.
+   */
   :root {
     /* Native form controls and scrollbars render in their dark variants. */
     color-scheme: dark;
+
+    /* 70% canvas */
+    --tm-canvas: 11 14 20; /* #0B0E14 page background */
+    --tm-recess: 15 19 28; /* #0F131C recessed inputs / tracks */
+
+    /* 20% elevated surfaces & neutral chrome */
+    --tm-surface: 20 25 36; /* #141924 L1 cards / tiles */
+    --tm-raised: 30 37 54; /* #1E2536 L2 raised controls / active pills / hover */
+    --tm-overlay: 34 43 62; /* #222B3E L3 modals / popovers */
+    --tm-line: 38 47 66; /* #262F42 1px hairline */
+    --tm-line-strong: 56 69 96; /* #384560 hover / strong border */
+    --tm-ink: 241 245 249; /* #F1F5F9 primary text */
+    --tm-ink-muted: 148 163 184; /* #94A3B8 muted text */
+    --tm-ink-dim: 100 116 139; /* #64748B dimmed metadata */
+    --tm-idle: 26 32 46; /* #1A202E disabled primary CTA fill */
+
+    /* 10% single brand accent + locked semantic signals */
+    --tm-brand: 99 102 241; /* #6366F1 electric indigo */
+    --tm-brand-hover: 129 140 248; /* #818CF8 */
+    --tm-money: 34 197 94; /* #22C55E money / live */
+    --tm-gold: 245 158 11; /* #F59E0B gamification only */
+    --tm-danger: 239 68 68; /* #EF4444 void / validation */
   }
 
   html,
   body {
-    background-color: #020617;
-    color: #f8fafc;
+    background-color: rgb(var(--tm-canvas));
+    color: rgb(var(--tm-ink));
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-weight: 600;
+  }
+
+  /* Keyboard focus always uses the brand ring. */
+  :focus-visible {
+    outline: 2px solid rgb(var(--tm-brand));
+    outline-offset: 2px;
   }
 
   /*
@@ -29,11 +68,11 @@
     background: transparent;
   }
   ::-webkit-scrollbar-thumb {
-    background-color: rgba(148, 163, 184, 0.25);
+    background-color: rgb(var(--tm-line-strong) / 0.6);
     border-radius: 9999px;
   }
   ::-webkit-scrollbar-thumb:hover {
-    background-color: rgba(148, 163, 184, 0.48);
+    background-color: rgb(var(--tm-line-strong));
   }
   ::-webkit-scrollbar-button {
     display: none;
@@ -45,8 +84,45 @@
   @supports (-moz-appearance: none) {
     * {
       scrollbar-width: thin;
-      scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+      scrollbar-color: rgb(var(--tm-line-strong) / 0.6) transparent;
     }
+  }
+}
+
+@layer components {
+  /* Segmented control (20% neutral tier): #0F131C track, #1E2536 active pill. */
+  .tm-seg {
+    @apply inline-flex items-center gap-0.5 rounded-xl border border-line bg-recess p-0.5;
+  }
+  .tm-seg-btn {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent px-2.5 text-xs font-semibold text-ink-muted transition hover:text-ink;
+  }
+  .tm-seg-btn-active {
+    @apply border-line bg-raised text-ink shadow-sm;
+  }
+
+  /* Buttons */
+  .tm-btn-primary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand font-semibold text-white transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-idle disabled:text-ink-dim;
+  }
+  .tm-btn-secondary {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-raised font-semibold text-ink transition hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-50;
+  }
+  .tm-btn-ghost {
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-transparent font-semibold text-ink transition hover:border-line-strong hover:bg-raised;
+  }
+
+  /* Recessed input with brand focus ring */
+  .tm-input {
+    @apply rounded-xl border border-line bg-canvas text-ink placeholder-ink-dim transition focus:border-brand focus:outline-none focus:ring-2 focus:ring-brand/30;
+  }
+
+  /* Underline tab (Event Hub sub-nav) */
+  .tm-tab {
+    @apply relative inline-flex h-12 shrink-0 items-center gap-1.5 whitespace-nowrap px-3 text-xs font-semibold text-ink-muted transition hover:text-ink;
+  }
+  .tm-tab-active {
+    @apply text-ink after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-brand after:content-[''];
   }
 }
 

@@ -271,12 +271,12 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       {/* Left: Booth Info & 1:1 Stamp Badge */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 lg:col-span-6">
+      <section className="rounded-2xl border border-line bg-surface p-6 lg:col-span-6">
         <div className="flex items-center gap-2.5">
-          <Store className="h-5 w-5 text-emerald-400" />
+          <Store className="h-5 w-5 text-ink-muted" />
           <div>
-            <h2 className="text-lg font-bold text-white">Booth Profile &amp; 1:1 Stamp</h2>
-            <p className="text-xs text-slate-400">
+            <h2 className="text-lg font-semibold text-ink">Booth Profile &amp; 1:1 Stamp</h2>
+            <p className="text-xs text-ink-muted">
               Buyers spending &ge; {formatIdr(event.min_stamp_spend_idr)} unlock your square stamp
               artwork. Brand name, description, stamp &amp; menu are shared across all your
               events; the booth number applies to {event.name} only.
@@ -285,12 +285,12 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
         </div>
 
         {profileError && (
-          <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs text-rose-200">
+          <div className="mt-4 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2 text-xs text-ink">
             {profileError}
           </div>
         )}
         {profileNotice && (
-          <div className="mt-4 rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-3.5 py-2 text-xs text-emerald-200">
+          <div className="mt-4 rounded-xl border border-money/40 bg-money/10 px-3.5 py-2 text-xs text-ink">
             {profileNotice}
           </div>
         )}
@@ -300,7 +300,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
             <div className="sm:col-span-2">
               <label
                 htmlFor="setup-booth-name"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
               >
                 Brand Name
               </label>
@@ -310,14 +310,14 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                 required
                 value={boothName}
                 onChange={(e) => setBoothName(e.target.value)}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+                className="tm-input w-full px-3.5 py-2 text-sm"
               />
             </div>
 
             <div>
               <label
                 htmlFor="setup-booth-num"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300"
+                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
               >
                 Booth No.
               </label>
@@ -327,7 +327,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                 required
                 value={boothNumber}
                 onChange={(e) => setBoothNumber(e.target.value.toUpperCase())}
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm uppercase text-white focus:border-emerald-500 focus:outline-none"
+                className="tm-input w-full px-3.5 py-2 font-mono text-sm uppercase"
               />
             </div>
           </div>
@@ -335,7 +335,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
           <div>
             <label
               htmlFor="setup-booth-desc"
-              className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300"
+              className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
             >
               Description
             </label>
@@ -345,33 +345,33 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               placeholder="What merch or commissions does your booth offer?"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+              className="tm-input w-full px-3.5 py-2 text-sm"
             />
           </div>
 
           {/* 1:1 Square Stamp Artwork Cropper & Presets */}
-          <div className="rounded-xl border border-slate-800 bg-slate-950/70 p-4">
+          <div className="rounded-xl border border-line bg-recess p-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-4">
-                <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-2xl border-2 border-emerald-400/70 bg-slate-900 shadow-lg">
+                <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-2xl border border-line-strong bg-surface">
                   <img
                     src={stampImageUrl}
                     alt="1:1 Stamp Preview"
                     className="h-full w-full object-cover"
                   />
-                  <span className="absolute bottom-1 right-1 rounded bg-slate-950/80 px-1.5 py-0.5 text-[9px] font-bold text-emerald-300">
+                  <span className="absolute bottom-1 right-1 rounded bg-canvas/80 px-1.5 py-0.5 text-[9px] font-semibold text-ink-muted">
                     1:1
                   </span>
                 </div>
                 <div className="space-y-2">
-                  <p className="text-xs font-semibold text-white">
+                  <p className="text-xs font-semibold text-ink">
                     Custom 1:1 Stamp Mascot Artwork
                   </p>
-                  <p className="text-[11px] text-slate-400">
+                  <p className="text-[11px] text-ink-muted">
                     Any uploaded photo is auto-cropped to a 256&times;256 square stamp badge.
                   </p>
-                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-700">
-                    <ImagePlus className="h-3.5 w-3.5 text-emerald-400" />
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-raised px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-line-strong">
+                    <ImagePlus className="h-3.5 w-3.5 text-ink-muted" />
                     <span>Upload Image</span>
                     <input
                       type="file"
@@ -384,8 +384,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
               </div>
             </div>
 
-            <div className="mt-4 border-t border-slate-800 pt-3">
-              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+            <div className="mt-4 border-t border-line pt-3">
+              <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-dim">
                 Or Pick a Fallback Preset Mascot
               </p>
               <div className="grid grid-cols-6 gap-2">
@@ -398,8 +398,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                       onClick={() => setStampImageUrl(preset.url)}
                       className={`group overflow-hidden rounded-xl border p-0.5 transition ${
                         selected
-                          ? 'border-emerald-400 ring-2 ring-emerald-400/40'
-                          : 'border-slate-800 opacity-75 hover:opacity-100'
+                          ? 'border-brand ring-2 ring-brand/30'
+                          : 'border-line opacity-75 hover:opacity-100'
                       }`}
                       title={preset.label}
                     >
@@ -418,7 +418,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
           <button
             type="submit"
             disabled={savingProfile}
-            className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-emerald-500 disabled:opacity-60"
+            className="tm-btn-primary w-full gap-2 px-4 py-2.5 text-sm"
           >
             <Save className="h-4 w-4" />
             <span>{savingProfile ? 'Saving...' : 'Save Booth Settings'}</span>
@@ -429,25 +429,25 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       </section>
 
       {/* Right: Quick-Tap Merchandise Items CRUD */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 lg:col-span-6">
+      <section className="rounded-2xl border border-line bg-surface p-6 lg:col-span-6">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <Tag className="h-5 w-5 text-indigo-400" />
+            <Tag className="h-5 w-5 text-ink-muted" />
             <div>
-              <h2 className="text-lg font-bold text-white">Quick-Tap POS Catalog</h2>
-              <p className="text-xs text-slate-400">
+              <h2 className="text-lg font-semibold text-ink">Quick-Tap POS Catalog</h2>
+              <p className="text-xs text-ink-muted">
                 1-tap merchandise buttons for your brand, reused at every event. Price edits
                 never change past receipts.
               </p>
             </div>
           </div>
-          <span className="rounded-full bg-slate-800 px-2.5 py-0.5 text-xs font-semibold text-slate-300">
+          <span className="shrink-0 rounded-full border border-line bg-raised px-2.5 py-0.5 text-xs font-semibold tabular-nums text-ink-muted">
             {boothItems.length} items
           </span>
         </div>
 
         {itemError && (
-          <div className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs text-rose-200">
+          <div className="mt-4 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2 text-xs text-ink">
             {itemError}
           </div>
         )}
@@ -455,14 +455,14 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
         {/* Add Item Form */}
         <form
           onSubmit={handleAddItem}
-          className="mt-5 grid gap-2 rounded-xl border border-slate-800 bg-slate-950/70 p-3 sm:grid-cols-12"
+          className="mt-5 grid gap-2 rounded-xl border border-line bg-recess p-3 sm:grid-cols-12"
         >
           <input
             type="text"
             value={newItemName}
             onChange={(e) => setNewItemName(e.target.value)}
             placeholder="Item name (e.g. Sticker Pack)"
-            className="sm:col-span-6 rounded-lg border border-slate-700 bg-slate-900 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+            className="tm-input sm:col-span-6 rounded-lg px-3 py-2 text-xs"
           />
           <IdrInput
             aria-label="Item price"
@@ -474,7 +474,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
           <button
             type="submit"
             disabled={itemBusy}
-            className="sm:col-span-2 inline-flex items-center justify-center gap-1 rounded-lg bg-indigo-600 px-3 py-2 text-xs font-bold text-white hover:bg-indigo-500 disabled:opacity-60"
+            className="tm-btn-primary sm:col-span-2 gap-1 rounded-lg px-3 py-2 text-xs"
           >
             <Plus className="h-3.5 w-3.5" />
             Add
@@ -484,8 +484,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
         {/* Catalog List */}
         <div className="mt-4 space-y-2">
           {boothItems.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-slate-800 py-8 text-center text-xs text-slate-400">
-              <Sparkles className="mx-auto mb-2 h-5 w-5 text-slate-500" />
+            <div className="rounded-xl border border-dashed border-line py-8 text-center text-xs text-ink-muted">
+              <Sparkles className="mx-auto mb-2 h-5 w-5 text-ink-dim" />
               Add your first quick-tap item above for faster checkout queues!
             </div>
           ) : (
@@ -496,8 +496,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                   key={item.id}
                   className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 transition ${
                     item.is_active
-                      ? 'border-slate-800 bg-slate-950/60'
-                      : 'border-slate-800/60 bg-slate-950/30 opacity-60'
+                      ? 'border-line bg-recess'
+                      : 'border-dashed border-line-strong bg-canvas'
                   }`}
                 >
                   {isEditing ? (
@@ -506,7 +506,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                         type="text"
                         value={editItemName}
                         onChange={(e) => setEditItemName(e.target.value)}
-                        className="flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                        className="tm-input flex-1 rounded-lg px-2.5 py-1.5 text-xs"
                       />
                       <IdrInput
                         aria-label="Edit item price"
@@ -518,7 +518,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleSaveEditItem(item.id)}
-                        className="rounded-lg bg-emerald-600 p-1.5 text-white hover:bg-emerald-500"
+                        className="rounded-lg bg-brand p-1.5 text-white hover:bg-brand-hover"
                         aria-label="Save item edit"
                       >
                         <Check className="h-3.5 w-3.5" />
@@ -526,7 +526,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => setEditingItemId(null)}
-                        className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:text-white"
+                        className="rounded-lg border border-line bg-raised p-1.5 text-ink-muted hover:text-ink"
                         aria-label="Cancel item edit"
                       >
                         <X className="h-3.5 w-3.5" />
@@ -535,10 +535,10 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                   ) : (
                     <>
                       <div>
-                        <p className="text-sm font-semibold text-white">
+                        <p className={`text-sm font-semibold ${item.is_active ? 'text-ink' : 'text-ink-muted line-through decoration-ink-dim'}`}>
                           {item.item_name}
                         </p>
-                        <p className="font-mono text-xs font-bold text-emerald-300">
+                        <p className="text-xs font-medium tabular-nums text-ink-muted">
                           {formatIdr(item.price_idr)}
                         </p>
                       </div>
@@ -547,18 +547,23 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => void handleToggleItemActive(item)}
-                          className={`rounded-lg px-2 py-1 text-[11px] font-semibold ${
+                          title={item.is_active ? 'Shown on the POS. Tap to hide.' : 'Hidden from the POS. Tap to show.'}
+                          className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium transition ${
                             item.is_active
-                              ? 'bg-emerald-500/15 text-emerald-300'
-                              : 'bg-slate-800 text-slate-400'
+                              ? 'text-ink-dim hover:bg-raised hover:text-ink-muted'
+                              : 'border border-line-strong bg-raised text-ink hover:border-ink-dim'
                           }`}
                         >
+                          <span
+                            aria-hidden="true"
+                            className={`h-1.5 w-1.5 rounded-full ${item.is_active ? 'bg-ink-dim' : 'bg-transparent ring-1 ring-ink-muted'}`}
+                          />
                           {item.is_active ? 'Active' : 'Hidden'}
                         </button>
                         <button
                           type="button"
                           onClick={() => startEditingItem(item)}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                          className="rounded-lg p-1.5 text-ink-dim hover:bg-raised hover:text-ink"
                           aria-label={`Edit ${item.item_name}`}
                         >
                           <Pencil className="h-3.5 w-3.5" />
@@ -566,7 +571,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                         <button
                           type="button"
                           onClick={() => void handleDeleteItem(item.id)}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+                          className="rounded-lg p-1.5 text-ink-dim hover:bg-danger/10 hover:text-danger"
                           aria-label={`Delete ${item.item_name}`}
                         >
                           <Trash2 className="h-3.5 w-3.5" />

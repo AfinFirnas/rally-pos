@@ -29,19 +29,34 @@ function detectIosSafari(): boolean {
   return isIos && isSafari;
 }
 
+// The browser fires beforeinstallprompt once, usually before anyone is signed
+// in. Capture it at module load so components mounted later (the account menu
+// after sign-in) can still offer the native install prompt.
+let capturedPrompt: BeforeInstallPromptEvent | null = null;
+const promptListeners = new Set<(e: BeforeInstallPromptEvent | null) => void>();
+function setCapturedPrompt(e: BeforeInstallPromptEvent | null) {
+  capturedPrompt = e;
+  promptListeners.forEach((fn) => fn(e));
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('beforeinstallprompt', (e) => {
+    e.preventDefault();
+    setCapturedPrompt(e as BeforeInstallPromptEvent);
+  });
+  window.addEventListener('appinstalled', () => setCapturedPrompt(null));
+}
+
 export function usePwaInstall() {
   const [deferredPrompt, setDeferredPrompt] =
-    useState<BeforeInstallPromptEvent | null>(null);
+    useState<BeforeInstallPromptEvent | null>(() => capturedPrompt);
   const [isInstalled, setIsInstalled] = useState<boolean>(() =>
     detectStandaloneMode()
   );
   const [isIosSafari] = useState<boolean>(() => detectIosSafari());
 
   useEffect(() => {
-    const handleBeforeInstall = (e: Event) => {
-      e.preventDefault();
-      setDeferredPrompt(e as BeforeInstallPromptEvent);
-    };
+    promptListeners.add(setDeferredPrompt);
+    setDeferredPrompt(capturedPrompt);
 
     const handleAppInstalled = () => {
       setIsInstalled(true);
@@ -56,12 +71,11 @@ export function usePwaInstall() {
       }
     };
 
-    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
     window.addEventListener('appinstalled', handleAppInstalled);
     mediaQuery.addEventListener('change', handleDisplayChange);
 
     return () => {
-      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+      promptListeners.delete(setDeferredPrompt);
       window.removeEventListener('appinstalled', handleAppInstalled);
       mediaQuery.removeEventListener('change', handleDisplayChange);
     };
@@ -76,7 +90,8 @@ export function usePwaInstall() {
     if (choice.outcome === 'accepted') {
       setIsInstalled(true);
     }
-    setDeferredPrompt(null);
+    // A prompt event can only be used once.
+    setCapturedPrompt(null);
     return choice.outcome;
   };
 

@@ -54,15 +54,15 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({ tenantId }
   };
 
   return (
-    <div className="mt-5 space-y-2 rounded-xl border border-sky-500/30 bg-slate-950/60 p-3">
+    <div className="mt-5 space-y-2 rounded-xl border border-line bg-recess p-3">
       <div className="flex items-center justify-between gap-2">
-        <p className="flex items-center gap-1.5 text-xs font-bold text-sky-200">
+        <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
           <QrCode className="h-3.5 w-3.5" />
           QRIS Payment Image
         </p>
-        <span className="text-[10px] text-slate-500">Saved on this device</span>
+        <span className="text-[10px] text-ink-dim">Saved on this device</span>
       </div>
-      <p className="text-[11px] text-slate-400">
+      <p className="text-[11px] text-ink-muted">
         Shown to buyers in the POS &ldquo;Awaiting QRIS Payment&rdquo; step.
       </p>
 
@@ -76,7 +76,7 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({ tenantId }
           <button
             type="button"
             onClick={() => store(null)}
-            className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-800"
+            className="inline-flex items-center gap-1 rounded-lg border border-line px-2.5 py-1.5 text-[11px] font-semibold text-ink-muted hover:border-danger/40 hover:text-danger"
           >
             <Trash2 className="h-3 w-3" />
             Remove
@@ -84,7 +84,7 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({ tenantId }
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-sky-200 hover:bg-sky-500/20">
+          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-[11px] font-semibold text-ink hover:border-line-strong">
             <Upload className="h-3 w-3" />
             Upload image
             <input type="file" accept="image/*" onChange={handleUpload} className="hidden" />
@@ -95,19 +95,19 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({ tenantId }
             onChange={(e) => setLinkInput(e.target.value)}
             placeholder="or paste https:// link"
             aria-label="QRIS image link"
-            className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900 px-2.5 py-1.5 text-[11px] text-white placeholder-slate-500"
+            className="tm-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-[11px]"
           />
           <button
             type="button"
             disabled={!linkInput.trim()}
             onClick={() => store(linkInput)}
-            className="rounded-lg bg-sky-600 px-2.5 py-1.5 text-[11px] font-bold text-white hover:bg-sky-500 disabled:opacity-40"
+            className="rounded-lg bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-hover disabled:opacity-40"
           >
             Save
           </button>
         </div>
       )}
-      {error && <p className="text-[11px] font-medium text-rose-300">{error}</p>}
+      {error && <p className="text-[11px] font-medium text-danger">{error}</p>}
     </div>
   );
 };

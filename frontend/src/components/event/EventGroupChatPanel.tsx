@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ChevronDown,
   Filter,
   MapPin,
   Megaphone,
@@ -71,6 +72,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   const [characterFilter, setCharacterFilter] = useState('');
   const [locationFilter, setLocationFilter] = useState('ALL');
   const [activityFilter, setActivityFilter] = useState('ALL');
+  const [pinnedExpanded, setPinnedExpanded] = useState(false);
   const [postingError, setPostingError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -176,6 +178,16 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     locationFilter,
     activityFilter,
   ]);
+
+  // Pinned announcements collapse into one banner strip above the feed.
+  const pinnedAnnouncements = useMemo(
+    () => eventMessages.filter((m) => m.message_type === 'admin_announcement' && m.is_pinned),
+    [eventMessages]
+  );
+  const feedMessages = useMemo(
+    () => eventMessages.filter((m) => !(m.message_type === 'admin_announcement' && m.is_pinned)),
+    [eventMessages]
+  );
 
   // Meetup (looking_for) posts for this event, regardless of filters.
   const meetupPostCount = useMemo(
@@ -289,36 +301,79 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     }));
   };
 
+  const renderAnnouncementBody = (msg: EventChatMessage) => {
+    const isInterested = currentUser ? msg.interested_user_ids.includes(currentUser.id) : false;
+    return (
+      <>
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className="flex items-center gap-2 font-semibold text-ink">
+            <Megaphone className="h-3.5 w-3.5 text-gold" />
+            <span>Official Announcement</span>
+            {msg.is_pinned && (
+              <span className="inline-flex items-center gap-0.5 font-medium text-ink-dim">
+                &middot; <Pin className="h-3 w-3" /> Pinned
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] text-ink-dim tabular-nums">
+            {msg.sender_username} &middot;{' '}
+            {new Date(msg.created_at).toLocaleTimeString('id-ID', {
+              hour: '2-digit',
+              minute: '2-digit',
+            })}
+          </span>
+        </div>
+
+        <p className="mt-2 text-sm leading-relaxed text-ink">{msg.announcement_text}</p>
+
+        <div className="mt-2.5 flex items-center justify-end">
+          <button
+            type="button"
+            disabled={!canPostToEvent}
+            onClick={() => void handleToggleInterested(msg)}
+            aria-pressed={isInterested}
+            className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold tabular-nums transition disabled:opacity-50 ${
+              isInterested
+                ? 'border-brand/60 bg-brand/15 text-ink'
+                : 'border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink'
+            }`}
+          >
+            <UserCheck className="h-3.5 w-3.5" />
+            <span>
+              {isInterested ? 'Interested ✓' : "I'm Interested"} ({msg.interested_user_ids.length})
+            </span>
+          </button>
+        </div>
+      </>
+    );
+  };
+
   return (
     <div className="grid gap-5 lg:grid-cols-12">
       {/* Left 5 Cols: Cosplay & Meetup Finder */}
       <div className="lg:col-span-5">
-        <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5 shadow-xl">
+        <div className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <MessageSquare className="h-5 w-5 text-sky-400" />
-              <h2 className="text-base font-bold text-white">
+              <MessageSquare className="h-5 w-5 text-ink-muted" />
+              <h2 className="text-base font-semibold text-ink">
                 Cosplay &amp; Meetup Finder
               </h2>
             </div>
-            <span className="text-xs font-semibold text-emerald-300">
+            <span className="text-xs font-medium text-ink-dim">
               Verified Board
             </span>
           </div>
 
           {viewerIsOrganizer && (
-            <div className="mt-3 grid grid-cols-2 rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
+            <div className="tm-seg mt-3 grid w-full grid-cols-2">
               <button
                 type="button"
                 onClick={() => {
                   setComposerMode('announcement');
                   setPostingError(null);
                 }}
-                className={`min-h-[38px] rounded-lg py-1.5 font-semibold transition ${
-                  composerMode === 'announcement'
-                    ? 'bg-amber-500 text-slate-950'
-                    : 'text-slate-400 hover:text-white'
-                }`}
+                className={`tm-seg-btn min-h-[38px] py-1.5 ${composerMode === 'announcement' ? 'tm-seg-btn-active' : ''}`}
               >
                 Announcement
               </button>
@@ -328,11 +383,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                   setComposerMode('looking_for');
                   setPostingError(null);
                 }}
-                className={`min-h-[38px] rounded-lg py-1.5 font-semibold transition ${
-                  composerMode === 'looking_for'
-                    ? 'bg-sky-600 text-white'
-                    : 'text-slate-400 hover:text-white'
-                }`}
+                className={`tm-seg-btn min-h-[38px] py-1.5 ${composerMode === 'looking_for' ? 'tm-seg-btn-active' : ''}`}
               >
                 Meetup Request
               </button>
@@ -342,14 +393,14 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
           {postingError && (
             <div
               role="alert"
-              className="mt-3 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-xs font-medium text-rose-200"
+              className="mt-3 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs font-medium text-ink"
             >
               {postingError}
             </div>
           )}
 
           {!canPostToEvent ? (
-            <div className="mt-4 rounded-xl border border-slate-800 bg-slate-950/70 p-4 text-xs text-slate-400">
+            <div className="mt-4 rounded-xl border border-line bg-recess p-4 text-xs text-ink-muted">
               {isEventArchived
                 ? 'This event has ended. Meetup posts are read-only.'
                 : 'Check in with an Event Ticket Code to post or join meetups.'}
@@ -359,7 +410,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
               <div>
                 <label
                   htmlFor="admin-announcement-text"
-                  className="mb-1.5 block text-xs font-semibold text-amber-300"
+                  className="mb-1.5 block text-xs font-semibold text-ink-muted"
                 >
                   Official Organizer Announcement
                 </label>
@@ -372,16 +423,16 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                     if (postingError) setPostingError(null);
                   }}
                   placeholder="Share stage schedules, Gold Boost alerts, or closing reminders..."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
+                  className="tm-input w-full px-3.5 py-2.5 text-sm"
                 />
               </div>
 
-              <label className="flex min-h-[36px] items-center gap-2 text-xs text-slate-300">
+              <label className="flex min-h-[36px] items-center gap-2 text-xs text-ink-muted">
                 <input
                   type="checkbox"
                   checked={pinAnnouncement}
                   onChange={(e) => setPinAnnouncement(e.target.checked)}
-                  className="h-4 w-4 rounded border-slate-700 bg-slate-950 text-amber-500"
+                  className="h-4 w-4 rounded border-line bg-canvas accent-brand"
                 />
                 <span>Pin announcement to top of board</span>
               </label>
@@ -389,7 +440,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-amber-500 px-4 py-2.5 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+                className="tm-btn-primary min-h-[44px] w-full gap-2 px-4 py-2.5 text-xs"
               >
                 <Megaphone className="h-4 w-4" />
                 <span>{submitting ? 'Publishing...' : 'Publish Announcement'}</span>
@@ -397,7 +448,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
             </form>
           ) : (
             <form onSubmit={handlePostLookingFor} noValidate className="mt-4 space-y-4">
-              <p className="text-xs text-slate-400">
+              <p className="text-xs text-ink-muted">
                 Pick a character, venue spot, and activity to post a meetup card:
               </p>
 
@@ -405,7 +456,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
               <div>
                 <label
                   htmlFor="chat-character"
-                  className="mb-1.5 block text-xs font-semibold text-slate-200"
+                  className="mb-1.5 block text-xs font-semibold text-ink"
                 >
                   1. Cosplayer / Character
                 </label>
@@ -419,13 +470,13 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                       if (postingError) setPostingError(null);
                     }}
                     placeholder="Type a character or tap a tag..."
-                    className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-3.5 pr-11 text-sm text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                    className="tm-input min-h-[44px] w-full py-2 pl-3.5 pr-11 text-sm"
                   />
                   {targetCharacter && (
                     <button
                       type="button"
                       onClick={() => setTargetCharacter('')}
-                      className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                      className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-ink-dim transition hover:bg-raised hover:text-ink"
                       aria-label="Clear character"
                     >
                       <X className="h-4 w-4" />
@@ -445,8 +496,8 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                         aria-pressed={isSelected}
                         className={`min-h-[36px] rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
                           isSelected
-                            ? 'border-sky-400 bg-sky-500/25 text-sky-100'
-                            : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600'
+                            ? 'border-brand bg-brand/15 text-ink'
+                            : 'border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink'
                         }`}
                       >
                         {char}
@@ -460,7 +511,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
               <div>
                 <label
                   htmlFor="chat-location"
-                  className="mb-1.5 block text-xs font-semibold text-slate-200"
+                  className="mb-1.5 block text-xs font-semibold text-ink"
                 >
                   2. Location / Booth
                 </label>
@@ -468,7 +519,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                   id="chat-location"
                   value={effectiveLocation}
                   onChange={(e) => setTargetLocation(e.target.value)}
-                  className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white focus:border-sky-500 focus:outline-none"
+                  className="tm-input min-h-[44px] w-full px-3.5 py-2.5 text-sm"
                 >
                   {locationOptions.map((loc) => (
                     <option key={loc} value={loc}>
@@ -480,7 +531,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
               {/* 3. Activity */}
               <div>
-                <span className="mb-1.5 block text-xs font-semibold text-slate-200">
+                <span className="mb-1.5 block text-xs font-semibold text-ink">
                   3. Activity
                 </span>
                 <div className="flex flex-wrap gap-1.5">
@@ -489,10 +540,11 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                       key={act}
                       type="button"
                       onClick={() => setTargetActivity(act)}
+                      aria-pressed={targetActivity === act}
                       className={`min-h-[36px] rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
                         targetActivity === act
-                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                          : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-600'
+                          ? 'border-brand bg-brand/15 text-ink'
+                          : 'border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink'
                       }`}
                     >
                       {act}
@@ -502,22 +554,22 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
               </div>
 
               {/* Live Preview */}
-              <div className="rounded-xl border border-sky-500/30 bg-sky-500/10 p-3 text-xs text-sky-100">
-                <p className="text-[11px] font-semibold text-sky-300">Preview</p>
+              <div className="rounded-xl border border-line bg-recess p-3 text-xs text-ink-muted">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-dim">Preview</p>
                 <p className="mt-1 leading-relaxed">
                   &ldquo;Looking for{' '}
-                  <strong className="text-white">
+                  <strong className="font-semibold text-ink">
                     {targetCharacter.trim() || '[Character]'}
                   </strong>{' '}
-                  at <strong className="text-white">{effectiveLocation}</strong> for{' '}
-                  <strong className="text-white">{targetActivity}</strong>&rdquo;
+                  at <strong className="font-semibold text-ink">{effectiveLocation}</strong> for{' '}
+                  <strong className="font-semibold text-ink">{targetActivity}</strong>&rdquo;
                 </p>
               </div>
 
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-sky-600 px-4 py-2.5 text-xs font-bold text-white transition hover:bg-sky-500 disabled:opacity-60"
+                className="tm-btn-primary min-h-[44px] w-full gap-2 px-4 py-2.5 text-xs"
               >
                 <Send className="h-3.5 w-3.5" />
                 <span>{submitting ? 'Posting...' : 'Post Meetup Request'}</span>
@@ -529,12 +581,50 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
       {/* Right 7 Cols: Filterable Live Meetup Board */}
       <div className="space-y-4 lg:col-span-7">
+        {/* Pinned announcements: one compact strip so meetup cards stay above the fold */}
+        {pinnedAnnouncements.length > 0 && (
+          <section className="overflow-hidden rounded-xl border border-line border-l-[3px] border-l-gold bg-surface">
+            <button
+              type="button"
+              onClick={() => setPinnedExpanded((prev) => !prev)}
+              aria-expanded={pinnedExpanded}
+              aria-controls="pinned-announcements"
+              className="flex min-h-[44px] w-full items-center gap-2 px-3.5 py-2 text-left text-xs transition hover:bg-raised/60"
+            >
+              <Megaphone className="h-3.5 w-3.5 shrink-0 text-gold" />
+              <span className="shrink-0 font-semibold text-ink tabular-nums">
+                {pinnedAnnouncements.length} Pinned{' '}
+                {pinnedAnnouncements.length === 1 ? 'Announcement' : 'Announcements'}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-ink-dim">
+                {pinnedExpanded ? '' : pinnedAnnouncements[0].announcement_text}
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 font-medium text-ink-muted">
+                <span aria-hidden="true">&bull;</span>
+                {pinnedExpanded ? 'Collapse' : 'Expand'}
+                <ChevronDown
+                  className={`h-3.5 w-3.5 transition-transform ${pinnedExpanded ? 'rotate-180' : ''}`}
+                />
+              </span>
+            </button>
+            {pinnedExpanded && (
+              <div id="pinned-announcements" className="divide-y divide-line border-t border-line">
+                {pinnedAnnouncements.map((msg) => (
+                  <div key={msg.id} className="px-3.5 py-3">
+                    {renderAnnouncementBody(msg)}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
         {/* Filters Bar */}
         {showMeetupFilters && (
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4">
+          <div className="rounded-2xl border border-line bg-surface p-4">
             <div className="mb-2.5 flex items-center justify-between">
-              <span className="inline-flex items-center gap-1.5 text-xs font-bold text-slate-200">
-                <Filter className="h-3.5 w-3.5 text-sky-400" />
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ink">
+                <Filter className="h-3.5 w-3.5 text-ink-muted" />
                 Filter Meetups
               </span>
               {(characterFilter || locationFilter !== 'ALL' || activityFilter !== 'ALL') && (
@@ -545,7 +635,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                     setLocationFilter('ALL');
                     setActivityFilter('ALL');
                   }}
-                  className="text-xs font-semibold text-sky-400 hover:underline"
+                  className="text-xs font-semibold text-brand-hover hover:underline"
                 >
                   Reset
                 </button>
@@ -554,19 +644,19 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
             <div className="grid gap-2 sm:grid-cols-3">
               <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-dim" />
                 <input
                   type="text"
                   value={characterFilter}
                   onChange={(e) => setCharacterFilter(e.target.value)}
                   placeholder="Character..."
-                  className="min-h-[40px] w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-8 pr-8 text-xs text-white placeholder-slate-500 focus:border-sky-500 focus:outline-none"
+                  className="tm-input min-h-[40px] w-full py-2 pl-8 pr-8 text-xs"
                 />
                 {characterFilter && (
                   <button
                     type="button"
                     onClick={() => setCharacterFilter('')}
-                    className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-slate-400 hover:text-white"
+                    className="absolute right-1.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-md text-ink-dim hover:text-ink"
                     aria-label="Clear character filter"
                   >
                     <X className="h-3.5 w-3.5" />
@@ -577,7 +667,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
               <select
                 value={locationFilter}
                 onChange={(e) => setLocationFilter(e.target.value)}
-                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
+                className="tm-input min-h-[40px] px-3 py-2 text-xs"
               >
                 <option value="ALL">All Locations</option>
                 {locationOptions.map((loc) => (
@@ -590,7 +680,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
               <select
                 value={activityFilter}
                 onChange={(e) => setActivityFilter(e.target.value)}
-                className="min-h-[40px] rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white focus:border-sky-500 focus:outline-none"
+                className="tm-input min-h-[40px] px-3 py-2 text-xs"
               >
                 <option value="ALL">All Activities</option>
                 {ACTIVITY_TAGS.map((act) => (
@@ -605,70 +695,28 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
         {/* Feed Messages */}
         <div className="space-y-3">
-          {eventMessages.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 py-10 text-center text-xs text-slate-400">
+          {feedMessages.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-line py-10 text-center text-xs text-ink-muted">
               {isEventArchived && meetupPostCount === 0
                 ? 'No meetup posts were made during this event.'
                 : 'No matching meetup requests yet.'}
             </div>
           ) : (
-            eventMessages.map((msg) => {
-              const isAnnouncement = msg.message_type === 'admin_announcement';
-              const isInterested = currentUser
-                ? msg.interested_user_ids.includes(currentUser.id)
-                : false;
-
-              if (isAnnouncement) {
+            feedMessages.map((msg) => {
+              if (msg.message_type === 'admin_announcement') {
                 return (
                   <article
                     key={msg.id}
-                    className="rounded-2xl border border-amber-400/50 bg-gradient-to-r from-amber-950/60 via-slate-900 to-slate-900 p-4 shadow-lg"
+                    className="rounded-2xl border border-line border-l-[3px] border-l-gold bg-surface p-4"
                   >
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2 font-semibold text-amber-300">
-                        <Megaphone className="h-3.5 w-3.5" />
-                        <span>Official Announcement</span>
-                        {msg.is_pinned && (
-                          <span className="inline-flex items-center gap-0.5 text-amber-200">
-                            &middot; <Pin className="h-3 w-3" /> Pinned
-                          </span>
-                        )}
-                      </div>
-                      <span className="text-[11px] text-slate-400 tabular-nums">
-                        {msg.sender_username} &middot;{' '}
-                        {new Date(msg.created_at).toLocaleTimeString('id-ID', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
-                      </span>
-                    </div>
-
-                    <p className="mt-2.5 text-sm font-medium leading-relaxed text-amber-50">
-                      {msg.announcement_text}
-                    </p>
-
-                    <div className="mt-3 flex items-center justify-end">
-                      <button
-                        type="button"
-                        disabled={!canPostToEvent}
-                        onClick={() => void handleToggleInterested(msg)}
-                        className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
-                          isInterested
-                            ? 'border-amber-400 bg-amber-500/25 text-amber-200'
-                            : 'border-slate-700 bg-slate-950/80 text-slate-300 hover:border-amber-400/50'
-                        }`}
-                      >
-                        <UserCheck className="h-3.5 w-3.5" />
-                        <span>
-                          {isInterested ? 'Interested ✓' : "I'm Interested"} (
-                          {msg.interested_user_ids.length})
-                        </span>
-                      </button>
-                    </div>
+                    {renderAnnouncementBody(msg)}
                   </article>
                 );
               }
 
+              const isInterested = currentUser
+                ? msg.interested_user_ids.includes(currentUser.id)
+                : false;
               const roleLabel =
                 msg.sender_role === 'merchant'
                   ? 'Booth'
@@ -679,29 +727,19 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
               return (
                 <article
                   key={msg.id}
-                  className="rounded-2xl border border-slate-800 bg-slate-900/85 p-4 shadow-md transition hover:border-slate-700"
+                  className="rounded-2xl border border-line bg-surface p-4 transition hover:border-line-strong"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 text-xs">
-                      <span className="text-sm font-bold text-white">
+                      <span className="text-sm font-semibold text-ink">
                         {msg.sender_username}
                       </span>
-                      <span className="text-slate-500" aria-hidden="true">
+                      <span className="text-ink-dim" aria-hidden="true">
                         &middot;
                       </span>
-                      <span
-                        className={`font-semibold ${
-                          msg.sender_role === 'merchant'
-                            ? 'text-emerald-300'
-                            : msg.sender_role === 'organizer'
-                              ? 'text-amber-300'
-                              : 'text-indigo-300'
-                        }`}
-                      >
-                        {roleLabel}
-                      </span>
+                      <span className="font-medium text-ink-muted">{roleLabel}</span>
                     </div>
-                    <span className="text-[11px] text-slate-400 tabular-nums">
+                    <span className="text-[11px] text-ink-dim tabular-nums">
                       {new Date(msg.created_at).toLocaleTimeString('id-ID', {
                         hour: '2-digit',
                         minute: '2-digit',
@@ -709,26 +747,26 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                     </span>
                   </div>
 
-                  <p className="mt-2.5 text-sm leading-relaxed text-slate-200">
+                  <p className="mt-2.5 text-sm leading-relaxed text-ink-muted">
                     Looking for{' '}
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-sky-500/15 px-2 py-0.5 font-bold text-sky-300">
-                      <Sparkles className="h-3 w-3" />
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2 py-0.5 font-semibold text-ink">
+                      <Sparkles className="h-3 w-3 text-ink-muted" />
                       {msg.target_character}
                     </span>{' '}
                     at{' '}
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/15 px-2 py-0.5 font-semibold text-indigo-200">
-                      <MapPin className="h-3 w-3" />
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2 py-0.5 font-medium text-ink">
+                      <MapPin className="h-3 w-3 text-ink-muted" />
                       {msg.target_location}
                     </span>{' '}
                     for{' '}
-                    <span className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/15 px-2 py-0.5 font-semibold text-emerald-300">
-                      <Tag className="h-3 w-3" />
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-line bg-raised px-2 py-0.5 font-medium text-ink">
+                      <Tag className="h-3 w-3 text-ink-muted" />
                       {msg.target_activity}
                     </span>
                   </p>
 
-                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-800/80 pt-2.5">
-                    <span className="inline-flex items-center gap-1 text-xs text-slate-400 tabular-nums">
+                  <div className="mt-3 flex items-center justify-between gap-2 border-t border-line pt-2.5">
+                    <span className="inline-flex items-center gap-1 text-xs text-ink-dim tabular-nums">
                       <Users className="h-3.5 w-3.5" />
                       {msg.interested_user_ids.length} interested
                     </span>
@@ -736,10 +774,11 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                       type="button"
                       disabled={!canPostToEvent}
                       onClick={() => void handleToggleInterested(msg)}
-                      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                      aria-pressed={isInterested}
+                      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
                         isInterested
-                          ? 'border-emerald-400 bg-emerald-500/20 text-emerald-200'
-                          : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-emerald-500/50 hover:text-white'
+                          ? 'border-brand/60 bg-brand/15 text-ink'
+                          : 'border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink'
                       }`}
                     >
                       <UserCheck className="h-3.5 w-3.5" />

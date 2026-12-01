@@ -161,21 +161,21 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
   const getPodiumStyles = (rank: number) => {
     if (rank === 1) {
       return {
-        card: 'order-2 min-h-[168px] sm:min-h-[188px] border-amber-400/75 bg-gradient-to-b from-amber-500/20 via-amber-950/30 to-slate-900 shadow-[0_0_24px_rgba(251,191,36,0.18)]',
-        medal: 'bg-amber-400 text-slate-950',
-        amount: 'text-amber-300',
+        card: 'order-2 min-h-[168px] sm:min-h-[188px] border-gold/60 bg-gold/[0.07] shadow-[0_0_24px_rgba(245,158,11,0.12)]',
+        medal: 'bg-gold text-canvas',
+        amount: 'text-gold',
       };
     }
     if (rank === 2) {
       return {
-        card: 'order-1 min-h-[144px] sm:min-h-[160px] border-slate-300/50 bg-gradient-to-b from-slate-400/15 via-slate-900 to-slate-950',
-        medal: 'bg-slate-200 text-slate-950',
-        amount: 'text-slate-100',
+        card: 'order-1 min-h-[144px] sm:min-h-[160px] border-slate-300/40 bg-slate-300/[0.05]',
+        medal: 'bg-slate-300 text-canvas',
+        amount: 'text-ink',
       };
     }
     return {
-      card: 'order-3 min-h-[132px] sm:min-h-[148px] border-orange-500/55 bg-gradient-to-b from-orange-600/20 via-slate-900 to-slate-950',
-      medal: 'bg-orange-400 text-slate-950',
+      card: 'order-3 min-h-[132px] sm:min-h-[148px] border-orange-700/60 bg-orange-700/[0.07]',
+      medal: 'bg-orange-700 text-ink',
       amount: 'text-orange-300',
     };
   };
@@ -185,25 +185,25 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
       ref={containerRef}
       className={
         tvMode
-          ? 'fixed inset-0 z-50 flex flex-col overflow-y-auto bg-slate-950 p-6 sm:p-10'
+          ? 'fixed inset-0 z-50 flex flex-col space-y-5 overflow-y-auto bg-canvas p-6 sm:p-10'
           : 'space-y-5'
       }
     >
       {/* Header & Display Controls */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-4 sm:p-5">
         <div>
           <div className="flex items-center gap-2">
-            <Trophy className="h-5 w-5 text-amber-400" />
+            <Trophy className="h-5 w-5 text-ink-muted" />
             <h2
-              className={`font-extrabold text-white ${
+              className={`font-semibold text-ink ${
                 tvMode ? 'text-2xl sm:text-3xl' : 'text-lg sm:text-xl'
               }`}
             >
               {event.name} &mdash; Top 10
             </h2>
           </div>
-          <p className="mt-1 text-xs text-slate-400">
-            Ranked by <strong className="text-amber-300">Leaderboard Score (IDR)</strong>{' '}
+          <p className="mt-1 text-xs text-ink-muted">
+            Ranked by <strong className="font-semibold text-ink">Leaderboard Score (IDR)</strong>{' '}
             including streak and Gold Boost bonuses.
           </p>
         </div>
@@ -212,10 +212,11 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
           <button
             type="button"
             onClick={() => setPrivacyMask((prev) => !prev)}
+            aria-pressed={privacyMask}
             className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
               privacyMask
-                ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
-                : 'border-slate-700 bg-slate-800 text-slate-300 hover:text-white'
+                ? 'border-line-strong bg-raised text-ink'
+                : 'border-line bg-transparent text-ink-muted hover:border-line-strong hover:text-ink'
             }`}
           >
             {privacyMask ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
@@ -226,7 +227,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
             <button
               type="button"
               onClick={() => void exitTvMode()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-rose-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-rose-500"
+              className="tm-btn-ghost min-h-[40px] px-3.5 py-1.5 text-xs"
             >
               <Minimize2 className="h-4 w-4" />
               <span>Exit TV</span>
@@ -235,7 +236,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
             <button
               type="button"
               onClick={() => void launchTvMode()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-1.5 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:bg-amber-400"
+              className="tm-btn-ghost min-h-[40px] px-3.5 py-1.5 text-xs"
             >
               <Maximize2 className="h-4 w-4" />
               <span>TV Display</span>
@@ -262,47 +263,47 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
                 key={entry.participant_id}
                 className={`flex flex-col justify-between rounded-2xl border p-2.5 sm:p-4 text-center transition-all duration-500 ${
                   style.card
-                } ${isYou ? 'ring-2 ring-indigo-400' : ''}`}
+                } ${isYou ? 'ring-2 ring-brand' : ''}`}
               >
                 <div className="flex flex-col items-center">
                   <div className="flex items-center gap-1">
                     {entry.rank_position === 1 && (
-                      <Crown className="h-4 w-4 text-amber-400 sm:h-5 sm:w-5" />
+                      <Crown className="h-4 w-4 text-gold sm:h-5 sm:w-5" />
                     )}
                     <span
-                      className={`inline-flex h-7 w-7 items-center justify-center rounded-lg font-mono text-xs font-extrabold tabular-nums sm:h-8 sm:w-8 sm:text-sm ${style.medal}`}
+                      className={`inline-flex h-7 w-7 items-center justify-center rounded-lg text-xs font-semibold tabular-nums sm:h-8 sm:w-8 sm:text-sm ${style.medal}`}
                     >
                       #{entry.rank_position}
                     </span>
                   </div>
 
                   <p
-                    className={`mt-2 w-full truncate font-bold text-white ${
+                    className={`mt-2 w-full truncate font-semibold text-ink ${
                       tvMode ? 'text-lg sm:text-xl' : 'text-xs sm:text-base'
                     }`}
                   >
                     {displayName}
                   </p>
                   {isYou && (
-                    <span className="mt-0.5 text-[10px] font-bold text-indigo-300">You</span>
+                    <span className="mt-0.5 text-[10px] font-semibold text-brand-hover">You</span>
                   )}
                 </div>
 
                 <div className="mt-2.5 space-y-1">
                   <p
-                    className={`truncate font-mono font-extrabold tabular-nums ${style.amount} ${
+                    className={`truncate font-semibold tabular-nums ${style.amount} ${
                       tvMode ? 'text-lg sm:text-2xl' : 'text-xs sm:text-lg'
                     }`}
                   >
                     {formatIdr(entry.leaderboard_idr)}
                   </p>
-                  <div className="flex items-center justify-center gap-1 text-[10px] text-slate-300 sm:text-xs tabular-nums">
-                    <Award className="h-3 w-3 shrink-0 text-emerald-400" />
+                  <div className="flex items-center justify-center gap-1 text-[10px] text-ink-muted sm:text-xs tabular-nums">
+                    <Award className="h-3 w-3 shrink-0 text-ink-dim" />
                     <span>
                       {entry.stamps_count}/{totalBoothSlots}
                     </span>
                     {hasActiveStreak && (
-                      <Flame className="h-3 w-3 shrink-0 text-orange-400" aria-label="1.25x streak active" />
+                      <Flame className="h-3 w-3 shrink-0 text-gold" aria-label="1.25x streak active" />
                     )}
                   </div>
                 </div>
@@ -313,17 +314,17 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
       )}
 
       {/* Ranked List #4 to #10 (Never duplicates #1–#3) */}
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-5 shadow-xl">
+      <div className="rounded-2xl border border-line bg-surface p-4 sm:p-5">
         {standing.top10.length === 0 ? (
-          <p className="py-8 text-center text-sm text-slate-400">
+          <p className="py-8 text-center text-sm text-ink-muted">
             No attendees have checked out at booths yet.
           </p>
         ) : restTop10.length === 0 ? (
-          <p className="py-4 text-center text-xs text-slate-400">
+          <p className="py-4 text-center text-xs text-ink-muted">
             All ranked attendees are shown on the podium above.
           </p>
         ) : (
-          <div className="divide-y divide-slate-800/80">
+          <div className="divide-y divide-line">
             {restTop10.map((entry) => {
               const displayName = privacyMask
                 ? formatMaskedDisplayName(entry.username)
@@ -337,42 +338,42 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
                 <div
                   key={entry.participant_id}
                   className={`flex items-center justify-between gap-3 py-3 first:pt-1 last:pb-1 ${
-                    isYou ? 'rounded-xl bg-indigo-500/10 px-2.5 -mx-2.5' : ''
+                    isYou ? 'rounded-xl bg-brand/10 px-2.5 -mx-2.5' : ''
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0">
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-800 font-mono text-xs font-extrabold text-slate-300 tabular-nums">
+                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-xs font-semibold text-ink-muted tabular-nums">
                       #{entry.rank_position}
                     </span>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span
-                          className={`truncate font-bold text-white ${
+                          className={`truncate font-semibold text-ink ${
                             tvMode ? 'text-lg' : 'text-sm'
                           }`}
                         >
                           {displayName}
                         </span>
                         {isYou && (
-                          <span className="text-[11px] font-bold text-indigo-300">
+                          <span className="text-[11px] font-semibold text-brand-hover">
                             &middot; You
                           </span>
                         )}
                         {hasActiveStreak && (
-                          <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-orange-300">
+                          <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums text-gold">
                             <Flame className="h-3 w-3" />
                             1.25x
                           </span>
                         )}
                       </div>
-                      <p className="text-[11px] text-slate-400 tabular-nums">
+                      <p className="text-[11px] text-ink-dim tabular-nums">
                         {entry.stamps_count}/{totalBoothSlots} stamps
                       </p>
                     </div>
                   </div>
 
                   <span
-                    className={`shrink-0 font-mono font-extrabold text-emerald-300 tabular-nums ${
+                    className={`shrink-0 font-semibold text-ink tabular-nums ${
                       tvMode ? 'text-xl' : 'text-sm sm:text-base'
                     }`}
                   >
@@ -386,15 +387,15 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
 
         {/* Outside Top 10 Personal Standing Banner */}
         {standing.targetEntry && standing.targetEntry.rank_position > 10 && (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-500/40 bg-indigo-500/15 px-4 py-3 text-xs tabular-nums">
-            <div className="flex items-center gap-2 text-indigo-100">
-              <Sparkles className="h-4 w-4 text-indigo-300" />
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-brand/40 bg-brand/10 px-4 py-3 text-xs tabular-nums">
+            <div className="flex items-center gap-2 text-ink">
+              <Sparkles className="h-4 w-4 text-brand-hover" />
               <span>
                 Your Rank: <strong>#{standing.targetEntry.rank_position}</strong> &middot;{' '}
                 {standing.targetEntry.stamps_count}/{totalBoothSlots} stamps
               </span>
             </div>
-            <span className="font-mono font-bold text-amber-300">
+            <span className="font-semibold text-ink">
               {formatIdr(standing.targetEntry.leaderboard_idr)}
             </span>
           </div>

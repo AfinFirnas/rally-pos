@@ -2,6 +2,8 @@
 // WEB AUDIO API HARDWARE SYNTHESIZER (ZERO EXTERNAL AUDIO FILES)
 // ============================================================================
 
+import { readPreference, writePreference } from './posPreferences';
+
 type AudioContextConstructor = typeof AudioContext;
 
 interface WindowWithWebkitAudio extends Window {
@@ -10,7 +12,6 @@ interface WindowWithWebkitAudio extends Window {
 
 class SoundFeedbackEngine {
   private ctx: AudioContext | null = null;
-  private muted = false;
   private masterVolume = 0.65;
 
   isAudioSupported(): boolean {
@@ -19,12 +20,13 @@ class SoundFeedbackEngine {
     return Boolean(window.AudioContext || win.webkitAudioContext);
   }
 
+  /** Persisted in localStorage and shared with Settings and the Event Hub toggle. */
   setMuted(muted: boolean): void {
-    this.muted = muted;
+    writePreference('soundMuted', muted);
   }
 
   getMuted(): boolean {
-    return this.muted;
+    return readPreference('soundMuted');
   }
 
   setMasterVolume(volume: number): void {
@@ -132,7 +134,7 @@ class SoundFeedbackEngine {
     if (withHaptics) {
       this.triggerVibration(45);
     }
-    if (this.muted) return;
+    if (this.getMuted()) return;
 
     const ctx = await this.unlockAudioContext();
     if (!ctx) return;
@@ -180,7 +182,7 @@ class SoundFeedbackEngine {
     if (withHaptics) {
       this.triggerVibration([75, 55, 115]);
     }
-    if (this.muted) return;
+    if (this.getMuted()) return;
 
     const ctx = await this.unlockAudioContext();
     if (!ctx) return;
@@ -223,7 +225,7 @@ class SoundFeedbackEngine {
     if (withHaptics) {
       this.triggerVibration([40, 35, 40, 35, 90]);
     }
-    if (this.muted) return;
+    if (this.getMuted()) return;
 
     const ctx = await this.unlockAudioContext();
     if (!ctx) return;
@@ -248,7 +250,7 @@ class SoundFeedbackEngine {
    * Subtle 20ms tactile click for POS quick-tap item & numpad buttons.
    */
   async playTapTick(): Promise<void> {
-    if (this.muted) return;
+    if (this.getMuted()) return;
     const ctx = await this.unlockAudioContext();
     if (!ctx) return;
 
