@@ -121,21 +121,21 @@ export const AuthPage: React.FC = () => {
             <div className="rounded-xl border border-line bg-surface p-4">
               <div className="flex items-center gap-2 text-sm font-semibold text-ink">
                 <ShoppingBag className="h-4 w-4" />
-                <span>Attendee Pass Ready</span>
+                <span>Visitor Pass Ready</span>
               </div>
               <p className="mt-1 text-xs text-ink-muted">
-                Get your personal Attendee Checkout QR, private spend summary, and digital stamp
+                Get your personal Visitor Checkout QR, private spend summary, and digital stamp
                 passport immediately.
               </p>
             </div>
             <div className="rounded-xl border border-line bg-surface p-4">
               <div className="flex items-center gap-2 text-sm font-semibold text-ink">
                 <Store className="h-4 w-4" />
-                <span>Optional Booth Switch</span>
+                <span>Optional Tenant Switch</span>
               </div>
               <p className="mt-1 text-xs text-ink-muted">
                 Link a Booth Event Ticket Code anytime to switch seamlessly between{' '}
-                <strong className="font-semibold text-ink">Buyer &hArr; Booth</strong> views.
+                <strong className="font-semibold text-ink">Visitor &hArr; Tenant</strong> views.
               </p>
             </div>
           </div>
@@ -153,7 +153,7 @@ export const AuthPage: React.FC = () => {
             </div>
 
             <p className="mt-1.5 text-xs text-ink-muted">
-              Explore Comifuro Demo with sample booths, attendees, and Event Ticket Codes{' '}
+              Explore Comifuro Demo with sample booths, visitors, and Event Ticket Codes{' '}
               <code className="rounded border border-line bg-raised px-1.5 py-0.5 text-ink">
                 TKT-DEMO-BYR
               </code>{' '}
@@ -167,9 +167,9 @@ export const AuthPage: React.FC = () => {
             <div className="mt-3 grid grid-cols-2 gap-2">
               {(
                 [
-                  { id: 'fresh_buyer', label: 'New Attendee (Code)', icon: QrCode },
+                  { id: 'fresh_buyer', label: 'New Visitor (Code)', icon: QrCode },
                   { id: 'active_buyer', label: 'Rizky (#1 Patron)', icon: ShoppingBag },
-                  { id: 'merchant', label: 'KitsuneInk (Booth)', icon: Store },
+                  { id: 'merchant', label: 'KitsuneInk (Tenant)', icon: Store },
                   { id: 'admin', label: 'Event Organizer', icon: Shield },
                 ] as const
               ).map((item) => {
@@ -330,7 +330,7 @@ export const AuthPage: React.FC = () => {
                 <div className="flex items-center gap-2 rounded-xl border border-line bg-raised px-3 py-2 text-xs text-ink-muted">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-ink-muted" />
                   <span>
-                    Starts as an <strong>Attendee Pass</strong>. Unlock a booth anytime with a booth
+                    Starts as a <strong>Visitor Pass</strong>. Register as a tenant anytime with a booth
                     ticket code.
                   </span>
                 </div>

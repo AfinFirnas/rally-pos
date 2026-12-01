@@ -286,7 +286,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   );
 
   const selectedParticipantUsername = selectedParticipant
-    ? userNameMap.get(selectedParticipant.user_id) ?? 'Attendee'
+    ? userNameMap.get(selectedParticipant.user_id) ?? 'Visitor'
     : null;
 
   // Manual search candidates (QR code or Username)
@@ -1255,8 +1255,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                       setManualQuery(e.target.value);
                       setLookupError(null);
                     }}
-                    aria-label="Find buyer"
-                    placeholder="Buyer: username or EV-XXXXXX..."
+                    aria-label="Find visitor"
+                    placeholder="Visitor: username or EV-XXXXXX..."
                     className="tm-input w-full bg-recess py-2 pl-9 pr-3 text-xs"
                   />
                   {/* Results overlay the cart instead of pushing it down */}
@@ -1270,7 +1270,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                           className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-raised"
                         >
                           <span className="font-semibold text-white">
-                            {userNameMap.get(cand.user_id) ?? 'Attendee'}
+                            {userNameMap.get(cand.user_id) ?? 'Visitor'}
                           </span>
                           <span className="font-mono font-semibold text-ink-muted">
                             {cand.qr_code}
@@ -1320,7 +1320,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   type="button"
                   onClick={() => setSelectedParticipantId(null)}
                   className="shrink-0 rounded-lg p-1.5 text-ink-muted hover:bg-raised hover:text-ink"
-                  aria-label="Clear selected buyer"
+                  aria-label="Clear selected visitor"
                 >
                   <X className="h-4 w-4" />
                 </button>
@@ -1457,7 +1457,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               </div>
               <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg bg-recess px-2.5 py-1.5 text-xs">
                 {tenderMethod === 'qris' ? (
-                  <span className="truncate text-ink-muted">Buyer scans QRIS, you confirm payment.</span>
+                  <span className="truncate text-ink-muted">Visitor scans QRIS, you confirm payment.</span>
                 ) : cartTotal === 0 ? (
                   <span className="truncate text-ink-dim">Exact cash (or pick bill)</span>
                 ) : cashSelection.kind === 'exact' ? (
@@ -1546,7 +1546,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             {checkoutBusy
               ? 'Processing...'
               : !selectedParticipant
-                ? 'Scan or Select Buyer to Charge'
+                ? 'Scan or Select Visitor to Charge'
                 : cartTotal === 0
                   ? 'Add Items to Charge'
                   : isCashShort
@@ -1579,7 +1579,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               const part = eventParticipants.find((p) => p.id === tx.participant_id);
               const buyerLabel = part
                 ? userNameMap.get(part.user_id) ?? part.qr_code
-                : 'Buyer';
+                : 'Visitor';
               const isVoided = tx.status === 'voided';
 
               return (

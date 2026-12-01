@@ -190,12 +190,12 @@ export const AccountMenu: React.FC = () => {
             </div>
             {brandName && (
               <p className="mt-1 truncate text-[11px] text-ink-dim" title={brandName}>
-                Booth: <span className="text-ink-muted">{brandName}</span>
+                Tenant: <span className="text-ink-muted">{brandName}</span>
               </p>
             )}
             <div className="mt-2 flex flex-wrap gap-1.5">
-              <span className={pillClass}>Attendee</span>
-              {merchant && <span className={pillClass}>Booth Creator</span>}
+              <span className={pillClass}>Visitor</span>
+              {merchant && <span className={pillClass}>Tenant</span>}
               {organizer && <span className={pillClass}>Organizer</span>}
             </div>
           </div>
@@ -222,7 +222,7 @@ export const AccountMenu: React.FC = () => {
                 className={itemClass()}
               >
                 <Store className="h-4 w-4 shrink-0" />
-                Unlock a Booth
+                Register as Tenant
               </button>
             )}
 

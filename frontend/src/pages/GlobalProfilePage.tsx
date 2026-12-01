@@ -217,7 +217,7 @@ export const GlobalProfilePage: React.FC = () => {
 
   if (!currentUser) return null;
 
-  // Lifetime Merchant Stats (merchant accounts only); shown first in Booth view.
+  // Lifetime Tenant Stats (merchant accounts only); shown first in Tenant view.
   const merchantFirst = activeViewMode === 'merchant';
   const merchantStatsSection = isMerchant(currentUser) ? (
         <section className="space-y-4">
@@ -225,7 +225,7 @@ export const GlobalProfilePage: React.FC = () => {
             <div className="flex items-center gap-2">
               <Store className="h-5 w-5 text-ink-muted" />
               <h2 className="text-lg font-semibold text-ink">
-                Lifetime Merchant Stats
+                Lifetime Tenant Stats
               </h2>
             </div>
             <span className="text-xs font-medium text-ink-muted">
@@ -277,7 +277,7 @@ export const GlobalProfilePage: React.FC = () => {
           {profileStats.merchantBadges.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 pt-1">
               <span className="text-xs font-semibold text-ink-muted">
-                Merchant Milestones:
+                Tenant Milestones:
               </span>
               {profileStats.merchantBadges.map((mBadge) => (
                 <span
@@ -306,11 +306,11 @@ export const GlobalProfilePage: React.FC = () => {
                   {currentUser.username}
                 </h1>
                 <span className="text-xs font-medium text-ink-muted">
-                  &middot; Attendee
+                  &middot; Visitor
                 </span>
                 {isMerchant(currentUser) && (
                   <span className="text-xs font-medium text-ink-muted">
-                    &middot; Booth Creator
+                    &middot; Tenant
                   </span>
                 )}
                 {isOrganizer(currentUser) && (
@@ -322,7 +322,7 @@ export const GlobalProfilePage: React.FC = () => {
               <p className="mt-0.5 text-sm text-ink-dim">{currentUser.email}</p>
               {userTenants.length > 0 && (
                 <p className="mt-1 text-xs font-medium text-ink-muted">
-                  Booth Brand{userTenants.length > 1 ? 's' : ''}:{' '}
+                  Tenant Brand{userTenants.length > 1 ? 's' : ''}:{' '}
                   {userTenants.map((t) => t.brand_name).join(', ')}
                 </p>
               )}
@@ -337,7 +337,7 @@ export const GlobalProfilePage: React.FC = () => {
                 className="tm-btn-primary min-h-[40px] gap-2 px-4 py-2 text-xs"
               >
                 <Store className="h-4 w-4" />
-                Unlock a Booth
+                Register as Tenant
               </button>
             )}
             <Link
@@ -354,12 +354,12 @@ export const GlobalProfilePage: React.FC = () => {
       {/* Booth view: merchant numbers first */}
       {merchantFirst && merchantStatsSection}
 
-      {/* Lifetime Buyer Stats (Private Financial Truth) */}
+      {/* Lifetime Visitor Stats (Private Financial Truth) */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ShoppingBag className="h-5 w-5 text-ink-muted" />
-            <h2 className="text-lg font-semibold text-ink">Lifetime Attendee Stats</h2>
+            <h2 className="text-lg font-semibold text-ink">Lifetime Visitor Stats</h2>
           </div>
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
             <Lock className="h-3.5 w-3.5 text-ink-dim" />
@@ -367,7 +367,7 @@ export const GlobalProfilePage: React.FC = () => {
           </span>
         </div>
 
-        {/* Same card anatomy as Lifetime Merchant Stats: icon + ALL-CAPS label */}
+        {/* Same card anatomy as Lifetime Tenant Stats: icon + ALL-CAPS label */}
         <div className="grid gap-4 sm:grid-cols-3">
           <div className="rounded-xl border border-line bg-surface p-4">
             <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
