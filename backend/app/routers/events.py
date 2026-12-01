@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from psycopg import Connection, errors as pg_errors
+from psycopg import Connection, Cursor, errors as pg_errors
 
 from ..database import get_db
 from ..ledger import generate_cryptographic_qr_code
@@ -20,6 +20,7 @@ from ..schemas import (
     LinkBoothRequest,
     LinkBoothResponse,
     StampOut,
+    TenantEventOut,
     TenantItemOut,
     TenantOut,
     TicketUidOut,
@@ -27,7 +28,15 @@ from ..schemas import (
     UserOut,
 )
 from ..security import get_current_user, get_optional_current_user
-from ..tenant_stats import attach_total_buyers, attach_total_buyers_one
+from ..tenant_stats import (
+    attach_total_buyers,
+    attach_total_buyers_one,
+    attach_transaction_items,
+    booth_number_taken,
+    fetch_brand,
+    fetch_user_booth,
+    is_booth_number_violation,
+)
 
 router = APIRouter(prefix="/api/events", tags=["events"])
 
@@ -67,13 +76,6 @@ def _sanitize_event_for_viewer(
     return copy
 
 
-def _booth_number_taken(booth_number: str) -> HTTPException:
-    return HTTPException(
-        status_code=status.HTTP_409_CONFLICT,
-        detail=f'Booth number "{booth_number}" is already taken at this event. Choose a different booth number.',
-    )
-
-
 @router.get("", response_model=EventsBootstrapResponse)
 def list_events_bootstrap(
     viewer: dict[str, Any] | None = Depends(get_optional_current_user),
@@ -86,8 +88,11 @@ def list_events_bootstrap(
         cur.execute("SELECT * FROM public.event_participants ORDER BY created_at ASC")
         participant_rows = cur.fetchall()
 
-        cur.execute("SELECT * FROM public.tenants ORDER BY booth_number ASC")
-        tenant_rows = attach_total_buyers(cur, cur.fetchall())
+        cur.execute("SELECT * FROM public.tenants ORDER BY brand_name ASC")
+        tenant_rows = cur.fetchall()
+
+        cur.execute("SELECT * FROM public.tenant_events ORDER BY booth_number ASC")
+        tenant_event_rows = attach_total_buyers(cur, cur.fetchall())
 
         cur.execute("SELECT * FROM public.tenant_items ORDER BY sort_order ASC, created_at ASC")
         item_rows = cur.fetchall()
@@ -109,25 +114,29 @@ def list_events_bootstrap(
         cur.execute("SELECT * FROM public.users ORDER BY created_at ASC")
         user_rows = cur.fetchall()
 
-    # Privacy-aware transaction visibility
-    if viewer is None:
-        visible_txs: list[dict[str, Any]] = []
-    elif viewer.get("is_admin"):
-        visible_txs = tx_rows
-    else:
-        viewer_id = str(viewer["id"])
-        viewer_participant_ids = {
-            str(p["id"]) for p in participant_rows if str(p["user_id"]) == viewer_id
-        }
-        viewer_tenant_ids = {
-            str(t["id"]) for t in tenant_rows if str(t["user_id"]) == viewer_id
-        }
-        visible_txs = [
-            tx
-            for tx in tx_rows
-            if str(tx["participant_id"]) in viewer_participant_ids
-            or str(tx["tenant_id"]) in viewer_tenant_ids
-        ]
+        # Privacy-aware transaction visibility
+        if viewer is None:
+            visible_txs: list[dict[str, Any]] = []
+        elif viewer.get("is_admin"):
+            visible_txs = tx_rows
+        else:
+            viewer_id = str(viewer["id"])
+            viewer_participant_ids = {
+                str(p["id"]) for p in participant_rows if str(p["user_id"]) == viewer_id
+            }
+            viewer_brand_ids = {
+                str(t["id"]) for t in tenant_rows if str(t["owner_user_id"]) == viewer_id
+            }
+            viewer_booth_ids = {
+                str(te["id"]) for te in tenant_event_rows if str(te["tenant_id"]) in viewer_brand_ids
+            }
+            visible_txs = [
+                tx
+                for tx in tx_rows
+                if str(tx["participant_id"]) in viewer_participant_ids
+                or str(tx["tenant_event_id"]) in viewer_booth_ids
+            ]
+        visible_txs = attach_transaction_items(cur, visible_txs)
 
     # Non-organizers only see their own claimed tickets or unclaimed demo codes
     if viewer and viewer.get("is_admin"):
@@ -148,6 +157,7 @@ def list_events_bootstrap(
             for p in participant_rows
         ],
         tenants=[TenantOut.model_validate(t) for t in tenant_rows],
+        tenant_events=[TenantEventOut.model_validate(te) for te in tenant_event_rows],
         tenant_items=[TenantItemOut.model_validate(i) for i in item_rows],
         stamps=[StampOut.model_validate(s) for s in stamp_rows],
         transactions=[TransactionOut.model_validate(tx) for tx in visible_txs],
@@ -173,24 +183,29 @@ def get_event_detail(
             )
 
         cur.execute(
-            "SELECT * FROM public.tenants WHERE event_id = %s ORDER BY booth_number ASC",
+            "SELECT * FROM public.tenant_events WHERE event_id = %s ORDER BY booth_number ASC",
             (event_id,),
         )
-        tenants = attach_total_buyers(cur, cur.fetchall())
+        tenant_events = attach_total_buyers(cur, cur.fetchall())
 
-        tenant_ids = [t["id"] for t in tenants]
-        if tenant_ids:
+        brand_ids = sorted({str(te["tenant_id"]) for te in tenant_events})
+        brands: list[dict[str, Any]] = []
+        items: list[dict[str, Any]] = []
+        if brand_ids:
+            cur.execute(
+                "SELECT * FROM public.tenants WHERE id = ANY(%s::UUID[]) ORDER BY brand_name ASC",
+                (brand_ids,),
+            )
+            brands = cur.fetchall()
             cur.execute(
                 """
                 SELECT * FROM public.tenant_items
                 WHERE tenant_id = ANY(%s::UUID[])
                 ORDER BY sort_order ASC, created_at ASC
                 """,
-                (tenant_ids,),
+                (brand_ids,),
             )
             items = cur.fetchall()
-        else:
-            items = []
 
         cur.execute(
             "SELECT COUNT(*)::INT AS cnt FROM public.event_participants WHERE event_id = %s",
@@ -199,6 +214,7 @@ def get_event_detail(
         participants_count = int(cur.fetchone()["cnt"])
 
         my_participant = None
+        my_tenant_event = None
         my_tenant = None
         if viewer is not None:
             cur.execute(
@@ -206,22 +222,82 @@ def get_event_detail(
                 (event_id, viewer["id"]),
             )
             my_participant = cur.fetchone()
-            cur.execute(
-                "SELECT * FROM public.tenants WHERE event_id = %s AND user_id = %s",
-                (event_id, viewer["id"]),
-            )
-            my_tenant = cur.fetchone()
-            if my_tenant:
-                my_tenant = attach_total_buyers_one(cur, my_tenant)
+            my_tenant_event = fetch_user_booth(cur, event_id=event_id, user_id=str(viewer["id"]))
+            if my_tenant_event:
+                my_tenant_event = attach_total_buyers_one(cur, my_tenant_event)
+                my_tenant = fetch_brand(cur, my_tenant_event["tenant_id"])
 
     return EventDetailResponse(
         event=EventOut.model_validate(_sanitize_event_for_viewer(event, viewer)),
-        tenants=[TenantOut.model_validate(t) for t in tenants],
+        tenants=[TenantOut.model_validate(t) for t in brands],
+        tenant_events=[TenantEventOut.model_validate(te) for te in tenant_events],
         tenant_items=[TenantItemOut.model_validate(i) for i in items],
         participants_count=participants_count,
         my_participant=EventParticipantOut.model_validate(my_participant) if my_participant else None,
         my_tenant=TenantOut.model_validate(my_tenant) if my_tenant else None,
+        my_tenant_event=TenantEventOut.model_validate(my_tenant_event) if my_tenant_event else None,
     )
+
+
+def _resolve_or_create_brand(
+    cur: Cursor[dict[str, Any]],
+    *,
+    current_user: dict[str, Any],
+    tenant_id: str | None,
+    brand_name: str | None,
+    brand_description: str | None,
+    now: datetime,
+) -> tuple[dict[str, Any], bool]:
+    """Pick the caller's global brand for a new booth, creating one only if they have none.
+
+    Returns (brand_row, is_new_brand).
+    """
+    user_id = str(current_user["id"])
+    if tenant_id:
+        cur.execute(
+            "SELECT * FROM public.tenants WHERE id = %s AND owner_user_id = %s",
+            (tenant_id, user_id),
+        )
+        brand = cur.fetchone()
+        if not brand:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="That brand was not found on your account.",
+            )
+        return brand, False
+
+    # Returning merchant: reuse the most recently active brand (and its menu).
+    cur.execute(
+        """
+        SELECT * FROM public.tenants
+        WHERE owner_user_id = %s
+        ORDER BY updated_at DESC, created_at DESC
+        LIMIT 1
+        """,
+        (user_id,),
+    )
+    brand = cur.fetchone()
+    if brand:
+        return brand, False
+
+    clean_name = (brand_name or "").strip() or f'{current_user["username"]}\'s Booth'
+    if len(clean_name) < 2:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Brand name must be at least 2 characters.",
+        )
+    clean_description = (brand_description or "").strip() or "Independent creator booth at the event."
+    cur.execute(
+        """
+        INSERT INTO public.tenants (
+            id, owner_user_id, brand_name, description, default_stamp_image_url, created_at, updated_at
+        )
+        VALUES (%s, %s, %s, %s, NULL, %s, %s)
+        RETURNING *
+        """,
+        (str(uuid.uuid4()), user_id, clean_name, clean_description, now, now),
+    )
+    return cur.fetchone(), True
 
 
 def _execute_check_in(
@@ -230,9 +306,10 @@ def _execute_check_in(
     event_id: str,
     current_user: dict[str, Any],
     uid_code: str,
-    booth_name: str | None = None,
     booth_number: str | None = None,
-    booth_bio: str | None = None,
+    tenant_id: str | None = None,
+    brand_name: str | None = None,
+    brand_description: str | None = None,
     require_merchant_role: bool = False,
 ) -> dict[str, Any]:
     normalized_code = uid_code.strip().upper()
@@ -328,7 +405,7 @@ def _execute_check_in(
         if not check_in_stamp:
             cur.execute(
                 """
-                INSERT INTO public.stamps (id, event_id, participant_id, tenant_id, stamp_type, unlocked_at)
+                INSERT INTO public.stamps (id, event_id, participant_id, tenant_event_id, stamp_type, unlocked_at)
                 VALUES (%s, %s, %s, NULL, 'checkin', %s)
                 RETURNING *
                 """,
@@ -336,73 +413,68 @@ def _execute_check_in(
             )
             check_in_stamp = cur.fetchone()
 
-        # Provision Booth if merchant ticket
-        cur.execute(
-            "SELECT * FROM public.tenants WHERE event_id = %s AND user_id = %s FOR UPDATE",
-            (event_id, user_id),
-        )
-        tenant = cur.fetchone()
-        is_new_tenant = False
-        if ticket["role_type"] == "merchant" and not tenant:
-            is_new_tenant = True
+        # Merchant ticket: register this event's booth for the caller's global brand.
+        tenant_event = fetch_user_booth(cur, event_id=event_id, user_id=user_id, for_update=True)
+        brand: dict[str, Any] | None = None
+        is_new_tenant_event = False
+        is_new_brand = False
+        if ticket["role_type"] == "merchant" and not tenant_event:
+            is_new_tenant_event = True
             cur.execute(
-                "SELECT booth_number FROM public.tenants WHERE event_id = %s",
+                "SELECT booth_number FROM public.tenant_events WHERE event_id = %s",
                 (event_id,),
             )
             existing_booths = {r["booth_number"].upper() for r in cur.fetchall()}
             clean_booth_number = (booth_number or "").strip().upper()
             if clean_booth_number and clean_booth_number in existing_booths:
-                raise _booth_number_taken(clean_booth_number)
+                raise booth_number_taken(clean_booth_number)
             if not clean_booth_number:
                 idx = len(existing_booths) + 1
                 while f"E-{idx:02d}" in existing_booths:
                     idx += 1
                 clean_booth_number = f"E-{idx:02d}"
 
-            clean_booth_name = (
-                (booth_name or "").strip()
-                or current_user.get("merchant_brand_name")
-                or f'{current_user["username"]}\'s Booth'
-            )
-            clean_bio = (
-                (booth_bio or "").strip()
-                or current_user.get("merchant_bio")
-                or "Independent creator booth at the event."
+            brand, is_new_brand = _resolve_or_create_brand(
+                cur,
+                current_user=current_user,
+                tenant_id=tenant_id,
+                brand_name=brand_name,
+                brand_description=brand_description,
+                now=now,
             )
             try:
                 cur.execute(
                     """
-                    INSERT INTO public.tenants (
-                        id, event_id, user_id, booth_number, booth_name, description,
-                        stamp_image_url, event_sales_idr, unique_stamps_count,
+                    INSERT INTO public.tenant_events (
+                        id, tenant_id, event_id, booth_number, stamp_image_url,
+                        event_sales_idr, unique_stamps_count,
                         is_cold_bounty, cold_bounty_expires_at, cold_bounty_multiplier,
                         is_hidden_bounty, hidden_bounty_bonus_idr, created_at, updated_at
                     )
-                    VALUES (%s, %s, %s, %s, %s, %s, '', 0, 0, FALSE, NULL, %s, FALSE, %s, %s, %s)
+                    VALUES (%s, %s, %s, %s, NULL, 0, 0, FALSE, NULL, NULL, FALSE, %s, %s, %s)
                     RETURNING *
                     """,
                     (
                         str(uuid.uuid4()),
+                        brand["id"],
                         event_id,
-                        user_id,
                         clean_booth_number,
-                        clean_booth_name,
-                        clean_bio,
-                        float(event["cold_bounty_multiplier"]),
                         int(event["hidden_bounty_bonus_idr"]),
                         now,
                         now,
                     ),
                 )
             except pg_errors.UniqueViolation as exc:
-                # Concurrent check-in claimed the same booth number first.
-                if exc.diag.constraint_name == "uq_tenant_event_booth":
-                    raise _booth_number_taken(clean_booth_number) from exc
+                # A concurrent check-in claimed the same booth number first.
+                if is_booth_number_violation(exc):
+                    raise booth_number_taken(clean_booth_number) from exc
                 raise
-            tenant = cur.fetchone()
+            tenant_event = cur.fetchone()
 
-        if tenant:
-            tenant = attach_total_buyers_one(cur, tenant)
+        if tenant_event:
+            tenant_event = attach_total_buyers_one(cur, tenant_event)
+            if brand is None:
+                brand = fetch_brand(cur, tenant_event["tenant_id"])
 
         # Claim ticket_uids row (single-claim)
         cur.execute(
@@ -424,7 +496,10 @@ def _execute_check_in(
             FROM (
                 SELECT event_id AS eid FROM public.event_participants WHERE user_id = %s
                 UNION
-                SELECT event_id AS eid FROM public.tenants WHERE user_id = %s
+                SELECT te.event_id AS eid
+                FROM public.tenant_events te
+                JOIN public.tenants t ON t.id = te.tenant_id
+                WHERE t.owner_user_id = %s
             ) sub
             """,
             (user_id, user_id),
@@ -434,30 +509,18 @@ def _execute_check_in(
         upgrading_to_merchant = ticket["role_type"] == "merchant"
         new_is_merchant = bool(current_user.get("is_merchant")) or upgrading_to_merchant
         new_view_mode = "merchant" if upgrading_to_merchant else current_user["active_view_mode"]
-        new_brand = (
-            (booth_name or "").strip()
-            if (upgrading_to_merchant and booth_name and booth_name.strip())
-            else current_user.get("merchant_brand_name")
-        )
-        new_bio = (
-            (booth_bio or "").strip()
-            if (upgrading_to_merchant and booth_bio and booth_bio.strip())
-            else current_user.get("merchant_bio")
-        )
 
         cur.execute(
             """
             UPDATE public.users
             SET is_merchant = %s,
                 active_view_mode = %s,
-                merchant_brand_name = %s,
-                merchant_bio = %s,
                 events_count = %s,
                 updated_at = %s
             WHERE id = %s
             RETURNING *
             """,
-            (new_is_merchant, new_view_mode, new_brand, new_bio, events_count, now, user_id),
+            (new_is_merchant, new_view_mode, events_count, now, user_id),
         )
         updated_user = cur.fetchone()
 
@@ -465,11 +528,13 @@ def _execute_check_in(
         "event": event,
         "role_type": ticket["role_type"],
         "participant": participant,
-        "tenant": tenant,
+        "tenant": brand,
+        "tenant_event": tenant_event,
+        "is_new_brand": is_new_brand,
         "check_in_stamp": check_in_stamp,
         "ticket_uid": claimed_ticket,
         "user": updated_user,
-        "is_new_join": is_new_participant or is_new_tenant,
+        "is_new_join": is_new_participant or is_new_tenant_event,
     }
 
 
@@ -486,9 +551,10 @@ def check_in_event(
             event_id=event_id,
             current_user=current_user,
             uid_code=payload.uid_code,
-            booth_name=payload.booth_name,
             booth_number=payload.booth_number,
-            booth_bio=payload.booth_bio,
+            tenant_id=payload.tenant_id,
+            brand_name=payload.brand_name,
+            brand_description=payload.brand_description,
             require_merchant_role=False,
         )
 
@@ -497,6 +563,8 @@ def check_in_event(
         role_type=res["role_type"],
         participant=EventParticipantOut.model_validate(res["participant"]),
         tenant=TenantOut.model_validate(res["tenant"]) if res["tenant"] else None,
+        tenant_event=TenantEventOut.model_validate(res["tenant_event"]) if res["tenant_event"] else None,
+        is_new_brand=res["is_new_brand"],
         check_in_stamp=StampOut.model_validate(res["check_in_stamp"]),
         ticket_uid=TicketUidOut.model_validate(res["ticket_uid"]) if res["ticket_uid"] else None,
         user=UserOut.model_validate(res["user"]) if res["user"] else None,
@@ -511,45 +579,29 @@ def link_booth(
     current_user: dict[str, Any] = Depends(get_current_user),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> LinkBoothResponse:
-    clean_brand = payload.booth_name.strip()
-    clean_bio = (payload.bio or "").strip()
-
     with conn.transaction():
         res = _execute_check_in(
             conn,
             event_id=event_id,
             current_user=current_user,
             uid_code=payload.uid_code,
-            booth_name=clean_brand,
             booth_number=payload.booth_number,
-            booth_bio=clean_bio,
+            tenant_id=payload.tenant_id,
+            brand_name=payload.brand_name,
+            brand_description=payload.brand_description,
             require_merchant_role=True,
         )
-        tenant = res["tenant"]
-        if not tenant:
+        if not res["tenant_event"] or not res["tenant"]:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                 detail="Merchant booth could not be provisioned for this ticket.",
             )
 
-        with conn.cursor() as cur:
-            now = datetime.now(timezone.utc)
-            cur.execute(
-                """
-                UPDATE public.tenants
-                SET booth_name = %s,
-                    description = COALESCE(NULLIF(%s, ''), description),
-                    updated_at = %s
-                WHERE id = %s
-                RETURNING *
-                """,
-                (clean_brand, clean_bio, now, tenant["id"]),
-            )
-            tenant = attach_total_buyers_one(cur, cur.fetchone())
-
     return LinkBoothResponse(
         user=UserOut.model_validate(res["user"]),
-        tenant=TenantOut.model_validate(tenant),
+        tenant=TenantOut.model_validate(res["tenant"]),
+        tenant_event=TenantEventOut.model_validate(res["tenant_event"]),
+        is_new_brand=res["is_new_brand"],
         participant=EventParticipantOut.model_validate(res["participant"]),
         check_in_stamp=StampOut.model_validate(res["check_in_stamp"]),
         ticket_uid=TicketUidOut.model_validate(res["ticket_uid"]) if res["ticket_uid"] else None,

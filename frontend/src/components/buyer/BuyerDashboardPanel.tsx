@@ -23,12 +23,14 @@ import {
   evaluateSixtyMinuteStreak,
   formatIdr,
 } from '../../lib/ledgerEngine';
+import { buildEventBooths } from '../../lib/booths';
+import { TransactionItemsList } from '../TransactionItemsList';
 import type {
   DemoSeedDataset,
   Event,
+  EventBooth,
   EventParticipant,
   LeaderboardEntry,
-  Tenant,
 } from '../../types/types';
 
 interface BuyerDashboardPanelProps {
@@ -65,7 +67,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
   const [albumFilter, setAlbumFilter] = useState<AlbumFilter>('all');
   const [copiedQr, setCopiedQr] = useState(false);
   const [enlargedQrOpen, setEnlargedQrOpen] = useState(false);
-  const [selectedBooth, setSelectedBooth] = useState<Tenant | null>(null);
+  const [selectedBooth, setSelectedBooth] = useState<EventBooth | null>(null);
 
   useEffect(() => {
     const id = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -79,10 +81,10 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
 
   const eventBooths = useMemo(
     () =>
-      dataset.tenants
-        .filter((t) => t.event_id === event.id)
-        .sort((a, b) => a.booth_number.localeCompare(b.booth_number)),
-    [dataset.tenants, event.id]
+      buildEventBooths(dataset, event.id).sort((a, b) =>
+        a.booth_number.localeCompare(b.booth_number)
+      ),
+    [dataset, event.id]
   );
 
   const participantStamps = useMemo(() => {
@@ -101,8 +103,8 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
     () =>
       new Set(
         participantStamps
-          .filter((s) => s.stamp_type === 'booth' && s.tenant_id !== null)
-          .map((s) => s.tenant_id as string)
+          .filter((s) => s.stamp_type === 'booth' && s.tenant_event_id !== null)
+          .map((s) => s.tenant_event_id as string)
       ),
     [participantStamps]
   );
@@ -155,13 +157,13 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
       if (tx.status !== 'completed') continue;
       const tMs = Date.parse(tx.created_at);
       if (tMs >= windowStartMs && tMs <= nowMs) {
-        distinctRecentBooths.add(tx.tenant_id);
+        distinctRecentBooths.add(tx.tenant_event_id);
       }
     }
 
     if (isActive) {
       evaluateSixtyMinuteStreak({
-        currentTenantId: participantTxs[0]?.tenant_id ?? '',
+        currentTenantEventId: participantTxs[0]?.tenant_event_id ?? '',
         currentStreakExpiresAt: participant.streak_expires_at,
         recentParticipantTransactions: participantTxs,
         now: nowMs,
@@ -194,7 +196,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
   const selectedBoothItems = useMemo(() => {
     if (!selectedBooth) return [];
     return dataset.tenant_items
-      .filter((i) => i.tenant_id === selectedBooth.id && i.is_active)
+      .filter((i) => i.tenant_id === selectedBooth.tenant_id && i.is_active)
       .sort((a, b) => a.sort_order - b.sort_order);
   }, [dataset.tenant_items, selectedBooth]);
 
@@ -542,8 +544,8 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
             const isColdBoosted =
               booth.is_cold_bounty && (coldRemainingMs === null || coldRemainingMs > 0);
             const stampImg =
-              booth.stamp_image_url ||
-              makeFallbackBoothBadge(booth.booth_number, booth.booth_name);
+              booth.resolved_stamp_image_url ||
+              makeFallbackBoothBadge(booth.booth_number, booth.brand_name);
 
             return (
               <button
@@ -563,7 +565,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                   {isColdBoosted ? (
                     <span className="inline-flex items-center gap-0.5 text-amber-300">
                       <Zap className="h-3 w-3" />
-                      {booth.cold_bounty_multiplier}x
+                      {booth.cold_bounty_multiplier ?? event.cold_bounty_multiplier}x
                     </span>
                   ) : unlocked ? (
                     <span className="inline-flex items-center gap-0.5 text-emerald-300">
@@ -587,7 +589,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                 >
                   <img
                     src={stampImg}
-                    alt={`${booth.booth_name} stamp`}
+                    alt={`${booth.brand_name} stamp`}
                     className="h-full w-full object-cover"
                   />
                   {!unlocked && (
@@ -599,7 +601,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
 
                 <div className="w-full">
                   <p className="truncate text-xs font-bold text-white sm:text-sm">
-                    {booth.booth_name}
+                    {booth.brand_name}
                   </p>
                   {isColdBoosted && coldRemainingMs !== null ? (
                     <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-amber-300 tabular-nums">
@@ -638,7 +640,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         ) : (
           <div className="mt-4 space-y-2">
             {participantTxs.map((tx) => {
-              const booth = eventBooths.find((b) => b.id === tx.tenant_id);
+              const booth = eventBooths.find((b) => b.id === tx.tenant_event_id);
               const isVoided = tx.status === 'voided';
               return (
                 <div
@@ -655,7 +657,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                         {booth?.booth_number ?? 'BOOTH'}
                       </span>
                       <span className="font-bold text-white">
-                        {booth?.booth_name ?? 'Creator Booth'}
+                        {booth?.brand_name ?? 'Creator Booth'}
                       </span>
                       {tx.multiplier_applied > 1 && !isVoided && (
                         <span className="text-[11px] font-bold text-amber-300">
@@ -677,6 +679,11 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                     <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
                       {new Date(tx.created_at).toLocaleString('id-ID')}
                     </p>
+                    <TransactionItemsList
+                      items={tx.items}
+                      voided={isVoided}
+                      className="mt-1"
+                    />
                   </div>
 
                   <div className="text-right font-mono tabular-nums">
@@ -774,13 +781,13 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
               <div className="flex items-center gap-3">
                 <img
                   src={
-                    selectedBooth.stamp_image_url ||
+                    selectedBooth.resolved_stamp_image_url ||
                     makeFallbackBoothBadge(
                       selectedBooth.booth_number,
-                      selectedBooth.booth_name
+                      selectedBooth.brand_name
                     )
                   }
-                  alt={selectedBooth.booth_name}
+                  alt={selectedBooth.brand_name}
                   className="h-14 w-14 rounded-xl border border-slate-700 object-cover"
                 />
                 <div>
@@ -788,7 +795,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                     Booth {selectedBooth.booth_number}
                   </span>
                   <h3 className="text-lg font-bold text-white">
-                    {selectedBooth.booth_name}
+                    {selectedBooth.brand_name}
                   </h3>
                 </div>
               </div>

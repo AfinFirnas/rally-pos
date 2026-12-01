@@ -91,8 +91,8 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
   );
 
   const totalBoothSlots = useMemo(
-    () => dataset.tenants.filter((t) => t.event_id === event.id).length + 1,
-    [dataset.tenants, event.id]
+    () => dataset.tenant_events.filter((te) => te.event_id === event.id).length + 1,
+    [dataset.tenant_events, event.id]
   );
 
   const standing = useMemo(() => {

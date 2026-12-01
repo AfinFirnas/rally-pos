@@ -54,8 +54,11 @@ async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
-    errors = exc.errors()
+    # Drop `ctx`: for custom validators it holds the raw ValueError object, which
+    # is not JSON-serializable and would turn this 422 into a 500.
+    errors = [{k: v for k, v in err.items() if k != "ctx"} for err in exc.errors()]
     first_msg = errors[0].get("msg", "Invalid request payload.") if errors else "Invalid request payload."
+    first_msg = first_msg.removeprefix("Value error, ")
     return JSONResponse(
         status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
         content={
@@ -80,5 +83,6 @@ app.include_router(events.router)
 app.include_router(leaderboard.router)
 app.include_router(pos.router)
 app.include_router(booths.router)
+app.include_router(booths.tenants_router)
 app.include_router(meetups.router)
 app.include_router(admin.router)

@@ -64,8 +64,6 @@ class UserOut(ApiBaseModel):
     is_merchant: bool
     is_admin: bool
     active_view_mode: ViewMode
-    merchant_brand_name: str | None = None
-    merchant_bio: str | None = None
     lifetime_actual_spent_idr: int = 0
     lifetime_sales_idr: int = 0
     events_count: int = 0
@@ -167,33 +165,55 @@ class EventParticipantOut(ApiBaseModel):
 
 
 class TenantOut(ApiBaseModel):
+    """Global, persistent merchant brand (public.tenants)."""
+
     id: str
+    owner_user_id: str
+    brand_name: str
+    description: str = ""
+    default_stamp_image_url: str | None = None
+    created_at: str
+    updated_at: str
+
+    @field_validator("id", "owner_user_id", mode="before")
+    @classmethod
+    def _coerce_uuids(cls, v: Any) -> Any:
+        return _to_str(v)
+
+    @field_validator("created_at", "updated_at", mode="before")
+    @classmethod
+    def _coerce_dates(cls, v: Any) -> Any:
+        return _to_iso(v) if v is not None else None
+
+
+class TenantEventOut(ApiBaseModel):
+    """A brand's booth in one event (public.tenant_events) + server-computed total_buyers."""
+
+    id: str
+    tenant_id: str
     event_id: str
-    user_id: str
     booth_number: str
-    booth_name: str
-    description: str
-    stamp_image_url: str
+    stamp_image_url: str | None = None
     event_sales_idr: int
     unique_stamps_count: int
     total_buyers: int = 0
     is_cold_bounty: bool
     cold_bounty_expires_at: str | None = None
-    cold_bounty_multiplier: float
+    cold_bounty_multiplier: float | None = None
     is_hidden_bounty: bool
     hidden_bounty_bonus_idr: int
     created_at: str
     updated_at: str
 
-    @field_validator("id", "event_id", "user_id", mode="before")
+    @field_validator("id", "tenant_id", "event_id", mode="before")
     @classmethod
     def _coerce_uuids(cls, v: Any) -> Any:
         return _to_str(v)
 
     @field_validator("cold_bounty_multiplier", mode="before")
     @classmethod
-    def _coerce_float(cls, v: Any) -> float:
-        return float(v)
+    def _coerce_float(cls, v: Any) -> float | None:
+        return float(v) if v is not None else None
 
     @field_validator("cold_bounty_expires_at", "created_at", "updated_at", mode="before")
     @classmethod
@@ -202,6 +222,8 @@ class TenantOut(ApiBaseModel):
 
 
 class TenantItemOut(ApiBaseModel):
+    """Reusable menu item of a global brand (tenant_id = tenants.id)."""
+
     id: str
     tenant_id: str
     item_name: str
@@ -225,11 +247,11 @@ class StampOut(ApiBaseModel):
     id: str
     event_id: str
     participant_id: str
-    tenant_id: str | None = None
+    tenant_event_id: str | None = None
     stamp_type: StampType
     unlocked_at: str
 
-    @field_validator("id", "event_id", "participant_id", "tenant_id", mode="before")
+    @field_validator("id", "event_id", "participant_id", "tenant_event_id", mode="before")
     @classmethod
     def _coerce_uuids(cls, v: Any) -> Any:
         return _to_str(v)
@@ -240,11 +262,27 @@ class StampOut(ApiBaseModel):
         return _to_iso(v)
 
 
-class TransactionItemSummary(ApiBaseModel):
-    item_id: str | None = None
-    item_name: str
-    quantity: int = Field(gt=0)
-    unit_price_idr: int = Field(gt=0)
+class TransactionItemOut(ApiBaseModel):
+    """Immutable receipt line snapshot (public.transaction_items)."""
+
+    id: str
+    transaction_id: str
+    tenant_item_id: str | None = None
+    item_name_snapshot: str
+    unit_price_idr: int
+    quantity: int
+    subtotal_idr: int
+    created_at: str
+
+    @field_validator("id", "transaction_id", "tenant_item_id", mode="before")
+    @classmethod
+    def _coerce_uuids(cls, v: Any) -> Any:
+        return _to_str(v)
+
+    @field_validator("created_at", mode="before")
+    @classmethod
+    def _coerce_dates(cls, v: Any) -> Any:
+        return _to_iso(v)
 
 
 class TransactionOut(ApiBaseModel):
@@ -252,7 +290,7 @@ class TransactionOut(ApiBaseModel):
     client_tx_id: str | None = None
     event_id: str
     participant_id: str
-    tenant_id: str
+    tenant_event_id: str
     actual_amount_idr: int
     leaderboard_amount_idr: int
     multiplier_applied: float
@@ -261,13 +299,13 @@ class TransactionOut(ApiBaseModel):
     status: TransactionStatus
     is_flagged: bool
     flag_reason: str | None = None
-    item_summary: list[TransactionItemSummary] | None = None
+    items: list[TransactionItemOut] = Field(default_factory=list)
     voided_at: str | None = None
     voided_by_user_id: str | None = None
     created_at: str
 
     @field_validator(
-        "id", "event_id", "participant_id", "tenant_id", "voided_by_user_id", mode="before"
+        "id", "event_id", "participant_id", "tenant_event_id", "voided_by_user_id", mode="before"
     )
     @classmethod
     def _coerce_uuids(cls, v: Any) -> Any:
@@ -361,6 +399,7 @@ class EventsBootstrapResponse(BaseModel):
     events: list[EventOut]
     participants: list[EventParticipantOut]
     tenants: list[TenantOut]
+    tenant_events: list[TenantEventOut]
     tenant_items: list[TenantItemOut]
     stamps: list[StampOut]
     transactions: list[TransactionOut]
@@ -372,17 +411,31 @@ class EventsBootstrapResponse(BaseModel):
 class EventDetailResponse(BaseModel):
     event: EventOut
     tenants: list[TenantOut]
+    tenant_events: list[TenantEventOut]
     tenant_items: list[TenantItemOut]
     participants_count: int
     my_participant: EventParticipantOut | None = None
     my_tenant: TenantOut | None = None
+    my_tenant_event: TenantEventOut | None = None
 
 
 class CheckInRequest(BaseModel):
+    """Merchant tickets register a booth (tenant_events) for the caller's brand.
+
+    Returning merchants reuse their existing global brand + menu; `brand_name` /
+    `brand_description` are only used to create a brand when they have none yet.
+    `tenant_id` picks which of the caller's brands to use if they own several.
+    """
+
     uid_code: str = Field(min_length=3)
-    booth_name: str | None = None
-    booth_number: str | None = None
-    booth_bio: str | None = None
+    booth_number: str | None = Field(default=None, max_length=20)
+    tenant_id: str | None = None
+    brand_name: str | None = Field(
+        default=None, max_length=100, validation_alias=AliasChoices("brand_name", "booth_name")
+    )
+    brand_description: str | None = Field(
+        default=None, validation_alias=AliasChoices("brand_description", "booth_bio")
+    )
 
 
 class CheckInResponse(BaseModel):
@@ -390,6 +443,8 @@ class CheckInResponse(BaseModel):
     role_type: TicketRoleType
     participant: EventParticipantOut
     tenant: TenantOut | None = None
+    tenant_event: TenantEventOut | None = None
+    is_new_brand: bool = False
     check_in_stamp: StampOut
     ticket_uid: TicketUidOut | None = None
     user: UserOut | None = None
@@ -398,14 +453,21 @@ class CheckInResponse(BaseModel):
 
 class LinkBoothRequest(BaseModel):
     uid_code: str = Field(min_length=3)
-    booth_name: str = Field(min_length=2, max_length=100)
-    booth_number: str | None = None
-    bio: str | None = ""
+    booth_number: str | None = Field(default=None, max_length=20)
+    tenant_id: str | None = None
+    brand_name: str | None = Field(
+        default=None, max_length=100, validation_alias=AliasChoices("brand_name", "booth_name")
+    )
+    brand_description: str | None = Field(
+        default=None, validation_alias=AliasChoices("brand_description", "bio")
+    )
 
 
 class LinkBoothResponse(BaseModel):
     user: UserOut
     tenant: TenantOut
+    tenant_event: TenantEventOut
+    is_new_brand: bool = False
     participant: EventParticipantOut
     check_in_stamp: StampOut
     ticket_uid: TicketUidOut | None = None
@@ -417,14 +479,36 @@ class LinkBoothResponse(BaseModel):
 
 
 class UpdateBoothProfileRequest(BaseModel):
-    booth_name: str = Field(min_length=2, max_length=100)
-    booth_number: str = Field(min_length=1, max_length=20)
-    description: str = ""
-    stamp_image_url: str = ""
+    """Partial update of a booth and its brand. Omitted fields stay unchanged.
+
+    brand_name / description / default_stamp_image_url update the global brand
+    (shared by every event); booth_number / stamp_image_url update this event's
+    booth only. Send stamp_image_url: null to drop the per-event artwork override.
+    """
+
+    brand_name: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=100,
+        validation_alias=AliasChoices("brand_name", "booth_name"),
+    )
+    description: str | None = None
+    default_stamp_image_url: str | None = None
+    booth_number: str | None = Field(default=None, min_length=1, max_length=20)
+    stamp_image_url: str | None = None
 
 
 class TenantEnvelope(BaseModel):
     tenant: TenantOut
+
+
+class TenantEventEnvelope(BaseModel):
+    tenant_event: TenantEventOut
+
+
+class BoothEnvelope(BaseModel):
+    tenant: TenantOut
+    tenant_event: TenantEventOut
 
 
 class CreateBoothItemRequest(BaseModel):
@@ -452,6 +536,7 @@ class DeleteBoothItemResponse(BaseModel):
 
 class BoothAnalyticsResponse(BaseModel):
     tenant: TenantOut
+    tenant_event: TenantEventOut
     total_sales_idr: int
     completed_transactions_count: int
     voided_transactions_count: int
@@ -465,6 +550,17 @@ class BoothAnalyticsResponse(BaseModel):
 # ============================================================================
 
 
+class CheckoutItemIn(BaseModel):
+    """One keranjang line. tenant_item_id is optional (ad-hoc / custom-amount lines)."""
+
+    tenant_item_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("tenant_item_id", "item_id")
+    )
+    item_name: str = Field(min_length=1, max_length=120)
+    unit_price_idr: int = Field(ge=0, le=999_999_999)
+    quantity: int = Field(gt=0, le=999)
+
+
 class PosCheckoutRequest(BaseModel):
     client_tx_id: str = Field(
         validation_alias=AliasChoices("client_tx_id", "transaction_uuid"),
@@ -472,16 +568,30 @@ class PosCheckoutRequest(BaseModel):
         max_length=128,
     )
     event_id: str
-    tenant_id: str
+    # Legacy clients/offline queues sent the per-event booth id as tenant_id;
+    # migration 001 kept those ids as tenant_events.id, so both names work.
+    tenant_event_id: str = Field(validation_alias=AliasChoices("tenant_event_id", "tenant_id"))
     buyer_qr_code: str = Field(min_length=4, max_length=32)
     actual_amount_idr: int = Field(gt=0)
-    item_summary: list[TransactionItemSummary] | None = None
+    items: list[CheckoutItemIn] | None = Field(
+        default=None, max_length=100, validation_alias=AliasChoices("items", "item_summary")
+    )
+
+    @model_validator(mode="after")
+    def _items_must_match_total(self) -> "PosCheckoutRequest":
+        if self.items:
+            total = sum(item.unit_price_idr * item.quantity for item in self.items)
+            if total != self.actual_amount_idr:
+                raise ValueError(
+                    f"Line items total {total} IDR but actual_amount_idr is {self.actual_amount_idr} IDR."
+                )
+        return self
 
 
 class PosCheckoutResponse(BaseModel):
     transaction: TransactionOut
     participant: EventParticipantOut
-    tenant: TenantOut
+    tenant_event: TenantEventOut
     unlocked_stamp: StampOut | None = None
     hidden_bounty_triggered: bool
     hidden_bounty_bonus_idr: int
@@ -495,7 +605,7 @@ class PosReverseRequest(BaseModel):
 class PosReverseResponse(BaseModel):
     transaction: TransactionOut
     participant: EventParticipantOut
-    tenant: TenantOut
+    tenant_event: TenantEventOut
     reversed_stamp_id: str | None = None
     deduct_actual_idr: int
     deduct_leaderboard_idr: int
@@ -645,13 +755,15 @@ class TicketsListResponse(BaseModel):
 
 
 class ActivateColdBountyRequest(BaseModel):
-    tenant_ids: list[str] = Field(min_length=1, max_length=3)
+    tenant_event_ids: list[str] = Field(
+        min_length=1, max_length=3, validation_alias=AliasChoices("tenant_event_ids", "tenant_ids")
+    )
     multiplier: float = Field(default=1.5, ge=1.0, le=5.0)
     duration_minutes: int = Field(default=30, ge=5, le=240)
 
 
 class ActivateColdBountyResponse(BaseModel):
-    tenants: list[TenantOut]
+    tenant_events: list[TenantEventOut]
     announcement: EventChatMessageOut | None = None
 
 
@@ -663,8 +775,8 @@ class RotateHiddenBountyRequest(BaseModel):
     count: int | None = Field(default=None, ge=1, le=20)
 
 
-class TenantsListResponse(BaseModel):
-    tenants: list[TenantOut]
+class TenantEventsListResponse(BaseModel):
+    tenant_events: list[TenantEventOut]
 
 
 class TransactionEnvelope(BaseModel):

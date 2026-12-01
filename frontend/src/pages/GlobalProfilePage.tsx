@@ -19,6 +19,8 @@ import {
 import { useApp } from '../context/AppContext';
 import { BecomeMerchantModal } from '../components/BecomeMerchantModal';
 import { formatIdr } from '../lib/ledgerEngine';
+import { buildEventBooths } from '../lib/booths';
+import type { EventBooth } from '../types/types';
 
 interface BadgeDefinition {
   id: string;
@@ -60,7 +62,8 @@ const BUYER_TROPHY_BADGES: BadgeDefinition[] = [
 ];
 
 export const GlobalProfilePage: React.FC = () => {
-  const { currentUser, dataset, userParticipants, userTenants } = useApp();
+  // userTenants = the user's global brands; userBooths = their per-event booths
+  const { currentUser, dataset, userParticipants, userTenants, userBooths } = useApp();
   const [merchantModalOpen, setMerchantModalOpen] = useState(false);
 
   const profileStats = useMemo(() => {
@@ -78,15 +81,15 @@ export const GlobalProfilePage: React.FC = () => {
         eventAlbums: [] as Array<{
           event: (typeof dataset.events)[number];
           participant: (typeof dataset.event_participants)[number] | null;
-          tenant: (typeof dataset.tenants)[number] | null;
+          myBooth: EventBooth | null;
           stamps: typeof dataset.stamps;
-          eventBooths: typeof dataset.tenants;
+          eventBooths: EventBooth[];
         }>,
       };
     }
 
     const participantIds = new Set(userParticipants.map((p) => p.id));
-    const tenantIds = new Set(userTenants.map((t) => t.id));
+    const boothIds = new Set(userBooths.map((b) => b.id));
 
     // Private actual_spent_idr computed across joined events (rolled up truthfully)
     const computedActualSpent = userParticipants.reduce(
@@ -100,16 +103,16 @@ export const GlobalProfilePage: React.FC = () => {
 
     const joinedEventIds = new Set([
       ...userParticipants.map((p) => p.event_id),
-      ...userTenants.map((t) => t.event_id),
+      ...userBooths.map((b) => b.event_id),
     ]);
 
     const userBoothStamps = dataset.stamps.filter(
       (s) =>
         participantIds.has(s.participant_id) &&
         s.stamp_type === 'booth' &&
-        s.tenant_id !== null
+        s.tenant_event_id !== null
     );
-    const uniqueBoothIds = new Set(userBoothStamps.map((s) => s.tenant_id as string));
+    const uniqueBoothIds = new Set(userBoothStamps.map((s) => s.tenant_event_id as string));
 
     // Evaluate dynamic badge unlocks + persisted badges
     const earnedBadgeSet = new Set<string>(currentUser.earned_badges);
@@ -132,8 +135,8 @@ export const GlobalProfilePage: React.FC = () => {
 
     // Check Completionist per event
     for (const p of userParticipants) {
-      const totalEventBooths = dataset.tenants.filter(
-        (t) => t.event_id === p.event_id
+      const totalEventBooths = dataset.tenant_events.filter(
+        (te) => te.event_id === p.event_id
       ).length;
       const stampedHere = dataset.stamps.filter(
         (s) =>
@@ -148,9 +151,9 @@ export const GlobalProfilePage: React.FC = () => {
 
     // Merchant lifetime analytics (strictly real sales, never multiplied)
     const merchantCompletedTxs = dataset.transactions.filter(
-      (t) => tenantIds.has(t.tenant_id) && t.status === 'completed'
+      (t) => boothIds.has(t.tenant_event_id) && t.status === 'completed'
     );
-    const computedSales = userTenants.reduce((sum, t) => sum + t.event_sales_idr, 0);
+    const computedSales = userBooths.reduce((sum, b) => sum + b.event_sales_idr, 0);
     const lifetimeMerchantSalesIdr = Math.max(
       currentUser.lifetime_sales_idr,
       computedSales
@@ -160,8 +163,8 @@ export const GlobalProfilePage: React.FC = () => {
       totalMerchantOrders > 0
         ? Math.round(lifetimeMerchantSalesIdr / totalMerchantOrders)
         : 0;
-    const totalBoothStampsIssued = userTenants.reduce(
-      (sum, t) => sum + t.unique_stamps_count,
+    const totalBoothStampsIssued = userBooths.reduce(
+      (sum, b) => sum + b.unique_stamps_count,
       0
     );
 
@@ -182,14 +185,14 @@ export const GlobalProfilePage: React.FC = () => {
       .map((ev) => {
         const participant =
           userParticipants.find((p) => p.event_id === ev.id) ?? null;
-        const tenant = userTenants.find((t) => t.event_id === ev.id) ?? null;
+        const myBooth = userBooths.find((b) => b.event_id === ev.id) ?? null;
         const stamps = participant
           ? dataset.stamps.filter(
               (s) => s.event_id === ev.id && s.participant_id === participant.id
             )
           : [];
-        const eventBooths = dataset.tenants.filter((t) => t.event_id === ev.id);
-        return { event: ev, participant, tenant, stamps, eventBooths };
+        const eventBooths = buildEventBooths(dataset, ev.id);
+        return { event: ev, participant, myBooth, stamps, eventBooths };
       });
 
     return {
@@ -204,7 +207,7 @@ export const GlobalProfilePage: React.FC = () => {
       merchantBadges,
       eventAlbums,
     };
-  }, [currentUser, dataset, userParticipants, userTenants]);
+  }, [currentUser, dataset, userParticipants, userBooths]);
 
   if (!currentUser) return null;
 
@@ -237,9 +240,10 @@ export const GlobalProfilePage: React.FC = () => {
                 )}
               </div>
               <p className="mt-0.5 text-sm text-slate-400">{currentUser.email}</p>
-              {currentUser.merchant_brand_name && (
+              {userTenants.length > 0 && (
                 <p className="mt-1 text-xs font-medium text-emerald-300">
-                  Booth Brand: {currentUser.merchant_brand_name}
+                  Booth Brand{userTenants.length > 1 ? 's' : ''}:{' '}
+                  {userTenants.map((t) => t.brand_name).join(', ')}
                 </p>
               )}
             </div>
@@ -373,7 +377,7 @@ export const GlobalProfilePage: React.FC = () => {
               </h2>
             </div>
             <span className="text-xs font-medium text-emerald-300">
-              {currentUser.merchant_brand_name ?? currentUser.username}
+              {userTenants[0]?.brand_name ?? currentUser.username}
             </span>
           </div>
 
@@ -413,7 +417,7 @@ export const GlobalProfilePage: React.FC = () => {
                 {formatIdr(profileStats.merchantAvgOrderIdr)}
               </p>
               <p className="mt-1 text-xs text-slate-400">
-                Across {userTenants.length} booth event(s)
+                Across {userBooths.length} booth event(s)
               </p>
             </div>
           </div>
@@ -473,13 +477,13 @@ export const GlobalProfilePage: React.FC = () => {
         ) : (
           <div className="grid gap-4 md:grid-cols-2">
             {profileStats.eventAlbums.map(
-              ({ event, participant, tenant, stamps, eventBooths }) => {
+              ({ event, participant, myBooth, stamps, eventBooths }) => {
                 const totalAlbumSlots = eventBooths.length + 1;
                 const checkInUnlocked = stamps.some((s) => s.stamp_type === 'checkin');
                 const stampedBoothIds = new Set(
                   stamps
-                    .filter((s) => s.stamp_type === 'booth' && s.tenant_id)
-                    .map((s) => s.tenant_id as string)
+                    .filter((s) => s.stamp_type === 'booth' && s.tenant_event_id)
+                    .map((s) => s.tenant_event_id as string)
                 );
 
                 return (
@@ -534,10 +538,10 @@ export const GlobalProfilePage: React.FC = () => {
                       </div>
                     )}
 
-                    {tenant && (
+                    {myBooth && (
                       <div className="mt-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-                        Booth <strong>{tenant.booth_number}</strong> &middot; {tenant.booth_name} &mdash;
-                        Real Sales: <strong>{formatIdr(tenant.event_sales_idr)}</strong>
+                        Booth <strong>{myBooth.booth_number}</strong> &middot; {myBooth.brand_name} &mdash;
+                        Real Sales: <strong>{formatIdr(myBooth.event_sales_idr)}</strong>
                       </div>
                     )}
 
@@ -566,12 +570,12 @@ export const GlobalProfilePage: React.FC = () => {
                                   ? 'border-emerald-400/60 bg-slate-900 shadow-sm'
                                   : 'border-slate-800 bg-slate-950/60 opacity-40 grayscale'
                               }`}
-                              title={`${booth.booth_number} ${booth.booth_name}${hasStamp ? ' (Stamped)' : ' (Locked)'}`}
+                              title={`${booth.booth_number} ${booth.brand_name}${hasStamp ? ' (Stamped)' : ' (Locked)'}`}
                             >
-                              {booth.stamp_image_url ? (
+                              {booth.resolved_stamp_image_url ? (
                                 <img
-                                  src={booth.stamp_image_url}
-                                  alt={booth.booth_name}
+                                  src={booth.resolved_stamp_image_url}
+                                  alt={booth.brand_name}
                                   className="h-full w-full object-cover"
                                 />
                               ) : (

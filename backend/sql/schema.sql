@@ -1,6 +1,18 @@
 -- ============================================================================
--- RallyPOS Standalone PostgreSQL 16+ Schema
+-- RallyPOS Standalone PostgreSQL 16+ Schema (Phase 1 normalized model)
 -- Tables, Constraints, Partial Unique Indexes & Triggers
+--
+-- FRESH INSTALLS ONLY. This file describes the current schema for an empty
+-- database. Databases created from the pre-Phase-1 schema must be upgraded with
+-- sql/migrations/001_phase1_tenant_events_and_tx_items.sql instead
+-- (re-running this file does NOT reshape existing tables).
+--
+-- Booth model:
+--   tenants            global, persistent merchant brand (owned by a user)
+--   tenant_events      a brand's booth participation in one event
+--   tenant_items       the brand's reusable global menu
+--   transactions       POS sales, booked against a tenant_events booth
+--   transaction_items  immutable receipt line-item snapshots per sale
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -17,8 +29,6 @@ CREATE TABLE IF NOT EXISTS public.users (
     is_admin BOOLEAN NOT NULL DEFAULT FALSE,
     active_view_mode TEXT NOT NULL DEFAULT 'buyer'
         CHECK (active_view_mode IN ('buyer', 'merchant')),
-    merchant_brand_name TEXT,
-    merchant_bio TEXT,
     lifetime_actual_spent_idr BIGINT NOT NULL DEFAULT 0
         CHECK (lifetime_actual_spent_idr >= 0),
     lifetime_sales_idr BIGINT NOT NULL DEFAULT 0
@@ -134,40 +144,62 @@ CREATE INDEX IF NOT EXISTS idx_event_participants_qr
     ON public.event_participants (event_id, UPPER(qr_code));
 
 -- ----------------------------------------------------------------------------
--- 5. TENANTS (Booths per Event)
+-- 5. TENANTS (Global Persistent Merchant Brands)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.tenants (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
-    event_id UUID NOT NULL REFERENCES public.events (id) ON DELETE CASCADE,
-    user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
-    booth_number TEXT NOT NULL,
-    booth_name TEXT NOT NULL,
+    owner_user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
+    brand_name TEXT NOT NULL
+        CHECK (char_length(btrim(brand_name)) > 0),
     description TEXT NOT NULL DEFAULT '',
-    stamp_image_url TEXT NOT NULL DEFAULT '',
+    default_stamp_image_url TEXT,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- One brand name per owner (case-insensitive); an owner may run several brands.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tenants_owner_brand_ci
+    ON public.tenants (owner_user_id, LOWER(btrim(brand_name)));
+
+-- ----------------------------------------------------------------------------
+-- 6. TENANT EVENTS (A Brand's Booth Participation in One Event)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.tenant_events (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES public.tenants (id) ON DELETE CASCADE,
+    event_id UUID NOT NULL REFERENCES public.events (id) ON DELETE CASCADE,
+    booth_number TEXT NOT NULL
+        CHECK (char_length(btrim(booth_number)) > 0),
+    -- Optional per-event artwork override; falls back to tenants.default_stamp_image_url.
+    stamp_image_url TEXT,
     event_sales_idr BIGINT NOT NULL DEFAULT 0
         CHECK (event_sales_idr >= 0),
     unique_stamps_count INTEGER NOT NULL DEFAULT 0
         CHECK (unique_stamps_count >= 0),
     is_cold_bounty BOOLEAN NOT NULL DEFAULT FALSE,
     cold_bounty_expires_at TIMESTAMPTZ,
-    cold_bounty_multiplier NUMERIC(4, 2) NOT NULL DEFAULT 1.50
-        CHECK (cold_bounty_multiplier >= 1.00),
+    -- NULL falls back to events.cold_bounty_multiplier at checkout.
+    cold_bounty_multiplier NUMERIC(4, 2)
+        CHECK (cold_bounty_multiplier IS NULL OR cold_bounty_multiplier >= 1.00),
     is_hidden_bounty BOOLEAN NOT NULL DEFAULT FALSE,
-    hidden_bounty_bonus_idr BIGINT NOT NULL DEFAULT 25000
+    hidden_bounty_bonus_idr BIGINT NOT NULL DEFAULT 0
         CHECK (hidden_bounty_bonus_idr >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT uq_tenant_event_user UNIQUE (event_id, user_id),
-    CONSTRAINT uq_tenant_event_booth UNIQUE (event_id, booth_number)
+    CONSTRAINT uq_tenant_events_event_tenant UNIQUE (event_id, tenant_id)
 );
 
-CREATE INDEX IF NOT EXISTS idx_tenants_cold_radar
-    ON public.tenants (event_id, unique_stamps_count ASC, booth_number ASC);
-CREATE INDEX IF NOT EXISTS idx_tenants_user
-    ON public.tenants (user_id, event_id);
+-- Booth numbers are unique per event, case-insensitively ("a-01" == "A-01").
+-- The API maps violations of this index to HTTP 409 Conflict.
+CREATE UNIQUE INDEX IF NOT EXISTS uq_tenant_events_event_booth_ci
+    ON public.tenant_events (event_id, LOWER(booth_number));
+CREATE INDEX IF NOT EXISTS idx_tenant_events_event
+    ON public.tenant_events (event_id);
+CREATE INDEX IF NOT EXISTS idx_tenant_events_tenant
+    ON public.tenant_events (tenant_id);
 
 -- ----------------------------------------------------------------------------
--- 6. TENANT ITEMS (Quick-Tap POS Catalog)
+-- 7. TENANT ITEMS (Global Reusable Brand Menu / Quick-Tap POS Catalog)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.tenant_items (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -184,20 +216,21 @@ CREATE INDEX IF NOT EXISTS idx_tenant_items_tenant
     ON public.tenant_items (tenant_id, is_active, sort_order ASC);
 
 -- ----------------------------------------------------------------------------
--- 7. STAMPS (Check-In #1 + Unique Booth Stamps)
+-- 8. STAMPS (Check-In #1 + Unique Booth Stamps)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.stamps (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     event_id UUID NOT NULL REFERENCES public.events (id) ON DELETE CASCADE,
     participant_id UUID NOT NULL REFERENCES public.event_participants (id) ON DELETE CASCADE,
-    tenant_id UUID REFERENCES public.tenants (id) ON DELETE CASCADE,
+    -- NULL only for the check-in stamp (Stamp #1), which is not tied to a booth.
+    tenant_event_id UUID REFERENCES public.tenant_events (id) ON DELETE CASCADE,
     stamp_type TEXT NOT NULL
         CHECK (stamp_type IN ('checkin', 'booth')),
     unlocked_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    CONSTRAINT chk_stamp_type_tenant
+    CONSTRAINT chk_stamp_type_tenant_event
         CHECK (
-            (stamp_type = 'checkin' AND tenant_id IS NULL)
-            OR (stamp_type = 'booth' AND tenant_id IS NOT NULL)
+            (stamp_type = 'checkin' AND tenant_event_id IS NULL)
+            OR (stamp_type = 'booth' AND tenant_event_id IS NOT NULL)
         )
 );
 
@@ -206,21 +239,21 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_stamps_checkin_per_participant
     WHERE stamp_type = 'checkin';
 
 CREATE UNIQUE INDEX IF NOT EXISTS uq_stamps_booth_per_participant
-    ON public.stamps (participant_id, tenant_id)
-    WHERE stamp_type = 'booth' AND tenant_id IS NOT NULL;
+    ON public.stamps (participant_id, tenant_event_id)
+    WHERE stamp_type = 'booth' AND tenant_event_id IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_stamps_event_participant
     ON public.stamps (event_id, participant_id);
 
 -- ----------------------------------------------------------------------------
--- 8. TRANSACTIONS (Idempotent Dual-IDR Master Ledger)
+-- 9. TRANSACTIONS (Idempotent Dual-IDR Master Ledger)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.transactions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     client_tx_id TEXT UNIQUE,
     event_id UUID NOT NULL REFERENCES public.events (id) ON DELETE CASCADE,
     participant_id UUID NOT NULL REFERENCES public.event_participants (id) ON DELETE RESTRICT,
-    tenant_id UUID NOT NULL REFERENCES public.tenants (id) ON DELETE RESTRICT,
+    tenant_event_id UUID NOT NULL REFERENCES public.tenant_events (id) ON DELETE CASCADE,
     actual_amount_idr BIGINT NOT NULL
         CHECK (actual_amount_idr > 0),
     leaderboard_amount_idr BIGINT NOT NULL
@@ -234,29 +267,54 @@ CREATE TABLE IF NOT EXISTS public.transactions (
         CHECK (status IN ('completed', 'voided')),
     is_flagged BOOLEAN NOT NULL DEFAULT FALSE,
     flag_reason TEXT,
-    item_summary JSONB,
     voided_at TIMESTAMPTZ,
     voided_by_user_id UUID REFERENCES public.users (id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
 CREATE INDEX IF NOT EXISTS idx_transactions_cooldown
-    ON public.transactions (event_id, participant_id, tenant_id, created_at DESC)
+    ON public.transactions (event_id, participant_id, tenant_event_id, created_at DESC)
     WHERE status = 'completed';
 
 CREATE INDEX IF NOT EXISTS idx_transactions_streak_window
     ON public.transactions (event_id, participant_id, created_at DESC)
     WHERE status = 'completed';
 
-CREATE INDEX IF NOT EXISTS idx_transactions_tenant_analytics
-    ON public.transactions (tenant_id, status, created_at DESC);
+-- Serves server-side total_buyers (COUNT(DISTINCT participant_id) filtered by
+-- tenant_event_id + status) and booth analytics (recent sales) through its
+-- (tenant_event_id, status) prefix, so no second index is needed.
+CREATE INDEX IF NOT EXISTS idx_transactions_tenant_event_status
+    ON public.transactions (tenant_event_id, status, created_at DESC);
 
 CREATE INDEX IF NOT EXISTS idx_transactions_flagged
     ON public.transactions (event_id, created_at DESC)
     WHERE is_flagged = TRUE;
 
 -- ----------------------------------------------------------------------------
--- 9. EVENT CHAT MESSAGES (Announcements & Cosplay/Meetup Board)
+-- 10. TRANSACTION ITEMS (Immutable POS Receipt Line Items / Saved Keranjang)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.transaction_items (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    transaction_id UUID NOT NULL REFERENCES public.transactions (id) ON DELETE CASCADE,
+    -- NULL for ad-hoc / custom-amount charges, or after the menu item is deleted.
+    tenant_item_id UUID REFERENCES public.tenant_items (id) ON DELETE SET NULL,
+    item_name_snapshot TEXT NOT NULL,
+    unit_price_idr BIGINT NOT NULL
+        CHECK (unit_price_idr >= 0),
+    quantity INTEGER NOT NULL
+        CHECK (quantity > 0),
+    subtotal_idr BIGINT NOT NULL
+        CHECK (subtotal_idr >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_transaction_items_subtotal
+        CHECK (subtotal_idr = unit_price_idr * quantity)
+);
+
+CREATE INDEX IF NOT EXISTS idx_transaction_items_transaction
+    ON public.transaction_items (transaction_id);
+
+-- ----------------------------------------------------------------------------
+-- 11. EVENT CHAT MESSAGES (Announcements & Cosplay/Meetup Board)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.event_chat_messages (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -337,3 +395,40 @@ DROP TRIGGER IF EXISTS trg_tenants_updated_at ON public.tenants;
 CREATE TRIGGER trg_tenants_updated_at
     BEFORE UPDATE ON public.tenants
     FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_tenant_events_updated_at ON public.tenant_events;
+CREATE TRIGGER trg_tenant_events_updated_at
+    BEFORE UPDATE ON public.tenant_events
+    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+-- ----------------------------------------------------------------------------
+-- TRANSACTION ITEMS ARE IMMUTABLE RECEIPT SNAPSHOTS
+-- Voids flip transactions.status; line items are never edited. Deletes stay
+-- allowed so ON DELETE CASCADE from transactions/events keeps working, and the
+-- tenant_item_id FK may still be cleared by ON DELETE SET NULL.
+-- ----------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION public.prevent_transaction_item_update()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+AS $$
+BEGIN
+    IF NEW.id = OLD.id
+       AND NEW.transaction_id = OLD.transaction_id
+       AND NEW.item_name_snapshot = OLD.item_name_snapshot
+       AND NEW.unit_price_idr = OLD.unit_price_idr
+       AND NEW.quantity = OLD.quantity
+       AND NEW.subtotal_idr = OLD.subtotal_idr
+       AND NEW.created_at = OLD.created_at
+       AND NEW.tenant_item_id IS NULL
+    THEN
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'transaction_items rows are immutable receipt snapshots (id=%)', OLD.id
+        USING ERRCODE = 'check_violation';
+END;
+$$;
+
+DROP TRIGGER IF EXISTS trg_transaction_items_immutable ON public.transaction_items;
+CREATE TRIGGER trg_transaction_items_immutable
+    BEFORE UPDATE ON public.transaction_items
+    FOR EACH ROW EXECUTE FUNCTION public.prevent_transaction_item_update();

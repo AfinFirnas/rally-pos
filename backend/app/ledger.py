@@ -121,7 +121,7 @@ class VoidReversalEvaluation:
 
 def validate_anti_fraud_and_cooldown(
     *,
-    tenant_id: str,
+    tenant_event_id: str,
     actual_amount_idr: int,
     recent_participant_txs: list[dict[str, Any]],
     recent_tenant_txs: list[dict[str, Any]] | None = None,
@@ -140,8 +140,8 @@ def validate_anti_fraud_and_cooldown(
         tx_dt = parse_timestamp(tx.get("created_at"), now_dt)
         if tx_dt > now_dt:
             continue
-        tx_tenant_id = str(tx["tenant_id"])
-        if tx_tenant_id == str(tenant_id):
+        tx_booth_id = str(tx["tenant_event_id"])
+        if tx_booth_id == str(tenant_event_id):
             if latest_same_booth is None or tx_dt > latest_same_booth:
                 latest_same_booth = tx_dt
         else:
@@ -206,21 +206,21 @@ def validate_anti_fraud_and_cooldown(
 
 def evaluate_sixty_minute_streak(
     *,
-    current_tenant_id: str,
+    current_tenant_event_id: str,
     current_streak_expires_at: datetime | str | None,
     recent_participant_txs: list[dict[str, Any]],
     now: datetime | None = None,
 ) -> StreakEvaluation:
     now_dt = parse_timestamp(now)
     window_start = now_dt - timedelta(minutes=DEFAULT_STREAK_WINDOW_MINUTES)
-    distinct_booths = {str(current_tenant_id)}
+    distinct_booths = {str(current_tenant_event_id)}
 
     for tx in recent_participant_txs:
         if tx.get("status") != "completed":
             continue
         tx_dt = parse_timestamp(tx.get("created_at"), now_dt)
         if window_start <= tx_dt <= now_dt:
-            distinct_booths.add(str(tx["tenant_id"]))
+            distinct_booths.add(str(tx["tenant_event_id"]))
 
     current_exp = (
         parse_timestamp(current_streak_expires_at) if current_streak_expires_at else None
@@ -269,13 +269,15 @@ def calculate_dual_idr_checkout(
     now: datetime | None = None,
     cooldown_seconds: int = DEFAULT_COOLDOWN_SECONDS,
 ) -> DualIdrCheckoutEvaluation:
+    """`tenant` is the booth (public.tenant_events row); a NULL cold_bounty_multiplier
+    falls back to the event's. `recent_*_txs` carry `tenant_event_id`."""
     if actual_amount_idr <= 0:
         raise ValueError("actual_amount_idr must be a positive integer.")
 
     now_dt = parse_timestamp(now)
 
     cooldown = validate_anti_fraud_and_cooldown(
-        tenant_id=str(tenant["id"]),
+        tenant_event_id=str(tenant["id"]),
         actual_amount_idr=actual_amount_idr,
         recent_participant_txs=recent_participant_txs,
         recent_tenant_txs=recent_tenant_txs,
@@ -284,7 +286,7 @@ def calculate_dual_idr_checkout(
     )
 
     streak = evaluate_sixty_minute_streak(
-        current_tenant_id=str(tenant["id"]),
+        current_tenant_event_id=str(tenant["id"]),
         current_streak_expires_at=participant.get("streak_expires_at"),
         recent_participant_txs=recent_participant_txs,
         now=now_dt,
@@ -384,7 +386,7 @@ def evaluate_void_reversal(
     still_qualifies = any(
         str(tx["id"]) != str(tx_to_void["id"])
         and tx.get("status") == "completed"
-        and str(tx["tenant_id"]) == str(tx_to_void["tenant_id"])
+        and str(tx["tenant_event_id"]) == str(tx_to_void["tenant_event_id"])
         and int(tx["actual_amount_idr"]) >= event_min_stamp_spend_idr
         for tx in participant_transactions
     )

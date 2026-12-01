@@ -22,11 +22,28 @@ Note: `apiClient.ts` only triggers the local mock fallback on network/reachabili
 
 ### Shared Model Fields
 
-**`Event.meetup_locations`** (`string[]`, always at least 1 entry)
-Organizer-configured meetup spots offered in the Meetup board's location picker (booths are appended client-side as `Booth <number> (<name>)`). Defaults to `["Main Stage", "Photo Zone A", "Cosplay Lounge", "Food Court"]`. Independent of `venue_zones`, which is no longer used for meetups.
+#### Booth Data Model (Phase 1)
 
-**`Tenant.total_buyers`** (`integer`, server-computed, read-only)
-Distinct buyers (`participant_id`) with at least one **completed** (non-voided) transaction at the booth. Returned on **every** `Tenant` payload (bootstrap, check-in, POS checkout/reverse, booth and organizer endpoints), so it is accurate immediately after a sale or void without re-fetching. Powers the Organizer Floor Traffic Radar (ascending sort) and Merchant Booth Analytics. Not to be confused with `unique_stamps_count`, which still tracks booth stamps unlocked by purchases meeting `min_stamp_spend_idr`.
+A merchant's **brand** is global and persistent; each event they join gets its own **booth** row. Menus belong to the brand and are reused at every event; every sale stores immutable receipt lines.
+
+| Entity | Table | Key fields | Notes |
+|---|---|---|---|
+| `Tenant` | `tenants` | `id`, `owner_user_id`, `brand_name`, `description`, `default_stamp_image_url` | Global brand. One user can own several (unique per owner, case-insensitive name). Brand fields moved here from `users` (`merchant_brand_name` / `merchant_bio` no longer exist). |
+| `TenantEvent` | `tenant_events` | `id`, `tenant_id`, `event_id`, `booth_number`, `stamp_image_url`, `event_sales_idr`, `unique_stamps_count`, `total_buyers`, bounty fields | A brand's booth in one event. `UNIQUE (event_id, tenant_id)`; booth numbers unique per event **case-insensitively**. `stamp_image_url` is an optional per-event override (falls back to the brand default); `cold_bounty_multiplier` may be `null` (falls back to the event's). |
+| `TenantItem` | `tenant_items` | `id`, `tenant_id` (= brand), `item_name`, `price_idr`, `sort_order`, `is_active` | Reusable global menu. No per-event stock in Phase 1. |
+| `Transaction` | `transactions` | `tenant_event_id`, amounts, `status`, …, `items: TransactionItem[]` | Booked against a booth. `item_summary` JSON is gone; receipts are `items`. |
+| `TransactionItem` | `transaction_items` | `id`, `transaction_id`, `tenant_item_id` (nullable), `item_name_snapshot`, `unit_price_idr`, `quantity`, `subtotal_idr`, `created_at` | **Immutable** snapshot of what was charged. Menu edits never change it; voids only set `transactions.status = 'voided'`. `tenant_item_id` is `null` for ad-hoc "Custom Amount" lines (or after the menu item is deleted). `subtotal_idr = unit_price_idr × quantity`. |
+| `Stamp` | `stamps` | `tenant_event_id` | `null` only for the check-in stamp (Stamp #1). |
+
+UI code joins a booth with its brand as `EventBooth` (`TenantEvent` + `owner_user_id`, `brand_name`, `description`, `resolved_stamp_image_url`), see `src/lib/booths.ts`.
+
+Existing databases are upgraded with `backend/sql/migrations/001_phase1_tenant_events_and_tx_items.sql`: legacy per-event `tenants` rows become `tenant_events` **with the same ids** (so legacy booth ids in URLs and offline queues keep working), and `item_summary` JSON is backfilled into `transaction_items`. Older Demo Mode `localStorage` saves are migrated the same way on load (`src/lib/demoMigration.ts`).
+
+**`Event.meetup_locations`** (`string[]`, always at least 1 entry)
+Organizer-configured meetup spots offered in the Meetup board's location picker (booths are appended client-side as `Booth <number> (<brand name>)`). Defaults to `["Main Stage", "Photo Zone A", "Cosplay Lounge", "Food Court"]`. Independent of `venue_zones`, which is no longer used for meetups.
+
+**`TenantEvent.total_buyers`** (`integer`, server-computed, read-only)
+Distinct buyers (`participant_id`) with at least one **completed** (non-voided) transaction at the booth (`tenant_event_id`). Returned on **every** `TenantEvent` payload (bootstrap, event detail, check-in, POS checkout/reverse, booth and organizer endpoints), so it is accurate immediately after a sale or void without re-fetching. Backed by the `transactions (tenant_event_id, status, created_at)` index. Powers the Organizer Floor Traffic Radar (ascending sort) and Merchant Booth Analytics. Not to be confused with `unique_stamps_count`, which still tracks booth stamps unlocked by purchases meeting `min_stamp_spend_idr`.
 
 ---
 
@@ -55,8 +72,6 @@ Authenticate a user with email and password.
     "is_merchant": false,
     "is_admin": false,
     "active_view_mode": "buyer",
-    "merchant_brand_name": null,
-    "merchant_bio": null,
     "lifetime_actual_spent_idr": 0,
     "lifetime_sales_idr": 0,
     "events_count": 1,
@@ -150,15 +165,16 @@ Switch between Attendee (`buyer`) and Booth (`merchant`) views for users with `i
 ### `GET /api/events`
 Hydrate events directory, participant passes, booths, catalog items, stamps, transactions, ticket codes, meetup board messages, and public user profiles.
 
-Each `Event` includes `meetup_locations`; each `Tenant` includes server-computed `total_buyers` (see *Shared Model Fields*). Note: non-organizers only receive their own transactions, so clients must not derive `total_buyers` from `transactions`.
+Each `Event` includes `meetup_locations`; each `TenantEvent` includes server-computed `total_buyers`; each visible `Transaction` includes its receipt `items` (see *Shared Model Fields*). Non-organizers only receive their own transactions (as buyer or as booth owner), so clients must not derive `total_buyers` from `transactions`.
 
 **Response (`200 OK`):**
 ```json
 {
   "events": [ { "...Event" } ],
   "participants": [ { "...EventParticipant" } ],
-  "tenants": [ { "...Tenant" } ],
-  "tenant_items": [ { "...TenantItem" } ],
+  "tenants": [ { "...Tenant (global brands)" } ],
+  "tenant_events": [ { "...TenantEvent (event booths, with total_buyers)" } ],
+  "tenant_items": [ { "...TenantItem (brand menus)" } ],
   "stamps": [ { "...Stamp" } ],
   "transactions": [ { "...Transaction" } ],
   "ticket_uids": [ { "...TicketUid" } ],
@@ -194,17 +210,24 @@ Fetch ranked public leaderboard standings for an event (privacy-safe: omits `act
 ## 3. Event Check-In & Booth Setup
 
 ### `POST /api/events/:eventId/check-in`
-Claim an Event Ticket Code (`TKT-...`), mint a cryptographic `EV-XXXXXX` QR pass, unlock Stamp #1 (`stamp_type: "checkin"`), and auto-register a booth (`Tenant`) the first time a merchant ticket is claimed for this event.
+Claim an Event Ticket Code (`TKT-...`), mint a cryptographic `EV-XXXXXX` QR pass and unlock Stamp #1 (`stamp_type: "checkin"`). A **merchant** ticket also registers this event's booth (`TenantEvent`) for the caller's brand:
 
-`booth_number` is trimmed and upper-cased. If it is already used by another booth in the same event the request fails with **`409 Conflict`** (`"Booth number \"E-04\" is already taken at this event. Choose a different booth number."`); it is never silently reassigned. If omitted, the next free `E-NN` number is assigned.
+- **Returning merchant** (already owns a brand): the brand and its menu are reused; only a new `tenant_events` row is created. `brand_name` / `brand_description` are ignored. If the caller owns several brands, pass `tenant_id` to choose one (default: most recently updated brand).
+- **First-time merchant**: a brand is created from `brand_name` (min 2 chars; defaults to `"<username>'s Booth"`) and `brand_description`.
+- Already has a booth in this event: it is returned unchanged (idempotent).
+
+`booth_number` is trimmed and upper-cased. If another booth in the **same event** already uses it (case-insensitive) the request fails with **`409 Conflict`** (`"Booth number \"A-01\" is already taken at this event. Choose a different booth number."`); the same number in a different event is fine. It is never silently reassigned. If omitted, the next free `E-NN` number is assigned.
+
+Legacy request keys `booth_name` and `booth_bio` are still accepted as aliases of `brand_name` / `brand_description`.
 
 **Request Body:**
 ```json
 {
-  "uid_code": "TKT-DEMO-BYR",
-  "booth_name": "Optional Booth Name",
+  "uid_code": "TKT-DEMO-SLR",
   "booth_number": "E-04",
-  "booth_bio": "Optional summary"
+  "tenant_id": "optional-brand-uuid",
+  "brand_name": "Only used if you have no brand yet",
+  "brand_description": "Optional summary for a new brand"
 }
 ```
 
@@ -212,7 +235,7 @@ Claim an Event Ticket Code (`TKT-...`), mint a cryptographic `EV-XXXXXX` QR pass
 ```json
 {
   "event": { "...Event" },
-  "role_type": "buyer",
+  "role_type": "merchant",
   "participant": {
     "id": "part-uuid",
     "event_id": "event-uuid",
@@ -224,12 +247,14 @@ Claim an Event Ticket Code (`TKT-...`), mint a cryptographic `EV-XXXXXX` QR pass
     "created_at": "2025-05-01T10:00:00.000Z",
     "updated_at": "2025-05-01T10:00:00.000Z"
   },
-  "tenant": null,
+  "tenant": { "...Tenant (brand) | null for buyer tickets" },
+  "tenant_event": { "...TenantEvent (this event's booth) | null for buyer tickets" },
+  "is_new_brand": false,
   "check_in_stamp": {
     "id": "stamp-uuid",
     "event_id": "event-uuid",
     "participant_id": "part-uuid",
-    "tenant_id": null,
+    "tenant_event_id": null,
     "stamp_type": "checkin",
     "unlocked_at": "2025-05-01T10:00:00.000Z"
   },
@@ -240,80 +265,104 @@ Claim an Event Ticket Code (`TKT-...`), mint a cryptographic `EV-XXXXXX` QR pass
 ```
 
 ### `POST /api/events/:eventId/link-booth`
-Upgrade the signed-in attendee to Merchant / Booth mode by claiming a Booth Event Ticket Code (`role_type: "merchant"`). Same `booth_number` rules (and `409 Conflict`) as check-in.
-
-**Request Body:**
-```json
-{
-  "uid_code": "TKT-DEMO-SLR",
-  "booth_name": "Tsukimi Doujin Circle",
-  "booth_number": "E-04",
-  "bio": "Artbooks, holo keychains & commissions"
-}
-```
+Upgrade the signed-in attendee to Merchant / Booth mode by claiming a Booth Event Ticket Code (`role_type: "merchant"`). Same brand-reuse rules, request body and `409 Conflict` as check-in (legacy `booth_name` / `bio` keys accepted). An existing brand is **not** renamed here; use `PATCH /api/booths/:tenantEventId`.
 
 **Response (`200 OK`):**
 ```json
 {
   "user": { "...User (is_merchant: true, active_view_mode: 'merchant')" },
   "tenant": { "...Tenant" },
+  "tenant_event": { "...TenantEvent" },
+  "is_new_brand": true,
   "participant": { "...EventParticipant" },
   "check_in_stamp": { "...Stamp" },
   "ticket_uid": { "...TicketUid" }
 }
 ```
 
-### `PATCH /api/booths/:tenantId`
-Update booth profile metadata and 1:1 square stamp artwork URL/data URI. Returns `409 Conflict` if the new `booth_number` is already used by another booth in the same event.
+### `GET /api/events/:eventId`
+Event detail for one event: its booths, their brands and menus, and the caller's own pass / booth.
+
+**Response (`200 OK`):**
+```json
+{
+  "event": { "...Event" },
+  "tenants": [ { "...Tenant (brands with a booth in this event)" } ],
+  "tenant_events": [ { "...TenantEvent" } ],
+  "tenant_items": [ { "...TenantItem (menus of those brands)" } ],
+  "participants_count": 15,
+  "my_participant": { "...EventParticipant | null" },
+  "my_tenant": { "...Tenant | null" },
+  "my_tenant_event": { "...TenantEvent | null" }
+}
+```
+
+### `PATCH /api/booths/:tenantEventId`
+Partial update of a booth and its brand (booth owner or organizer). Omitted fields are unchanged.
+
+- Brand-level (shared by **every** event): `brand_name` (min 2; legacy alias `booth_name`), `description`, `default_stamp_image_url`.
+- Booth-level (this event only): `booth_number`, `stamp_image_url` (per-event artwork override; send `null` to clear it and fall back to the brand default).
+
+Returns `409 Conflict` if `booth_number` is already used by another booth in the same event (case-insensitive), or if the owner already has another brand with that `brand_name`.
 
 **Request Body:**
 ```json
 {
-  "booth_name": "KitsuneInk Studio",
-  "booth_number": "A-12",
+  "brand_name": "KitsuneInk Studio",
   "description": "Original prints and acrylic standees.",
-  "stamp_image_url": "data:image/png;base64,..."
+  "default_stamp_image_url": "data:image/png;base64,...",
+  "booth_number": "A-12",
+  "stamp_image_url": null
 }
 ```
 
 **Response (`200 OK`):**
 ```json
 {
-  "tenant": { "...Tenant" }
+  "tenant": { "...Tenant" },
+  "tenant_event": { "...TenantEvent" }
 }
 ```
 
-### `POST /api/booths/:tenantId/items`
-Create a quick-tap POS catalog item for a booth.
+### `GET /api/booths/:tenantEventId/analytics`
+Booth analytics (booth owner or organizer).
+
+**Response (`200 OK`):**
+```json
+{
+  "tenant": { "...Tenant" },
+  "tenant_event": { "...TenantEvent" },
+  "total_sales_idr": 1250000,
+  "completed_transactions_count": 14,
+  "voided_transactions_count": 1,
+  "total_buyers": 9,
+  "unique_stamps_count": 8,
+  "recent_transactions": [ { "...Transaction (with items)" } ]
+}
+```
+
+### `POST /api/tenants/:tenantId/items`
+Add an item to the brand's global menu (brand owner or organizer). It appears at every event booth of the brand.
 
 **Request Body:**
 ```json
 {
   "item_name": "Holo Sticker Pack",
   "price_idr": 25000,
-  "sort_order": 1,
+  "sort_order": 4,
   "is_active": true
 }
 ```
 
-**Response (`201 Created` / `200 OK`):**
+**Response (`201 Created`):**
 ```json
 {
   "item": { "...TenantItem" }
 }
 ```
 
-### `PATCH /api/booths/:tenantId/items/:itemId`
-Update or toggle visibility of a booth POS catalog item.
-
-**Request Body:**
-```json
-{
-  "item_name": "Holo Sticker Pack v2",
-  "price_idr": 30000,
-  "is_active": true
-}
-```
+### `PATCH /api/tenants/:tenantId/items/:itemId`
+Partially update a menu item (`item_name`, `price_idr`, `is_active`, `sort_order`). Past receipts keep their snapshot name and price.
 
 **Response (`200 OK`):**
 ```json
@@ -322,8 +371,8 @@ Update or toggle visibility of a booth POS catalog item.
 }
 ```
 
-### `DELETE /api/booths/:tenantId/items/:itemId`
-Delete a booth POS catalog item.
+### `DELETE /api/tenants/:tenantId/items/:itemId`
+Delete a menu item. Existing receipt lines keep their snapshot; their `tenant_item_id` becomes `null`.
 
 **Response (`200 OK`):**
 ```json
@@ -338,23 +387,27 @@ Delete a booth POS catalog item.
 ## 4. POS Checkout & Reversal (Dual-IDR Ledger)
 
 ### `POST /api/pos/checkout`
-Process an idempotent Dual-IDR booth checkout (used both live and when replaying IndexedDB offline queue transactions via `client_tx_id`).
+Record a sale at a booth. The transaction and its `transaction_items` are inserted **atomically** in one DB transaction. The cashier cart (keranjang) lives in client state; the client sends it as `items`.
+
+Rules:
+- `client_tx_id` is an idempotency key: replaying it (e.g. offline-queue sync) returns the original transaction and items unchanged.
+- When `items` is non-empty, `sum(unit_price_idr × quantity)` **must equal** `actual_amount_idr`, else `422`. Clients add one ad-hoc line (`tenant_item_id: null`, `"Custom Amount"`) for any keypad / quick-add remainder (see `buildCheckoutItems` in `src/lib/ledgerEngine.ts`).
+- Lines with a `tenant_item_id` must belong to this booth's brand menu, else `422`. Names and prices are snapshotted as sent (what the buyer was charged), so offline replays keep their original prices.
+- `items` omitted / `null` / `[]` stores a single `"Custom Amount"` line for the full amount.
+- Minimum stamp spend, 60-minute streak, cooldown, cold-booth and hidden-bounty rules are unchanged.
+- Legacy keys `tenant_id` (booth id) and `item_summary` (`item_id` → `tenant_item_id`) are still accepted, so pre-Phase-1 offline queues replay correctly.
 
 **Request Body:**
 ```json
 {
-  "client_tx_id": "pos-550e8400-e29b-41d4-a716-446655440000",
+  "client_tx_id": "pos-1f0e6c6c-...",
   "event_id": "event-uuid",
-  "tenant_id": "tenant-uuid",
+  "tenant_event_id": "booth-uuid",
   "buyer_qr_code": "EV-9X4K2M",
-  "actual_amount_idr": 50000,
-  "item_summary": [
-    {
-      "item_id": "item-uuid",
-      "item_name": "Acrylic Keychain",
-      "quantity": 2,
-      "unit_price_idr": 25000
-    }
+  "actual_amount_idr": 55000,
+  "items": [
+    { "tenant_item_id": "item-uuid", "item_name": "Holo Sticker Pack", "unit_price_idr": 25000, "quantity": 2 },
+    { "tenant_item_id": null, "item_name": "Custom Amount", "unit_price_idr": 5000, "quantity": 1 }
   ]
 }
 ```
@@ -364,33 +417,54 @@ Process an idempotent Dual-IDR booth checkout (used both live and when replaying
 {
   "transaction": {
     "id": "tx-uuid",
-    "client_tx_id": "pos-550e8400-e29b-41d4-a716-446655440000",
+    "client_tx_id": "pos-1f0e6c6c-...",
     "event_id": "event-uuid",
     "participant_id": "part-uuid",
-    "tenant_id": "tenant-uuid",
-    "actual_amount_idr": 50000,
-    "leaderboard_amount_idr": 87500,
+    "tenant_event_id": "booth-uuid",
+    "actual_amount_idr": 55000,
+    "leaderboard_amount_idr": 68750,
     "multiplier_applied": 1.25,
-    "hit_hidden_bounty": true,
-    "hidden_bounty_bonus_idr": 25000,
+    "hit_hidden_bounty": false,
+    "hidden_bounty_bonus_idr": 0,
     "status": "completed",
     "is_flagged": false,
     "flag_reason": null,
-    "item_summary": [ { "...TransactionItemSummary" } ],
+    "items": [
+      {
+        "id": "line-uuid-1",
+        "transaction_id": "tx-uuid",
+        "tenant_item_id": "item-uuid",
+        "item_name_snapshot": "Holo Sticker Pack",
+        "unit_price_idr": 25000,
+        "quantity": 2,
+        "subtotal_idr": 50000,
+        "created_at": "2025-05-17T11:00:00.000Z"
+      },
+      {
+        "id": "line-uuid-2",
+        "transaction_id": "tx-uuid",
+        "tenant_item_id": null,
+        "item_name_snapshot": "Custom Amount",
+        "unit_price_idr": 5000,
+        "quantity": 1,
+        "subtotal_idr": 5000,
+        "created_at": "2025-05-17T11:00:00.000001Z"
+      }
+    ],
     "voided_at": null,
     "voided_by_user_id": null,
-    "created_at": "2025-05-01T11:15:00.000Z"
+    "created_at": "2025-05-17T11:00:00.000Z"
   },
   "participant": { "...EventParticipant (updated totals)" },
-  "tenant": { "...Tenant (updated sales & stamp count, recomputed total_buyers)" },
-  "unlocked_stamp": { "...Stamp | null" },
-  "hidden_bounty_triggered": true,
-  "hidden_bounty_bonus_idr": 25000
+  "tenant_event": { "...TenantEvent (updated sales & stamp count, recomputed total_buyers)" },
+  "unlocked_stamp": { "...Stamp (tenant_event_id set) | null" },
+  "hidden_bounty_triggered": false,
+  "hidden_bounty_bonus_idr": 0
 }
 ```
 
 ### `POST /api/pos/reverse`
-Void a completed transaction (protected by Organizer Admin Void PIN or organizer privilege), deducting Dual-IDR totals and reversing the booth stamp if no other qualifying spend remains.
+Void a transaction (Organizer PIN required for booth owners). Only `transactions.status` changes; the receipt `items` are kept unchanged for the audit trail.
 
 **Request Body:**
 ```json
@@ -403,9 +477,9 @@ Void a completed transaction (protected by Organizer Admin Void PIN or organizer
 **Response (`200 OK`):**
 ```json
 {
-  "transaction": { "...Transaction (status: 'voided')" },
+  "transaction": { "...Transaction (status: 'voided', items unchanged)" },
   "participant": { "...EventParticipant (deducted totals)" },
-  "tenant": { "...Tenant (deducted sales & stamp count, recomputed total_buyers)" },
+  "tenant_event": { "...TenantEvent (deducted sales & stamp count, recomputed total_buyers)" },
   "reversed_stamp_id": "stamp-uuid-or-null",
   "deduct_actual_idr": 50000,
   "deduct_leaderboard_idr": 62500
@@ -570,12 +644,12 @@ Generate a batch of unique Event Ticket Codes or bulk-import parsed CSV codes.
 ```
 
 ### `POST /api/organizer/events/:eventId/cold-bounty`
-Activate a timed Gold Cold-Booth Bounty boost on up to 3 low-traffic booths and optionally broadcast an announcement.
+Activate a timed Gold Cold-Booth Bounty boost on up to 3 low-traffic booths and broadcast a pinned announcement (booths are named by brand). Legacy key `tenant_ids` is accepted as an alias.
 
 **Request Body:**
 ```json
 {
-  "tenant_ids": ["tenant-uuid-1", "tenant-uuid-2"],
+  "tenant_event_ids": ["booth-uuid-1", "booth-uuid-2"],
   "multiplier": 1.25,
   "duration_minutes": 30
 }
@@ -584,22 +658,22 @@ Activate a timed Gold Cold-Booth Bounty boost on up to 3 low-traffic booths and 
 **Response (`200 OK`):**
 ```json
 {
-  "tenants": [ { "...Tenant" } ],
+  "tenant_events": [ { "...TenantEvent" } ],
   "announcement": { "...EventChatMessage | null" }
 }
 ```
 
-### `DELETE /api/organizer/events/:eventId/cold-bounty/:tenantId`
+### `DELETE /api/organizer/events/:eventId/cold-bounty/:tenantEventId`
 Stop an active Cold-Booth Bounty on a specific booth.
 
 **Response (`200 OK`):**
 ```json
 {
-  "tenant": { "...Tenant" }
+  "tenant_event": { "...TenantEvent" }
 }
 ```
 
-### `PATCH /api/organizer/booths/:tenantId/hidden-bounty`
+### `PATCH /api/organizer/booths/:tenantEventId/hidden-bounty`
 Enable or disable Hourly Hidden Bounty status on a single booth.
 
 **Request Body:**
@@ -612,7 +686,7 @@ Enable or disable Hourly Hidden Bounty status on a single booth.
 **Response (`200 OK`):**
 ```json
 {
-  "tenant": { "...Tenant" }
+  "tenant_event": { "...TenantEvent" }
 }
 ```
 
@@ -629,7 +703,7 @@ Randomly rotate secret Hourly Hidden Bounty status across 3–5 booths in an eve
 **Response (`200 OK`):**
 ```json
 {
-  "tenants": [ { "...Tenant" } ]
+  "tenant_events": [ { "...TenantEvent" } ]
 }
 ```
 

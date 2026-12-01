@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import { buildEventBooths, findUserBooth } from '../lib/booths';
 import { offlineQueue, type SyncOutcome } from '../lib/offlineQueue';
 import {
   API_BASE_URL,
@@ -20,11 +21,13 @@ import {
 import type {
   DemoSeedDataset,
   Event,
+  EventBooth,
   EventParticipant,
   OfflineQueueStatusSnapshot,
   OfflineQueuedTransaction,
   Stamp,
   Tenant,
+  TenantEvent,
   TicketRoleType,
   User,
   ViewMode,
@@ -64,9 +67,10 @@ export interface CreateEventPayload {
   meetup_locations: string[];
 }
 
+/** brandName / bio only create a brand when the user has none yet (otherwise it is reused). */
 export interface BecomeMerchantPayload {
-  brandName: string;
-  bio: string;
+  brandName?: string;
+  bio?: string;
   ticketUid: string;
   eventId: string;
   boothNumber?: string;
@@ -76,9 +80,24 @@ export interface JoinEventResult {
   event: Event;
   roleType: TicketRoleType;
   participant: EventParticipant;
+  /** The user's global brand (merchant tickets only). */
   tenant: Tenant | null;
+  /** This event's booth for that brand (merchant tickets only). */
+  tenantEvent: TenantEvent | null;
+  isNewBrand: boolean;
   checkInStamp: Stamp;
   isNewJoin: boolean;
+}
+
+export interface JoinEventParams {
+  eventId: string;
+  uidCode: string;
+  boothNumber?: string;
+  /** Only used to create a brand when the user has none yet. */
+  brandName?: string;
+  brandDescription?: string;
+  /** Pick one of the user's brands when they own several. */
+  tenantId?: string;
 }
 
 export interface AppContextValue {
@@ -93,7 +112,10 @@ export interface AppContextValue {
 
   // Derived helpers for current user
   userParticipants: EventParticipant[];
+  /** The user's global brands (persist across events). */
   userTenants: Tenant[];
+  /** The user's booths across all events, joined with their brand. */
+  userBooths: EventBooth[];
 
   // Auth & Workspace Actions
   registerWithEmail: (payload: RegisterPayload) => Promise<User>;
@@ -104,18 +126,16 @@ export interface AppContextValue {
   switchViewMode: (mode: ViewMode) => Promise<void>;
   createEvent: (payload: CreateEventPayload) => Promise<Event>;
   updateEventMeetupLocations: (eventId: string, locations: string[]) => Promise<Event>;
-  becomeMerchant: (payload: BecomeMerchantPayload) => Promise<{ user: User; tenant: Tenant }>;
+  becomeMerchant: (
+    payload: BecomeMerchantPayload
+  ) => Promise<{ user: User; tenant: Tenant; tenantEvent: TenantEvent }>;
 
   // Event & Ticket Gate Actions
   setActiveEventId: (eventId: string | null) => void;
-  joinEventWithTicketUid: (params: {
-    eventId: string;
-    uidCode: string;
-    boothName?: string;
-    boothNumber?: string;
-  }) => Promise<JoinEventResult>;
+  joinEventWithTicketUid: (params: JoinEventParams) => Promise<JoinEventResult>;
   getParticipantForEvent: (eventId: string) => EventParticipant | null;
-  getTenantForEvent: (eventId: string) => Tenant | null;
+  /** The current user's booth (tenant_events + brand) at an event, if any. */
+  getBoothForEvent: (eventId: string) => EventBooth | null;
 
   // Dataset State & Sync Utilities
   updateDataset: (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => void;
@@ -186,6 +206,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ticket_uids: res.ticket_uids ?? prev.ticket_uids,
         event_participants: res.participants ?? prev.event_participants,
         tenants: res.tenants ?? prev.tenants,
+        tenant_events: res.tenant_events ?? prev.tenant_events,
         tenant_items: res.tenant_items ?? prev.tenant_items,
         stamps: res.stamps ?? prev.stamps,
         transactions: res.transactions ?? prev.transactions,
@@ -243,10 +264,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         await apiClient.processPosCheckout({
           client_tx_id: queued.clientTxId,
           event_id: queued.eventId,
-          tenant_id: queued.tenantId,
+          tenant_event_id: queued.tenantEventId,
           buyer_qr_code: queued.buyerQrCode,
           actual_amount_idr: queued.actualAmountIdr,
-          item_summary: queued.itemSummary,
+          items: queued.items.length > 0 ? queued.items : null,
         });
         setIsFallbackMode(apiClient.isFallbackActive());
         return { outcome: 'synced' };
@@ -307,8 +328,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const userTenants = useMemo(() => {
     if (!currentUser) return [];
-    return dataset.tenants.filter((t) => t.user_id === currentUser.id);
+    return dataset.tenants.filter((t) => t.owner_user_id === currentUser.id);
   }, [dataset.tenants, currentUser]);
+
+  const userBooths = useMemo(() => {
+    if (!currentUser) return [];
+    return buildEventBooths(dataset).filter((b) => b.owner_user_id === currentUser.id);
+  }, [dataset, currentUser]);
 
   const setActiveEventId = useCallback((eventId: string | null) => {
     setActiveEventIdState(eventId);
@@ -501,14 +527,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     async ({
       eventId,
       uidCode,
-      boothName,
       boothNumber,
-    }: {
-      eventId: string;
-      uidCode: string;
-      boothName?: string;
-      boothNumber?: string;
-    }): Promise<JoinEventResult> => {
+      brandName,
+      brandDescription,
+      tenantId,
+    }: JoinEventParams): Promise<JoinEventResult> => {
       if (!currentUser) {
         throw new Error('Please sign in before joining an event.');
       }
@@ -522,9 +545,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         eventId,
         {
           uid_code: normalizedCode,
-          booth_name: boothName,
           booth_number: boothNumber,
-          booth_bio: currentUser.merchant_bio ?? '',
+          brand_name: brandName,
+          brand_description: brandDescription,
+          tenant_id: tenantId,
         },
         currentUser.id
       );
@@ -543,6 +567,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         roleType: res.role_type,
         participant: res.participant,
         tenant: res.tenant,
+        tenantEvent: res.tenant_event,
+        isNewBrand: res.is_new_brand,
         checkInStamp: res.check_in_stamp,
         isNewJoin: res.is_new_join,
       };
@@ -557,16 +583,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ticketUid,
       eventId,
       boothNumber,
-    }: BecomeMerchantPayload): Promise<{ user: User; tenant: Tenant }> => {
+    }: BecomeMerchantPayload): Promise<{ user: User; tenant: Tenant; tenantEvent: TenantEvent }> => {
       if (!currentUser) {
         throw new Error('Authentication required.');
       }
 
-      const cleanBrand = brandName.trim();
-      const cleanBio = bio.trim();
+      const cleanBrand = (brandName ?? '').trim();
+      const cleanBio = (bio ?? '').trim();
       const normalizedCode = ticketUid.trim().toUpperCase();
+      const hasBrand = dataset.tenants.some((t) => t.owner_user_id === currentUser.id);
 
-      if (cleanBrand.length < 2) {
+      if (!hasBrand && cleanBrand.length < 2) {
         throw new Error('Brand / Booth name must be at least 2 characters.');
       }
       if (!normalizedCode) {
@@ -577,9 +604,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         eventId,
         {
           uid_code: normalizedCode,
-          booth_name: cleanBrand,
           booth_number: boothNumber,
-          bio: cleanBio,
+          brand_name: cleanBrand || undefined,
+          brand_description: cleanBio || undefined,
         },
         currentUser.id
       );
@@ -592,9 +619,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
 
       setActiveEventId(eventId);
-      return { user: res.user, tenant: res.tenant };
+      return { user: res.user, tenant: res.tenant, tenantEvent: res.tenant_event };
     },
-    [currentUser, refreshDataset, setActiveEventId]
+    [currentUser, dataset.tenants, refreshDataset, setActiveEventId]
   );
 
   const getParticipantForEvent = useCallback(
@@ -609,16 +636,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [currentUser, dataset.event_participants]
   );
 
-  const getTenantForEvent = useCallback(
-    (eventId: string): Tenant | null => {
+  const getBoothForEvent = useCallback(
+    (eventId: string): EventBooth | null => {
       if (!currentUser) return null;
-      return (
-        dataset.tenants.find(
-          (t) => t.event_id === eventId && t.user_id === currentUser.id
-        ) ?? null
-      );
+      return findUserBooth(dataset, eventId, currentUser.id);
     },
-    [currentUser, dataset.tenants]
+    [currentUser, dataset]
   );
 
   const triggerManualSync = useCallback(async (): Promise<void> => {
@@ -649,6 +672,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       offlineStatus,
       userParticipants,
       userTenants,
+      userBooths,
       registerWithEmail,
       loginWithEmail,
       loginWithGoogle,
@@ -661,7 +685,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveEventId,
       joinEventWithTicketUid,
       getParticipantForEvent,
-      getTenantForEvent,
+      getBoothForEvent,
       updateDataset,
       refreshDataset,
       triggerManualSync,
@@ -678,6 +702,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       offlineStatus,
       userParticipants,
       userTenants,
+      userBooths,
       registerWithEmail,
       loginWithEmail,
       loginWithGoogle,
@@ -690,7 +715,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveEventId,
       joinEventWithTicketUid,
       getParticipantForEvent,
-      getTenantForEvent,
+      getBoothForEvent,
       updateDataset,
       refreshDataset,
       triggerManualSync,

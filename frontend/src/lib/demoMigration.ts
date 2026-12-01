@@ -1,0 +1,251 @@
+// ============================================================================
+// DEMO MODE STORAGE MIGRATION (mirrors backend migration 001)
+//
+// Older saved Demo Mode datasets (localStorage) used per-event `tenants` rows,
+// `transactions.tenant_id` + `item_summary` JSON, and brand fields on users.
+// This upgrades them in place to the Phase 1 model:
+//   tenants (global brands) + tenant_events (booths, legacy ids reused)
+//   tenant_items.tenant_id -> brand, stamps/transactions -> tenant_event_id,
+//   item_summary -> immutable receipt lines (transaction.items)
+// ============================================================================
+
+import type {
+  DemoSeedDataset,
+  Stamp,
+  Tenant,
+  TenantEvent,
+  TenantItem,
+  Transaction,
+  TransactionItem,
+  User,
+} from '../types/types';
+import { CUSTOM_AMOUNT_ITEM_NAME, withTotalBuyers } from './ledgerEngine';
+
+interface LegacyBoothRow {
+  id: string;
+  event_id: string;
+  user_id: string;
+  booth_number: string;
+  booth_name: string;
+  description?: string;
+  stamp_image_url?: string | null;
+  event_sales_idr?: number;
+  unique_stamps_count?: number;
+  is_cold_bounty?: boolean;
+  cold_bounty_expires_at?: string | null;
+  cold_bounty_multiplier?: number | null;
+  is_hidden_bounty?: boolean;
+  hidden_bounty_bonus_idr?: number;
+  created_at: string;
+  updated_at?: string;
+}
+
+interface LegacyLine {
+  item_id?: unknown;
+  item_name?: unknown;
+  quantity?: unknown;
+  unit_price_idr?: unknown;
+}
+
+type LegacyTransaction = Omit<Transaction, 'tenant_event_id' | 'items'> & {
+  tenant_id?: string;
+  tenant_event_id?: string;
+  item_summary?: unknown;
+  items?: TransactionItem[];
+};
+
+type LegacyStamp = Omit<Stamp, 'tenant_event_id'> & {
+  tenant_id?: string | null;
+  tenant_event_id?: string | null;
+};
+
+type LegacyUser = User & { merchant_brand_name?: string | null; merchant_bio?: string | null };
+
+type LooseDataset = Omit<
+  DemoSeedDataset,
+  'tenants' | 'tenant_events' | 'transactions' | 'stamps' | 'users'
+> & {
+  tenants?: unknown[];
+  tenant_events?: unknown[];
+  transactions?: LegacyTransaction[];
+  stamps?: LegacyStamp[];
+  users: LegacyUser[];
+};
+
+/** True for datasets saved before Phase 1 (per-event tenants, no tenant_events). */
+export function isLegacyDemoDataset(raw: unknown): boolean {
+  if (!raw || typeof raw !== 'object') return false;
+  const ds = raw as LooseDataset;
+  if (Array.isArray(ds.tenant_events)) return false;
+  return (
+    Array.isArray(ds.tenants) &&
+    (ds.tenants.length === 0 ||
+      ds.tenants.some((t) => typeof t === 'object' && t !== null && 'event_id' in t))
+  );
+}
+
+function toWholeNumber(value: unknown): number | null {
+  const n = typeof value === 'number' ? value : Number.parseFloat(String(value ?? ''));
+  return Number.isFinite(n) ? Math.round(n) : null;
+}
+
+export function migrateLegacyDemoDataset(
+  raw: unknown,
+  createId: () => string
+): DemoSeedDataset {
+  const ds = raw as LooseDataset;
+  const legacyBooths = (ds.tenants ?? []) as LegacyBoothRow[];
+
+  // 1. Brands: one per (owner, case-insensitive name); latest booth wins the profile.
+  const brandKey = (b: LegacyBoothRow) => `${b.user_id}::${b.booth_name.trim().toLowerCase()}`;
+  const groups = new Map<string, LegacyBoothRow[]>();
+  for (const booth of legacyBooths) {
+    const key = brandKey(booth);
+    groups.set(key, [...(groups.get(key) ?? []), booth]);
+  }
+  const brandIdByKey = new Map<string, string>();
+  const tenants: Tenant[] = [];
+  for (const [key, booths] of groups) {
+    const byRecency = [...booths].sort(
+      (a, b) =>
+        Date.parse(b.updated_at ?? b.created_at) - Date.parse(a.updated_at ?? a.created_at)
+    );
+    const latest = byRecency[0];
+    const id = createId();
+    brandIdByKey.set(key, id);
+    tenants.push({
+      id,
+      owner_user_id: latest.user_id,
+      brand_name: latest.booth_name.trim(),
+      description: latest.description ?? '',
+      default_stamp_image_url: latest.stamp_image_url?.trim() || null,
+      created_at: booths.reduce(
+        (min, b) => (Date.parse(b.created_at) < Date.parse(min) ? b.created_at : min),
+        latest.created_at
+      ),
+      updated_at: latest.updated_at ?? latest.created_at,
+    });
+  }
+
+  // Profile-only merchants keep their brand; bios fill empty brand descriptions.
+  for (const user of ds.users) {
+    const name = user.merchant_brand_name?.trim();
+    const bio = user.merchant_bio?.trim();
+    const owned = tenants.filter((t) => t.owner_user_id === user.id);
+    if (name && owned.length === 0) {
+      tenants.push({
+        id: createId(),
+        owner_user_id: user.id,
+        brand_name: name,
+        description: bio ?? '',
+        default_stamp_image_url: null,
+        created_at: user.created_at,
+        updated_at: user.updated_at,
+      });
+    } else if (bio) {
+      for (const brand of owned) {
+        if (!brand.description && (!name || name.toLowerCase() === brand.brand_name.toLowerCase())) {
+          brand.description = bio;
+        }
+      }
+    }
+  }
+
+  // 2. Booths keep their legacy ids so transactions/stamps map 1:1.
+  const brandIdByBooth = new Map<string, string>();
+  const tenantEventsBase = legacyBooths.map((b): Omit<TenantEvent, 'total_buyers'> => {
+    const tenantId = brandIdByKey.get(brandKey(b)) as string;
+    brandIdByBooth.set(b.id, tenantId);
+    const brand = tenants.find((t) => t.id === tenantId);
+    const art = b.stamp_image_url?.trim() || null;
+    return {
+      id: b.id,
+      tenant_id: tenantId,
+      event_id: b.event_id,
+      booth_number: b.booth_number.trim(),
+      stamp_image_url: art !== (brand?.default_stamp_image_url ?? null) ? art : null,
+      event_sales_idr: b.event_sales_idr ?? 0,
+      unique_stamps_count: b.unique_stamps_count ?? 0,
+      is_cold_bounty: Boolean(b.is_cold_bounty),
+      cold_bounty_expires_at: b.cold_bounty_expires_at ?? null,
+      cold_bounty_multiplier: b.cold_bounty_multiplier ?? null,
+      is_hidden_bounty: Boolean(b.is_hidden_bounty),
+      hidden_bounty_bonus_idr: b.hidden_bounty_bonus_idr ?? 0,
+      created_at: b.created_at,
+      updated_at: b.updated_at ?? b.created_at,
+    };
+  });
+
+  // 3. Menus become global per brand.
+  const tenantItems: TenantItem[] = (ds.tenant_items ?? []).map((item) => ({
+    ...item,
+    tenant_id: brandIdByBooth.get(item.tenant_id) ?? item.tenant_id,
+  }));
+
+  // 4. Stamps & transactions point at booths; item_summary -> receipt lines.
+  const stamps: Stamp[] = (ds.stamps ?? []).map(({ tenant_id, tenant_event_id, ...s }) => ({
+    ...s,
+    tenant_event_id: tenant_event_id ?? tenant_id ?? null,
+  }));
+
+  const transactions: Transaction[] = (ds.transactions ?? []).map((legacy) => {
+    const { tenant_id, item_summary, items, ...tx } = legacy;
+    const tenantEventId = legacy.tenant_event_id ?? tenant_id ?? '';
+    if (Array.isArray(items)) {
+      return { ...tx, tenant_event_id: tenantEventId, items };
+    }
+    const brandId = brandIdByBooth.get(tenantEventId);
+    const menu = tenantItems.filter((i) => i.tenant_id === brandId);
+    const lines = (Array.isArray(item_summary) ? item_summary : [])
+      .filter((line): line is LegacyLine => typeof line === 'object' && line !== null)
+      .map((line, index): TransactionItem => {
+        const name = typeof line.item_name === 'string' && line.item_name.trim()
+          ? line.item_name.trim()
+          : 'Item';
+        const unit = Math.max(toWholeNumber(line.unit_price_idr) ?? 0, 0);
+        const qty = Math.max(toWholeNumber(line.quantity) ?? 1, 1);
+        const byId = menu.find((i) => i.id === line.item_id);
+        const byName = menu.filter((i) => i.item_name.trim().toLowerCase() === name.toLowerCase());
+        return {
+          id: `${tx.id}-line-${index + 1}`,
+          transaction_id: tx.id,
+          tenant_item_id: byId?.id ?? (byName.length === 1 ? byName[0].id : null),
+          item_name_snapshot: name,
+          unit_price_idr: unit,
+          quantity: qty,
+          subtotal_idr: unit * qty,
+          created_at: tx.created_at,
+        };
+      });
+    if (lines.length === 0) {
+      lines.push({
+        id: `${tx.id}-line-1`,
+        transaction_id: tx.id,
+        tenant_item_id: null,
+        item_name_snapshot: CUSTOM_AMOUNT_ITEM_NAME,
+        unit_price_idr: tx.actual_amount_idr,
+        quantity: 1,
+        subtotal_idr: tx.actual_amount_idr,
+        created_at: tx.created_at,
+      });
+    }
+    return { ...tx, tenant_event_id: tenantEventId, items: lines };
+  });
+
+  const users: User[] = ds.users.map(
+    ({ merchant_brand_name: _brand, merchant_bio: _bio, ...user }) => user
+  );
+
+  return {
+    users,
+    events: ds.events ?? [],
+    ticket_uids: ds.ticket_uids ?? [],
+    event_participants: ds.event_participants ?? [],
+    tenants,
+    tenant_events: withTotalBuyers(tenantEventsBase, transactions),
+    tenant_items: tenantItems,
+    stamps,
+    transactions,
+    event_chat_messages: ds.event_chat_messages ?? [],
+  };
+}

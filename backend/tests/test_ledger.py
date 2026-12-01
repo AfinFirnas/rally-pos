@@ -60,7 +60,7 @@ class LedgerTests(unittest.TestCase):
         recent_txs = [
             {
                 "id": "tx-prev",
-                "tenant_id": "tenant-a",
+                "tenant_event_id": "tenant-a",
                 "status": "completed",
                 "created_at": self.now - timedelta(seconds=6),
             }
@@ -102,13 +102,13 @@ class LedgerTests(unittest.TestCase):
         recent_txs = [
             {
                 "id": "tx-1",
-                "tenant_id": "tenant-a",
+                "tenant_event_id": "tenant-a",
                 "status": "completed",
                 "created_at": self.now - timedelta(minutes=30),
             },
             {
                 "id": "tx-2",
-                "tenant_id": "tenant-b",
+                "tenant_event_id": "tenant-b",
                 "status": "completed",
                 "created_at": self.now - timedelta(minutes=15),
             },
@@ -153,7 +153,7 @@ class LedgerTests(unittest.TestCase):
     def test_void_reversal_and_stamp_revocation(self) -> None:
         tx_to_void = {
             "id": "tx-void",
-            "tenant_id": "tenant-a",
+            "tenant_event_id": "tenant-a",
             "status": "completed",
             "actual_amount_idr": 50_000,
             "leaderboard_amount_idr": 62_500,
@@ -176,7 +176,7 @@ class LedgerTests(unittest.TestCase):
                 tx_to_void,
                 {
                     "id": "tx-other",
-                    "tenant_id": "tenant-a",
+                    "tenant_event_id": "tenant-a",
                     "status": "completed",
                     "actual_amount_idr": 25_000,
                     "leaderboard_amount_idr": 25_000,

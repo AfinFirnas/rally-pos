@@ -5,12 +5,14 @@ import type {
   EventParticipant,
   Stamp,
   Tenant,
+  TenantEvent,
   TenantItem,
   TicketUid,
   Transaction,
+  TransactionItem,
   User,
 } from '../types/types';
-import { withTotalBuyers } from '../lib/ledgerEngine';
+import { CUSTOM_AMOUNT_ITEM_NAME, withTotalBuyers } from '../lib/ledgerEngine';
 
 // ============================================================================
 // DETERMINISTIC UUIDs (RFC-4122 UUIDv4 formatted for PostgreSQL UUID columns)
@@ -64,13 +66,14 @@ export const USER_IDS = {
   BUYER_15: '20000000-0000-4000-8000-000000000215',
 } as const;
 
-// Tenant IDs (2 archived + 8 active Comifuro Demo booths)
+// Booth IDs = tenant_events.id (2 archived + 8 active Comifuro Demo booths).
+// These are the pre-Phase-1 per-event tenant ids; migration 001 keeps them.
 const ARCHIVED_TENANT_IDS = {
   AT01: '30000000-0000-4000-8000-000000000001',
   AT02: '30000000-0000-4000-8000-000000000002',
 } as const;
 
-export const TENANT_IDS = {
+export const TENANT_EVENT_IDS = {
   T01: '30000000-0000-4000-8000-000000000101',
   T02: '30000000-0000-4000-8000-000000000102',
   T03: '30000000-0000-4000-8000-000000000103',
@@ -363,7 +366,7 @@ const TENANT_BLUEPRINTS: TenantBlueprint[] = [
   },
   // Active Event: Comifuro Demo (8 Booths)
   {
-    id: TENANT_IDS.T01,
+    id: TENANT_EVENT_IDS.T01,
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     user_id: USER_IDS.MERCHANT_01,
     booth_number: 'A-01',
@@ -378,7 +381,7 @@ const TENANT_BLUEPRINTS: TenantBlueprint[] = [
     created_at: isoAtOffsetMinutes(-60),
   },
   {
-    id: TENANT_IDS.T02,
+    id: TENANT_EVENT_IDS.T02,
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     user_id: USER_IDS.MERCHANT_02,
     booth_number: 'A-04',
@@ -393,7 +396,7 @@ const TENANT_BLUEPRINTS: TenantBlueprint[] = [
     created_at: isoAtOffsetMinutes(-60),
   },
   {
-    id: TENANT_IDS.T03,
+    id: TENANT_EVENT_IDS.T03,
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     user_id: USER_IDS.MERCHANT_03,
     booth_number: 'B-07',
@@ -408,7 +411,7 @@ const TENANT_BLUEPRINTS: TenantBlueprint[] = [
     created_at: isoAtOffsetMinutes(-60),
   },
   {
-    id: TENANT_IDS.T04,
+    id: TENANT_EVENT_IDS.T04,
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     user_id: USER_IDS.MERCHANT_04,
     booth_number: 'B-12',
@@ -423,7 +426,7 @@ const TENANT_BLUEPRINTS: TenantBlueprint[] = [
     created_at: isoAtOffsetMinutes(-60),
   },
   {
-    id: TENANT_IDS.T05,
+    id: TENANT_EVENT_IDS.T05,
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     user_id: USER_IDS.MERCHANT_05,
     booth_number: 'C-03',
@@ -438,7 +441,7 @@ const TENANT_BLUEPRINTS: TenantBlueprint[] = [
     created_at: isoAtOffsetMinutes(-60),
   },
   {
-    id: TENANT_IDS.T06,
+    id: TENANT_EVENT_IDS.T06,
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     user_id: USER_IDS.MERCHANT_06,
     booth_number: 'C-09',
@@ -453,7 +456,7 @@ const TENANT_BLUEPRINTS: TenantBlueprint[] = [
     created_at: isoAtOffsetMinutes(-60),
   },
   {
-    id: TENANT_IDS.T07,
+    id: TENANT_EVENT_IDS.T07,
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     user_id: USER_IDS.MERCHANT_07,
     booth_number: 'D-02',
@@ -468,7 +471,7 @@ const TENANT_BLUEPRINTS: TenantBlueprint[] = [
     created_at: isoAtOffsetMinutes(-60),
   },
   {
-    id: TENANT_IDS.T08,
+    id: TENANT_EVENT_IDS.T08,
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     user_id: USER_IDS.MERCHANT_08,
     booth_number: 'D-15',
@@ -485,13 +488,88 @@ const TENANT_BLUEPRINTS: TenantBlueprint[] = [
 ];
 
 // ----------------------------------------------------------------------------
-// 3. TENANT ITEMS (Quick-Tap Catalog Buttons for All 8+2 Booths)
+// 2b. GLOBAL BRANDS (tenants): one persistent brand per merchant, reused by
+//     every event booth they run (e.g. Kitsune Ink Studio: AA-01 + A-01).
+// ----------------------------------------------------------------------------
+
+const brandId = (index: number): string =>
+  `31000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+
+export const BRAND_IDS = {
+  KITSUNE: brandId(1),
+  PIXEL_NEKO: brandId(2),
+  MECHA_FORGE: brandId(3),
+  STARLIGHT: brandId(4),
+  MATCHA_MANGA: brandId(5),
+  SHIBUYA_VINYL: brandId(6),
+  CHIBI_CHARM: brandId(7),
+  RETRO_ARCADE: brandId(8),
+  EVENT_HQ: brandId(99),
+} as const;
+
+const BRAND_ID_BY_OWNER = new Map<string, string>([
+  [USER_IDS.MERCHANT_01, BRAND_IDS.KITSUNE],
+  [USER_IDS.MERCHANT_02, BRAND_IDS.PIXEL_NEKO],
+  [USER_IDS.MERCHANT_03, BRAND_IDS.MECHA_FORGE],
+  [USER_IDS.MERCHANT_04, BRAND_IDS.STARLIGHT],
+  [USER_IDS.MERCHANT_05, BRAND_IDS.MATCHA_MANGA],
+  [USER_IDS.MERCHANT_06, BRAND_IDS.SHIBUYA_VINYL],
+  [USER_IDS.MERCHANT_07, BRAND_IDS.CHIBI_CHARM],
+  [USER_IDS.MERCHANT_08, BRAND_IDS.RETRO_ARCADE],
+]);
+
+const BRAND_ID_BY_BOOTH = new Map<string, string>(
+  TENANT_BLUEPRINTS.map((tb) => {
+    const id = BRAND_ID_BY_OWNER.get(tb.user_id);
+    if (!id) throw new Error(`Seed booth ${tb.id} has no brand for owner ${tb.user_id}`);
+    return [tb.id, id];
+  })
+);
+
+const brandIdForBooth = (boothId: string): string => {
+  const id = BRAND_ID_BY_BOOTH.get(boothId);
+  if (!id) throw new Error(`Unknown seed booth ${boothId}`);
+  return id;
+};
+
+const SEED_TENANTS: Tenant[] = [
+  ...[...BRAND_ID_BY_OWNER.entries()].map(([ownerId, id]): Tenant => {
+    // Latest booth supplies the brand profile (description + default stamp art).
+    const booths = TENANT_BLUEPRINTS.filter((tb) => tb.user_id === ownerId).sort(
+      (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
+    );
+    const latest = booths[booths.length - 1];
+    return {
+      id,
+      owner_user_id: ownerId,
+      brand_name: latest.booth_name,
+      description: latest.description,
+      default_stamp_image_url: latest.stamp_image_url || null,
+      created_at: booths[0].created_at,
+      updated_at: latest.created_at,
+    };
+  }),
+  {
+    // Organizer test brand (no booths yet): can claim TKT-DEMO-SLR for POS testing.
+    id: BRAND_IDS.EVENT_HQ,
+    owner_user_id: USER_IDS.ADMIN,
+    brand_name: 'Event HQ Organizer',
+    description: 'Official organizer command account.',
+    default_stamp_image_url: null,
+    created_at: archivedIsoAtMinutes(-2880),
+    updated_at: archivedIsoAtMinutes(-2880),
+  },
+];
+
+// ----------------------------------------------------------------------------
+// 3. TENANT ITEMS (Global per-brand menus; reused across every event booth)
 // ----------------------------------------------------------------------------
 
 const itemId = (index: number): string =>
   `50000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
 
-const SEED_TENANT_ITEMS: TenantItem[] = [
+/** Items are authored per booth for readability, then attached to the booth's brand. */
+const SEED_ITEM_BLUEPRINTS: TenantItem[] = [
   // Archived booth items
   {
     id: itemId(1),
@@ -513,45 +591,50 @@ const SEED_TENANT_ITEMS: TenantItem[] = [
   },
 
   // T01: Kitsune Ink Studio
-  { id: itemId(101), tenant_id: TENANT_IDS.T01, item_name: 'Holo Sticker Pack', price_idr: 25000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(102), tenant_id: TENANT_IDS.T01, item_name: 'Fox Spirit Artbook', price_idr: 150000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(103), tenant_id: TENANT_IDS.T01, item_name: 'Foil A3 Poster', price_idr: 65000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(101), tenant_id: TENANT_EVENT_IDS.T01, item_name: 'Holo Sticker Pack', price_idr: 25000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(102), tenant_id: TENANT_EVENT_IDS.T01, item_name: 'Fox Spirit Artbook', price_idr: 150000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(103), tenant_id: TENANT_EVENT_IDS.T01, item_name: 'Foil A3 Poster', price_idr: 65000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
 
   // T02: Pixel Neko Merch
-  { id: itemId(201), tenant_id: TENANT_IDS.T02, item_name: 'Pixel Keychain', price_idr: 30000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(202), tenant_id: TENANT_IDS.T02, item_name: 'Acrylic Standee', price_idr: 85000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(203), tenant_id: TENANT_IDS.T02, item_name: 'Neko Oversized Tee', price_idr: 180000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(201), tenant_id: TENANT_EVENT_IDS.T02, item_name: 'Pixel Keychain', price_idr: 30000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(202), tenant_id: TENANT_EVENT_IDS.T02, item_name: 'Acrylic Standee', price_idr: 85000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(203), tenant_id: TENANT_EVENT_IDS.T02, item_name: 'Neko Oversized Tee', price_idr: 180000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
 
   // T03: Mecha Forge Workshop
-  { id: itemId(301), tenant_id: TENANT_IDS.T03, item_name: 'Metallic Decal Sheet', price_idr: 35000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(302), tenant_id: TENANT_IDS.T03, item_name: 'Chibi Mecha Bust', price_idr: 150000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(303), tenant_id: TENANT_IDS.T03, item_name: 'Collector Resin Kit', price_idr: 300000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(301), tenant_id: TENANT_EVENT_IDS.T03, item_name: 'Metallic Decal Sheet', price_idr: 35000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(302), tenant_id: TENANT_EVENT_IDS.T03, item_name: 'Chibi Mecha Bust', price_idr: 150000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(303), tenant_id: TENANT_EVENT_IDS.T03, item_name: 'Collector Resin Kit', price_idr: 300000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
 
   // T04: Starlight Cosplay Props
-  { id: itemId(401), tenant_id: TENANT_IDS.T04, item_name: 'LED Star Hairpin', price_idr: 45000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(402), tenant_id: TENANT_IDS.T04, item_name: 'Wig Care Kit', price_idr: 95000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(403), tenant_id: TENANT_IDS.T04, item_name: 'EVA Foam Sword', price_idr: 240000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(401), tenant_id: TENANT_EVENT_IDS.T04, item_name: 'LED Star Hairpin', price_idr: 45000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(402), tenant_id: TENANT_EVENT_IDS.T04, item_name: 'Wig Care Kit', price_idr: 95000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(403), tenant_id: TENANT_EVENT_IDS.T04, item_name: 'EVA Foam Sword', price_idr: 240000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
 
   // T05: Matcha & Manga Cafe
-  { id: itemId(501), tenant_id: TENANT_IDS.T05, item_name: 'Iced Uji Matcha', price_idr: 40000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(502), tenant_id: TENANT_IDS.T05, item_name: 'Dorayaki Box (3pcs)', price_idr: 55000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(503), tenant_id: TENANT_IDS.T05, item_name: 'Indie Manga Anthology', price_idr: 120000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(501), tenant_id: TENANT_EVENT_IDS.T05, item_name: 'Iced Uji Matcha', price_idr: 40000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(502), tenant_id: TENANT_EVENT_IDS.T05, item_name: 'Dorayaki Box (3pcs)', price_idr: 55000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(503), tenant_id: TENANT_EVENT_IDS.T05, item_name: 'Indie Manga Anthology', price_idr: 120000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
 
   // T06: Shibuya Vinyl & Pins
-  { id: itemId(601), tenant_id: TENANT_IDS.T06, item_name: 'Enamel Badge', price_idr: 50000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(602), tenant_id: TENANT_IDS.T06, item_name: 'City-Pop Cassette', price_idr: 110000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(603), tenant_id: TENANT_IDS.T06, item_name: 'Anisong LP Bundle', price_idr: 200000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(601), tenant_id: TENANT_EVENT_IDS.T06, item_name: 'Enamel Badge', price_idr: 50000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(602), tenant_id: TENANT_EVENT_IDS.T06, item_name: 'City-Pop Cassette', price_idr: 110000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(603), tenant_id: TENANT_EVENT_IDS.T06, item_name: 'Anisong LP Bundle', price_idr: 200000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
 
   // T07: Chibi Charm Atelier
-  { id: itemId(701), tenant_id: TENANT_IDS.T07, item_name: 'Holo Washi Tape', price_idr: 25000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(702), tenant_id: TENANT_IDS.T07, item_name: 'Shaker Keychain', price_idr: 60000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(703), tenant_id: TENANT_IDS.T07, item_name: 'Full Charm Set', price_idr: 120000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(701), tenant_id: TENANT_EVENT_IDS.T07, item_name: 'Holo Washi Tape', price_idr: 25000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(702), tenant_id: TENANT_EVENT_IDS.T07, item_name: 'Shaker Keychain', price_idr: 60000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(703), tenant_id: TENANT_EVENT_IDS.T07, item_name: 'Full Charm Set', price_idr: 120000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
 
   // T08: Retro Arcade Prints
-  { id: itemId(801), tenant_id: TENANT_IDS.T08, item_name: 'Cartridge Pin', price_idr: 35000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(802), tenant_id: TENANT_IDS.T08, item_name: 'CRT Pixel Zine', price_idr: 80000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(803), tenant_id: TENANT_IDS.T08, item_name: 'Riso Arcade Bundle', price_idr: 200000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(801), tenant_id: TENANT_EVENT_IDS.T08, item_name: 'Cartridge Pin', price_idr: 35000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(802), tenant_id: TENANT_EVENT_IDS.T08, item_name: 'CRT Pixel Zine', price_idr: 80000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(803), tenant_id: TENANT_EVENT_IDS.T08, item_name: 'Riso Arcade Bundle', price_idr: 200000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
 ];
+
+const SEED_TENANT_ITEMS: TenantItem[] = SEED_ITEM_BLUEPRINTS.map((item) => ({
+  ...item,
+  tenant_id: brandIdForBooth(item.tenant_id),
+}));
 
 // ----------------------------------------------------------------------------
 // 4. TRANSACTIONS (Exact Dual-IDR Ledger across Archived & Active Events)
@@ -560,7 +643,13 @@ const SEED_TENANT_ITEMS: TenantItem[] = [
 const txId = (index: number): string =>
   `60000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
 
-const SEED_TRANSACTIONS: Transaction[] = [
+/** Authoring shape: booth id + simple keranjang lines; mapped to Transaction below. */
+interface SeedTxBlueprint extends Omit<Transaction, 'tenant_event_id' | 'items'> {
+  tenant_id: string;
+  item_summary: Array<{ item_name: string; quantity: number; unit_price_idr: number }> | null;
+}
+
+const SEED_TX_BLUEPRINTS: SeedTxBlueprint[] = [
   // --- Archived Event (Creators Super Fest 2024) ---
   {
     id: txId(1),
@@ -627,7 +716,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-101',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_IDS.T01,
+    tenant_id: TENANT_EVENT_IDS.T01,
     actual_amount_idr: 250000,
     leaderboard_amount_idr: 250000,
     multiplier_applied: 1.0,
@@ -646,7 +735,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-102',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_IDS.T02,
+    tenant_id: TENANT_EVENT_IDS.T02,
     actual_amount_idr: 180000,
     leaderboard_amount_idr: 180000,
     multiplier_applied: 1.0,
@@ -665,7 +754,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-103',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_IDS.T03,
+    tenant_id: TENANT_EVENT_IDS.T03,
     actual_amount_idr: 300000,
     leaderboard_amount_idr: 400000, // 300,000 * 1.25 (3-booth streak) + 25,000 Hidden Bounty
     multiplier_applied: 1.25,
@@ -684,7 +773,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-104',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_IDS.T04,
+    tenant_id: TENANT_EVENT_IDS.T04,
     actual_amount_idr: 200000,
     leaderboard_amount_idr: 250000, // 1.25x streak
     multiplier_applied: 1.25,
@@ -703,7 +792,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-105',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_IDS.T05,
+    tenant_id: TENANT_EVENT_IDS.T05,
     actual_amount_idr: 120000,
     leaderboard_amount_idr: 150000, // 1.25x streak
     multiplier_applied: 1.25,
@@ -722,7 +811,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-106',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_IDS.T06,
+    tenant_id: TENANT_EVENT_IDS.T06,
     actual_amount_idr: 160000,
     leaderboard_amount_idr: 240000, // 1.50x (1.25x streak + 1.25x Cold Booth)
     multiplier_applied: 1.5,
@@ -741,7 +830,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-107',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_IDS.T07,
+    tenant_id: TENANT_EVENT_IDS.T07,
     actual_amount_idr: 100000,
     leaderboard_amount_idr: 150000, // 1.50x (1.25x streak + 1.25x Cold Booth)
     multiplier_applied: 1.5,
@@ -762,7 +851,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-201',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P02,
-    tenant_id: TENANT_IDS.T01,
+    tenant_id: TENANT_EVENT_IDS.T01,
     actual_amount_idr: 320000,
     leaderboard_amount_idr: 320000,
     multiplier_applied: 1.0,
@@ -781,7 +870,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-202',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P02,
-    tenant_id: TENANT_IDS.T02,
+    tenant_id: TENANT_EVENT_IDS.T02,
     actual_amount_idr: 240000,
     leaderboard_amount_idr: 240000,
     multiplier_applied: 1.0,
@@ -800,7 +889,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-203',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P02,
-    tenant_id: TENANT_IDS.T04,
+    tenant_id: TENANT_EVENT_IDS.T04,
     actual_amount_idr: 280000,
     leaderboard_amount_idr: 350000, // 1.25x streak activated
     multiplier_applied: 1.25,
@@ -819,7 +908,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-204',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P02,
-    tenant_id: TENANT_IDS.T05,
+    tenant_id: TENANT_EVENT_IDS.T05,
     actual_amount_idr: 160000,
     leaderboard_amount_idr: 200000, // 1.25x streak
     multiplier_applied: 1.25,
@@ -838,7 +927,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-205',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P02,
-    tenant_id: TENANT_IDS.T08,
+    tenant_id: TENANT_EVENT_IDS.T08,
     actual_amount_idr: 200000,
     leaderboard_amount_idr: 250000, // 1.25x streak
     multiplier_applied: 1.25,
@@ -859,7 +948,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-301',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P03,
-    tenant_id: TENANT_IDS.T01,
+    tenant_id: TENANT_EVENT_IDS.T01,
     actual_amount_idr: 150000,
     leaderboard_amount_idr: 150000,
     multiplier_applied: 1.0,
@@ -878,7 +967,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-302',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P03,
-    tenant_id: TENANT_IDS.T02,
+    tenant_id: TENANT_EVENT_IDS.T02,
     actual_amount_idr: 220000,
     leaderboard_amount_idr: 220000,
     multiplier_applied: 1.0,
@@ -897,7 +986,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-303',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P03,
-    tenant_id: TENANT_IDS.T03,
+    tenant_id: TENANT_EVENT_IDS.T03,
     actual_amount_idr: 400000,
     leaderboard_amount_idr: 500000, // 1.25x streak
     multiplier_applied: 1.25,
@@ -916,7 +1005,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-304',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P03,
-    tenant_id: TENANT_IDS.T04,
+    tenant_id: TENANT_EVENT_IDS.T04,
     actual_amount_idr: 240000,
     leaderboard_amount_idr: 300000, // 1.25x streak
     multiplier_applied: 1.25,
@@ -937,7 +1026,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-401',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P04,
-    tenant_id: TENANT_IDS.T02,
+    tenant_id: TENANT_EVENT_IDS.T02,
     actual_amount_idr: 350000,
     leaderboard_amount_idr: 350000,
     multiplier_applied: 1.0,
@@ -956,7 +1045,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-402',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P04,
-    tenant_id: TENANT_IDS.T03,
+    tenant_id: TENANT_EVENT_IDS.T03,
     actual_amount_idr: 250000,
     leaderboard_amount_idr: 250000,
     multiplier_applied: 1.0,
@@ -975,7 +1064,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-403',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P04,
-    tenant_id: TENANT_IDS.T06,
+    tenant_id: TENANT_EVENT_IDS.T06,
     actual_amount_idr: 200000,
     leaderboard_amount_idr: 300000, // 1.50x (streak + cold booth)
     multiplier_applied: 1.5,
@@ -996,7 +1085,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-501',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P05,
-    tenant_id: TENANT_IDS.T01,
+    tenant_id: TENANT_EVENT_IDS.T01,
     actual_amount_idr: 280000,
     leaderboard_amount_idr: 280000,
     multiplier_applied: 1.0,
@@ -1015,7 +1104,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-502',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P05,
-    tenant_id: TENANT_IDS.T04,
+    tenant_id: TENANT_EVENT_IDS.T04,
     actual_amount_idr: 240000,
     leaderboard_amount_idr: 240000,
     multiplier_applied: 1.0,
@@ -1034,7 +1123,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-503',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P05,
-    tenant_id: TENANT_IDS.T05,
+    tenant_id: TENANT_EVENT_IDS.T05,
     actual_amount_idr: 200000,
     leaderboard_amount_idr: 250000, // 1.25x streak
     multiplier_applied: 1.25,
@@ -1055,7 +1144,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-601',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P06,
-    tenant_id: TENANT_IDS.T01,
+    tenant_id: TENANT_EVENT_IDS.T01,
     actual_amount_idr: 300000,
     leaderboard_amount_idr: 300000,
     multiplier_applied: 1.0,
@@ -1074,7 +1163,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-602',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P06,
-    tenant_id: TENANT_IDS.T02,
+    tenant_id: TENANT_EVENT_IDS.T02,
     actual_amount_idr: 180000,
     leaderboard_amount_idr: 180000,
     multiplier_applied: 1.0,
@@ -1093,7 +1182,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-603',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P06,
-    tenant_id: TENANT_IDS.T07,
+    tenant_id: TENANT_EVENT_IDS.T07,
     actual_amount_idr: 120000,
     leaderboard_amount_idr: 205000, // 120,000 * 1.50 (streak + cold) + 25,000 Hidden Bounty
     multiplier_applied: 1.5,
@@ -1114,7 +1203,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-701',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P07,
-    tenant_id: TENANT_IDS.T01,
+    tenant_id: TENANT_EVENT_IDS.T01,
     actual_amount_idr: 250000,
     leaderboard_amount_idr: 250000,
     multiplier_applied: 1.0,
@@ -1133,7 +1222,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-702',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P07,
-    tenant_id: TENANT_IDS.T03,
+    tenant_id: TENANT_EVENT_IDS.T03,
     actual_amount_idr: 300000,
     leaderboard_amount_idr: 300000,
     multiplier_applied: 1.0,
@@ -1154,7 +1243,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-801',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P08,
-    tenant_id: TENANT_IDS.T02,
+    tenant_id: TENANT_EVENT_IDS.T02,
     actual_amount_idr: 260000,
     leaderboard_amount_idr: 260000,
     multiplier_applied: 1.0,
@@ -1173,7 +1262,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-802',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P08,
-    tenant_id: TENANT_IDS.T04,
+    tenant_id: TENANT_EVENT_IDS.T04,
     actual_amount_idr: 210000,
     leaderboard_amount_idr: 210000,
     multiplier_applied: 1.0,
@@ -1194,7 +1283,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-901',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P09,
-    tenant_id: TENANT_IDS.T01,
+    tenant_id: TENANT_EVENT_IDS.T01,
     actual_amount_idr: 190000,
     leaderboard_amount_idr: 190000,
     multiplier_applied: 1.0,
@@ -1213,7 +1302,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-902',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P09,
-    tenant_id: TENANT_IDS.T05,
+    tenant_id: TENANT_EVENT_IDS.T05,
     actual_amount_idr: 220000,
     leaderboard_amount_idr: 220000,
     multiplier_applied: 1.0,
@@ -1234,7 +1323,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-1001',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P10,
-    tenant_id: TENANT_IDS.T02,
+    tenant_id: TENANT_EVENT_IDS.T02,
     actual_amount_idr: 160000,
     leaderboard_amount_idr: 160000,
     multiplier_applied: 1.0,
@@ -1253,7 +1342,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-1002',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P10,
-    tenant_id: TENANT_IDS.T03,
+    tenant_id: TENANT_EVENT_IDS.T03,
     actual_amount_idr: 170000,
     leaderboard_amount_idr: 170000,
     multiplier_applied: 1.0,
@@ -1272,7 +1361,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-1003-VOID',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P10,
-    tenant_id: TENANT_IDS.T03,
+    tenant_id: TENANT_EVENT_IDS.T03,
     actual_amount_idr: 1700000,
     leaderboard_amount_idr: 1700000,
     multiplier_applied: 1.0,
@@ -1293,7 +1382,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-1101',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P11,
-    tenant_id: TENANT_IDS.T01,
+    tenant_id: TENANT_EVENT_IDS.T01,
     actual_amount_idr: 240000,
     leaderboard_amount_idr: 240000,
     multiplier_applied: 1.0,
@@ -1314,7 +1403,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-1201',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P12,
-    tenant_id: TENANT_IDS.T02,
+    tenant_id: TENANT_EVENT_IDS.T02,
     actual_amount_idr: 185000,
     leaderboard_amount_idr: 185000,
     multiplier_applied: 1.0,
@@ -1333,7 +1422,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-1202',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P12,
-    tenant_id: TENANT_IDS.T04,
+    tenant_id: TENANT_EVENT_IDS.T04,
     actual_amount_idr: 15000, // Valid sale, below min_stamp_spend_idr (Rp 20.000) -> no T04 stamp
     leaderboard_amount_idr: 15000,
     multiplier_applied: 1.0,
@@ -1354,7 +1443,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-1301',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P13,
-    tenant_id: TENANT_IDS.T01,
+    tenant_id: TENANT_EVENT_IDS.T01,
     actual_amount_idr: 140000,
     leaderboard_amount_idr: 140000,
     multiplier_applied: 1.0,
@@ -1375,7 +1464,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-1401',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P14,
-    tenant_id: TENANT_IDS.T03,
+    tenant_id: TENANT_EVENT_IDS.T03,
     actual_amount_idr: 65000,
     leaderboard_amount_idr: 65000,
     multiplier_applied: 1.0,
@@ -1394,7 +1483,7 @@ const SEED_TRANSACTIONS: Transaction[] = [
     client_tx_id: 'SEED-CF-1402',
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
     participant_id: PARTICIPANT_IDS.P14,
-    tenant_id: TENANT_IDS.T04,
+    tenant_id: TENANT_EVENT_IDS.T04,
     actual_amount_idr: 45000,
     leaderboard_amount_idr: 45000,
     multiplier_applied: 1.0,
@@ -1411,8 +1500,56 @@ const SEED_TRANSACTIONS: Transaction[] = [
   // P15 (ZakiHidayat): Rp 0 spent yet, starts with Check-In Stamp #1 (1/9)
 ];
 
+const txItemId = (txIndex: number, line: number): string =>
+  `61000000-0000-4000-8000-${String(txIndex).padStart(8, '0')}${String(line).padStart(4, '0')}`;
+
+/**
+ * Receipt lines exactly as the POS would persist them: catalog lines linked to
+ * the brand menu by name, plus one "Custom Amount" line for any keypad remainder
+ * so every receipt adds up to actual_amount_idr.
+ */
+function toSeedItems(tx: SeedTxBlueprint, txIndex: number): TransactionItem[] {
+  const brand = brandIdForBooth(tx.tenant_id);
+  const lines = (tx.item_summary ?? []).map((line) => ({
+    tenant_item_id:
+      SEED_TENANT_ITEMS.find(
+        (item) =>
+          item.tenant_id === brand &&
+          item.item_name.toLowerCase() === line.item_name.toLowerCase()
+      )?.id ?? null,
+    item_name: line.item_name,
+    unit_price_idr: line.unit_price_idr,
+    quantity: line.quantity,
+  }));
+  const remainder =
+    tx.actual_amount_idr - lines.reduce((sum, l) => sum + l.unit_price_idr * l.quantity, 0);
+  if (remainder > 0) {
+    lines.push({
+      tenant_item_id: null,
+      item_name: CUSTOM_AMOUNT_ITEM_NAME,
+      unit_price_idr: remainder,
+      quantity: 1,
+    });
+  }
+  return lines.map((line, i) => ({
+    id: txItemId(txIndex + 1, i + 1),
+    transaction_id: tx.id,
+    tenant_item_id: line.tenant_item_id,
+    item_name_snapshot: line.item_name,
+    unit_price_idr: line.unit_price_idr,
+    quantity: line.quantity,
+    subtotal_idr: line.unit_price_idr * line.quantity,
+    created_at: tx.created_at,
+  }));
+}
+
+const SEED_TRANSACTIONS: Transaction[] = SEED_TX_BLUEPRINTS.map((blueprint, index) => {
+  const { tenant_id, item_summary: _itemSummary, ...tx } = blueprint;
+  return { ...tx, tenant_event_id: tenant_id, items: toSeedItems(blueprint, index) };
+});
+
 // ----------------------------------------------------------------------------
-// 5. DERIVE EXACT STAMPS, PARTICIPANT TOTALS, TENANT TOTALS & USER TOTALS
+// 5. DERIVE EXACT STAMPS, PARTICIPANT TOTALS, BOOTH TOTALS & USER TOTALS
 // ----------------------------------------------------------------------------
 
 const stampId = (index: number): string =>
@@ -1431,7 +1568,7 @@ for (const bp of PARTICIPANT_BLUEPRINTS) {
     id: stampId(stampSeq++),
     event_id: bp.event_id,
     participant_id: bp.id,
-    tenant_id: null,
+    tenant_event_id: null,
     stamp_type: 'checkin',
     unlocked_at: bp.created_at,
   });
@@ -1444,7 +1581,7 @@ for (const tx of SEED_TRANSACTIONS) {
   const minSpend = eventMinSpendMap.get(tx.event_id) ?? 20000;
   if (tx.actual_amount_idr < minSpend) continue;
 
-  const key = `${tx.participant_id}::${tx.tenant_id}`;
+  const key = `${tx.participant_id}::${tx.tenant_event_id}`;
   if (seenBoothStamps.has(key)) continue;
   seenBoothStamps.add(key);
 
@@ -1452,7 +1589,7 @@ for (const tx of SEED_TRANSACTIONS) {
     id: stampId(stampSeq++),
     event_id: tx.event_id,
     participant_id: tx.participant_id,
-    tenant_id: tx.tenant_id,
+    tenant_event_id: tx.tenant_event_id,
     stamp_type: 'booth',
     unlocked_at: tx.created_at,
   });
@@ -1475,14 +1612,17 @@ for (const tx of SEED_TRANSACTIONS) {
     (participantLeaderboardMap.get(tx.participant_id) ?? 0) + tx.leaderboard_amount_idr
   );
   tenantSalesMap.set(
-    tx.tenant_id,
-    (tenantSalesMap.get(tx.tenant_id) ?? 0) + tx.actual_amount_idr
+    tx.tenant_event_id,
+    (tenantSalesMap.get(tx.tenant_event_id) ?? 0) + tx.actual_amount_idr
   );
 }
 
 for (const s of SEED_STAMPS) {
-  if (s.stamp_type === 'booth' && s.tenant_id) {
-    tenantStampCountMap.set(s.tenant_id, (tenantStampCountMap.get(s.tenant_id) ?? 0) + 1);
+  if (s.stamp_type === 'booth' && s.tenant_event_id) {
+    tenantStampCountMap.set(
+      s.tenant_event_id,
+      (tenantStampCountMap.get(s.tenant_event_id) ?? 0) + 1
+    );
   }
 }
 
@@ -1498,11 +1638,22 @@ const SEED_PARTICIPANTS: EventParticipant[] = PARTICIPANT_BLUEPRINTS.map((bp) =>
   updated_at: bp.created_at,
 }));
 
-const SEED_TENANTS: Tenant[] = withTotalBuyers(
+const SEED_TENANT_EVENTS: TenantEvent[] = withTotalBuyers(
   TENANT_BLUEPRINTS.map((tb) => ({
-    ...tb,
+    id: tb.id,
+    tenant_id: brandIdForBooth(tb.id),
+    event_id: tb.event_id,
+    booth_number: tb.booth_number,
+    // Artwork lives on the brand; booths only override it when it differs.
+    stamp_image_url: null,
     event_sales_idr: tenantSalesMap.get(tb.id) ?? 0,
     unique_stamps_count: tenantStampCountMap.get(tb.id) ?? 0,
+    is_cold_bounty: tb.is_cold_bounty,
+    cold_bounty_expires_at: tb.cold_bounty_expires_at,
+    cold_bounty_multiplier: tb.cold_bounty_multiplier,
+    is_hidden_bounty: tb.is_hidden_bounty,
+    hidden_bounty_bonus_idr: tb.hidden_bounty_bonus_idr,
+    created_at: tb.created_at,
     updated_at: tb.created_at,
   })),
   SEED_TRANSACTIONS
@@ -1523,14 +1674,16 @@ for (const p of SEED_PARTICIPANTS) {
   userEventsSetMap.set(p.user_id, evtSet);
 }
 
-for (const t of SEED_TENANTS) {
+const brandOwnerById = new Map(SEED_TENANTS.map((t) => [t.id, t.owner_user_id]));
+for (const te of SEED_TENANT_EVENTS) {
+  const ownerId = brandOwnerById.get(te.tenant_id) ?? '';
   userLifetimeSalesMap.set(
-    t.user_id,
-    (userLifetimeSalesMap.get(t.user_id) ?? 0) + t.event_sales_idr
+    ownerId,
+    (userLifetimeSalesMap.get(ownerId) ?? 0) + te.event_sales_idr
   );
-  const evtSet = userEventsSetMap.get(t.user_id) ?? new Set<string>();
-  evtSet.add(t.event_id);
-  userEventsSetMap.set(t.user_id, evtSet);
+  const evtSet = userEventsSetMap.get(ownerId) ?? new Set<string>();
+  evtSet.add(te.event_id);
+  userEventsSetMap.set(ownerId, evtSet);
 }
 
 // ----------------------------------------------------------------------------
@@ -1564,18 +1717,16 @@ const MERCHANT_PROFILES: Array<{
   id: string;
   email: string;
   username: string;
-  brand: string;
-  bio: string;
   badges: string[];
 }> = [
-  { id: USER_IDS.MERCHANT_01, email: 'kitsune@demo.id', username: 'KitsuneInk', brand: 'Kitsune Ink Studio', bio: 'Doujin artbooks & metallic foil prints.', badges: ['Top Booth Seller'] },
-  { id: USER_IDS.MERCHANT_02, email: 'pixelneko@demo.id', username: 'PixelNeko', brand: 'Pixel Neko Merch', bio: 'Pixel art apparel & acrylic collectibles.', badges: ['Top Booth Seller'] },
-  { id: USER_IDS.MERCHANT_03, email: 'mechaforge@demo.id', username: 'MechaForge', brand: 'Mecha Forge Workshop', bio: 'Custom resin mecha kits & busts.', badges: [] },
-  { id: USER_IDS.MERCHANT_04, email: 'starlight@demo.id', username: 'StarlightProps', brand: 'Starlight Cosplay Props', bio: 'Handcrafted foam props & cosplay gear.', badges: [] },
-  { id: USER_IDS.MERCHANT_05, email: 'matchacafe@demo.id', username: 'MatchaManga', brand: 'Matcha & Manga Cafe', bio: 'Artisan drinks & indie manga.', badges: [] },
-  { id: USER_IDS.MERCHANT_06, email: 'shibuyavinyl@demo.id', username: 'ShibuyaVinyl', brand: 'Shibuya Vinyl & Pins', bio: 'City-pop records & hard-enamel pins.', badges: [] },
-  { id: USER_IDS.MERCHANT_07, email: 'chibicharm@demo.id', username: 'ChibiAtelier', brand: 'Chibi Charm Atelier', bio: 'Acrylic shakers & stationery.', badges: [] },
-  { id: USER_IDS.MERCHANT_08, email: 'retroarcade@demo.id', username: 'RetroArcade', brand: 'Retro Arcade Prints', bio: 'Riso posters & pixel zines.', badges: [] },
+  { id: USER_IDS.MERCHANT_01, email: 'kitsune@demo.id', username: 'KitsuneInk', badges: ['Top Booth Seller'] },
+  { id: USER_IDS.MERCHANT_02, email: 'pixelneko@demo.id', username: 'PixelNeko', badges: ['Top Booth Seller'] },
+  { id: USER_IDS.MERCHANT_03, email: 'mechaforge@demo.id', username: 'MechaForge', badges: [] },
+  { id: USER_IDS.MERCHANT_04, email: 'starlight@demo.id', username: 'StarlightProps', badges: [] },
+  { id: USER_IDS.MERCHANT_05, email: 'matchacafe@demo.id', username: 'MatchaManga', badges: [] },
+  { id: USER_IDS.MERCHANT_06, email: 'shibuyavinyl@demo.id', username: 'ShibuyaVinyl', badges: [] },
+  { id: USER_IDS.MERCHANT_07, email: 'chibicharm@demo.id', username: 'ChibiAtelier', badges: [] },
+  { id: USER_IDS.MERCHANT_08, email: 'retroarcade@demo.id', username: 'RetroArcade', badges: [] },
 ];
 
 const SEED_USERS: User[] = [
@@ -1587,8 +1738,6 @@ const SEED_USERS: User[] = [
     is_merchant: true,
     is_admin: true,
     active_view_mode: 'buyer',
-    merchant_brand_name: 'Event HQ Organizer',
-    merchant_bio: 'Official organizer command account.',
     lifetime_actual_spent_idr: 0,
     lifetime_sales_idr: 0,
     events_count: 2,
@@ -1604,8 +1753,6 @@ const SEED_USERS: User[] = [
     is_merchant: true,
     is_admin: false,
     active_view_mode: 'merchant',
-    merchant_brand_name: m.brand,
-    merchant_bio: m.bio,
     lifetime_actual_spent_idr: userLifetimeActualMap.get(m.id) ?? 0,
     lifetime_sales_idr: userLifetimeSalesMap.get(m.id) ?? 0,
     events_count: userEventsSetMap.get(m.id)?.size ?? 1,
@@ -1621,8 +1768,6 @@ const SEED_USERS: User[] = [
     is_merchant: false,
     is_admin: false,
     active_view_mode: 'buyer',
-    merchant_brand_name: null,
-    merchant_bio: null,
     lifetime_actual_spent_idr: userLifetimeActualMap.get(b.id) ?? 0,
     lifetime_sales_idr: 0,
     events_count: userEventsSetMap.get(b.id)?.size ?? 1,
@@ -1808,6 +1953,7 @@ export const DEMO_SEED_DATA: DemoSeedDataset = {
   ticket_uids: SEED_TICKET_UIDS,
   event_participants: SEED_PARTICIPANTS,
   tenants: SEED_TENANTS,
+  tenant_events: SEED_TENANT_EVENTS,
   tenant_items: SEED_TENANT_ITEMS,
   stamps: SEED_STAMPS,
   transactions: SEED_TRANSACTIONS,
@@ -1828,18 +1974,34 @@ export function verifySeedIntegrity(dataset: DemoSeedDataset = DEMO_SEED_DATA): 
   const issues: string[] = [];
 
   const participantById = new Map(dataset.event_participants.map((p) => [p.id, p]));
-  const tenantById = new Map(dataset.tenants.map((t) => [t.id, t]));
+  const boothById = new Map(dataset.tenant_events.map((te) => [te.id, te]));
+  const brandById = new Map(dataset.tenants.map((t) => [t.id, t]));
 
   const actualByParticipant = new Map<string, number>();
   const lbByParticipant = new Map<string, number>();
-  const salesByTenant = new Map<string, number>();
+  const salesByBooth = new Map<string, number>();
+
+  for (const te of dataset.tenant_events) {
+    if (!brandById.has(te.tenant_id)) {
+      issues.push(`Booth ${te.id} references missing brand ${te.tenant_id}`);
+    }
+  }
+  for (const item of dataset.tenant_items) {
+    if (!brandById.has(item.tenant_id)) {
+      issues.push(`Menu item ${item.id} references missing brand ${item.tenant_id}`);
+    }
+  }
 
   for (const tx of dataset.transactions) {
     if (!participantById.has(tx.participant_id)) {
       issues.push(`Orphan transaction participant_id: ${tx.participant_id}`);
     }
-    if (!tenantById.has(tx.tenant_id)) {
-      issues.push(`Orphan transaction tenant_id: ${tx.tenant_id}`);
+    if (!boothById.has(tx.tenant_event_id)) {
+      issues.push(`Orphan transaction tenant_event_id: ${tx.tenant_event_id}`);
+    }
+    const itemsTotal = tx.items.reduce((sum, line) => sum + line.subtotal_idr, 0);
+    if (tx.items.length === 0 || itemsTotal !== tx.actual_amount_idr) {
+      issues.push(`Transaction ${tx.id} line items total ${itemsTotal} !== ${tx.actual_amount_idr}`);
     }
     if (tx.status === 'completed') {
       actualByParticipant.set(
@@ -1850,7 +2012,10 @@ export function verifySeedIntegrity(dataset: DemoSeedDataset = DEMO_SEED_DATA): 
         tx.participant_id,
         (lbByParticipant.get(tx.participant_id) ?? 0) + tx.leaderboard_amount_idr
       );
-      salesByTenant.set(tx.tenant_id, (salesByTenant.get(tx.tenant_id) ?? 0) + tx.actual_amount_idr);
+      salesByBooth.set(
+        tx.tenant_event_id,
+        (salesByBooth.get(tx.tenant_event_id) ?? 0) + tx.actual_amount_idr
+      );
     }
   }
 
@@ -1865,14 +2030,16 @@ export function verifySeedIntegrity(dataset: DemoSeedDataset = DEMO_SEED_DATA): 
     }
   }
 
-  for (const t of dataset.tenants) {
-    const expectedSales = salesByTenant.get(t.id) ?? 0;
-    const boothStamps = dataset.stamps.filter((s) => s.stamp_type === 'booth' && s.tenant_id === t.id).length;
-    if (t.event_sales_idr !== expectedSales) {
-      issues.push(`Tenant ${t.id} event_sales_idr mismatch: ${t.event_sales_idr} !== ${expectedSales}`);
+  for (const te of dataset.tenant_events) {
+    const expectedSales = salesByBooth.get(te.id) ?? 0;
+    const boothStamps = dataset.stamps.filter(
+      (s) => s.stamp_type === 'booth' && s.tenant_event_id === te.id
+    ).length;
+    if (te.event_sales_idr !== expectedSales) {
+      issues.push(`Booth ${te.id} event_sales_idr mismatch: ${te.event_sales_idr} !== ${expectedSales}`);
     }
-    if (t.unique_stamps_count !== boothStamps) {
-      issues.push(`Tenant ${t.id} unique_stamps_count mismatch: ${t.unique_stamps_count} !== ${boothStamps}`);
+    if (te.unique_stamps_count !== boothStamps) {
+      issues.push(`Booth ${te.id} unique_stamps_count mismatch: ${te.unique_stamps_count} !== ${boothStamps}`);
     }
   }
 

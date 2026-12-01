@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle2, Sparkles, Store, Ticket, X } from 'lucide-react';
 import { useApp } from '../context/AppContext';
+import { findUserBrands } from '../lib/booths';
 import { soundFeedback } from '../lib/soundFeedback';
 
 interface BecomeMerchantModalProps {
@@ -24,11 +25,14 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
   const [selectedEventId, setSelectedEventId] = useState<string>(
     () => activeEvents[0]?.id ?? ''
   );
-  const [brandName, setBrandName] = useState(
-    currentUser?.merchant_brand_name ?? ''
+  // A returning merchant's booth reuses their global brand + menu (fields shown read-only).
+  const existingBrand = useMemo(
+    () => (currentUser ? findUserBrands(dataset, currentUser.id)[0] ?? null : null),
+    [dataset, currentUser]
   );
+  const [brandName, setBrandName] = useState(existingBrand?.brand_name ?? '');
   const [boothNumber, setBoothNumber] = useState('');
-  const [bio, setBio] = useState(currentUser?.merchant_bio ?? '');
+  const [bio, setBio] = useState(existingBrand?.description ?? '');
   const [ticketUid, setTicketUid] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -43,7 +47,7 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
       setError('No active event is currently open for booth setup.');
       return;
     }
-    if (brandName.trim().length < 2) {
+    if (!existingBrand && brandName.trim().length < 2) {
       setError('Please enter a Booth or Brand Name (at least 2 characters).');
       return;
     }
@@ -57,8 +61,8 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
     try {
       await soundFeedback.unlockAudioContext();
       await becomeMerchant({
-        brandName: brandName.trim(),
-        bio: bio.trim(),
+        brandName: existingBrand ? undefined : brandName.trim(),
+        bio: existingBrand ? undefined : bio.trim(),
         ticketUid: ticketUid.trim(),
         eventId: targetEventId,
         boothNumber: boothNumber.trim(),
@@ -155,6 +159,8 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
                 id="merchant-brand"
                 type="text"
                 value={brandName}
+                readOnly={Boolean(existingBrand)}
+                aria-describedby={existingBrand ? 'merchant-brand-reuse' : undefined}
                 onChange={(e) => {
                   setBrandName(e.target.value);
                   if (error) setError(null);
@@ -192,10 +198,17 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
               id="merchant-bio"
               rows={2}
               value={bio}
+              readOnly={Boolean(existingBrand)}
               onChange={(e) => setBio(e.target.value)}
               placeholder="Artbooks, holo keychains, acrylic standees & commissions..."
               className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
             />
+            {existingBrand && (
+              <p id="merchant-brand-reuse" className="mt-1.5 text-[11px] text-emerald-300">
+                Your existing brand and its saved menu will be reused for this event. Edit them
+                anytime in Booth Setup.
+              </p>
+            )}
           </div>
 
           <div>

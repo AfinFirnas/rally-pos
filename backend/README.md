@@ -67,10 +67,23 @@ psql -U postgres -d rallypos -f sql\seed.sql
 ```
 
 `sql\seed.sql` is idempotent (`ON CONFLICT DO NOTHING`) and provisions the Comifuro Demo and Creators Super Fest 2024 datasets, including:
-- 8 booths + booth catalog items
+- 9 global merchant brands (`tenants`) with reusable menus (`tenant_items`) and 10 event booths (`tenant_events`)
 - 15 attendees (`EV-` passes, stamps, dual-IDR balances)
 - Claimable demo ticket codes `TKT-DEMO-BYR` and `TKT-DEMO-SLR`
-- Initial transactions and meetup messages
+- Initial itemized transactions (`transaction_items`) and meetup messages
+
+`sql\seed.sql` is generated from `frontend\src\db\seed.ts` so Demo Mode and the database start from identical data.
+
+#### Upgrading an existing database (Phase 1 data model)
+
+`sql\schema.sql` is for **fresh** databases only. A database created before the Phase 1 refactor (per-event `tenants` rows, `transactions.item_summary`) must be upgraded once with the migration instead. Back it up first:
+
+```powershell
+pg_dump -U postgres -d rallypos -F c -f rallypos_before_001.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\001_phase1_tenant_events_and_tx_items.sql
+```
+
+The migration runs in a single transaction, verifies row counts and sales totals before dropping legacy columns, and refuses to run twice.
 
 ### 5. Start the Development Server
 
