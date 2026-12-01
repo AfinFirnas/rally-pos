@@ -14,11 +14,13 @@ import {
 import { formatIdr, parseIdrInput } from '../../lib/ledgerEngine';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { apiClient } from '../../services/apiClient';
-import type { DemoSeedDataset, Event, Tenant, TenantItem } from '../../types/types';
+import { upsertById } from '../../lib/booths';
+import type { DemoSeedDataset, Event, EventBooth, TenantItem } from '../../types/types';
 
 interface BoothSetupPanelProps {
   event: Event;
-  tenant: Tenant;
+  /** This event's booth joined with its global brand. */
+  booth: EventBooth;
   dataset: DemoSeedDataset;
   onDatasetChange: (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => void;
 }
@@ -70,16 +72,19 @@ async function cropImageToSquareDataUrl(file: File, targetSize = 256): Promise<s
 
 export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   event,
-  tenant,
+  booth,
   dataset,
   onDatasetChange,
 }) => {
-  const [boothName, setBoothName] = useState(tenant.booth_name);
-  const [boothNumber, setBoothNumber] = useState(tenant.booth_number);
-  const [description, setDescription] = useState(tenant.description);
+  // Brand-level fields (shared by every event booth of this brand)
+  const brandId = booth.tenant_id;
+  const [boothName, setBoothName] = useState(booth.brand_name);
+  const [description, setDescription] = useState(booth.description);
   const [stampImageUrl, setStampImageUrl] = useState(
-    tenant.stamp_image_url || PRESET_STAMP_ARTWORKS[0].url
+    booth.resolved_stamp_image_url || PRESET_STAMP_ARTWORKS[0].url
   );
+  // Event-level field (this event only)
+  const [boothNumber, setBoothNumber] = useState(booth.booth_number);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNotice, setProfileNotice] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -96,9 +101,9 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   const boothItems = useMemo(
     () =>
       dataset.tenant_items
-        .filter((i) => i.tenant_id === tenant.id)
+        .filter((i) => i.tenant_id === brandId)
         .sort((a, b) => a.sort_order - b.sort_order),
-    [dataset.tenant_items, tenant.id]
+    [dataset.tenant_items, brandId]
   );
 
   const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -119,7 +124,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
     const cleanName = boothName.trim();
     const cleanNumber = boothNumber.trim().toUpperCase();
     if (cleanName.length < 2) {
-      setProfileError('Booth Name must be at least 2 characters.');
+      setProfileError('Brand Name must be at least 2 characters.');
       return;
     }
     if (!cleanNumber) {
@@ -132,22 +137,24 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
     setProfileNotice(null);
 
     try {
-      const { tenant: updatedTenant } = await apiClient.updateBoothProfile(tenant.id, {
-        booth_name: cleanName,
-        booth_number: cleanNumber,
-        description: description.trim(),
-        stamp_image_url: stampImageUrl,
-      });
+      const { tenant: updatedBrand, tenant_event: updatedBooth } =
+        await apiClient.updateBoothProfile(booth.id, {
+          brand_name: cleanName,
+          description: description.trim(),
+          // Artwork is saved on the brand so every event booth reuses it.
+          default_stamp_image_url: stampImageUrl,
+          stamp_image_url: null,
+          booth_number: cleanNumber,
+        });
 
       onDatasetChange((prev) => ({
         ...prev,
-        tenants: prev.tenants.map((t) =>
-          t.id === updatedTenant.id ? updatedTenant : t
-        ),
+        tenants: upsertById(prev.tenants, updatedBrand),
+        tenant_events: upsertById(prev.tenant_events, updatedBooth),
       }));
 
       await soundFeedback.playSuccessChime(false);
-      setProfileNotice('Booth profile and 1:1 stamp badge saved!');
+      setProfileNotice('Brand profile, booth number and 1:1 stamp badge saved!');
     } catch (err) {
       await soundFeedback.playErrorTone(false);
       setProfileError(err instanceof Error ? err.message : 'Could not save booth profile.');
@@ -175,7 +182,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
     try {
       const nextSort =
         boothItems.reduce((max, i) => Math.max(max, i.sort_order), 0) + 1;
-      const { item: newItem } = await apiClient.createBoothItem(tenant.id, {
+      const { item: newItem } = await apiClient.createBoothItem(brandId, {
         item_name: cleanName,
         price_idr: priceIdr,
         sort_order: nextSort,
@@ -215,7 +222,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
     setItemBusy(true);
     try {
       const { item: updatedItem } = await apiClient.updateBoothItem(
-        tenant.id,
+        brandId,
         itemId,
         { item_name: cleanName, price_idr: priceIdr }
       );
@@ -239,7 +246,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   const handleToggleItemActive = async (item: TenantItem) => {
     const nextActive = !item.is_active;
     const { item: updatedItem } = await apiClient.updateBoothItem(
-      tenant.id,
+      brandId,
       item.id,
       { is_active: nextActive }
     );
@@ -252,7 +259,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   };
 
   const handleDeleteItem = async (itemId: string) => {
-    await apiClient.deleteBoothItem(tenant.id, itemId);
+    await apiClient.deleteBoothItem(brandId, itemId);
     onDatasetChange((prev) => ({
       ...prev,
       tenant_items: prev.tenant_items.filter((i) => i.id !== itemId),
@@ -269,7 +276,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
             <h2 className="text-lg font-bold text-white">Booth Profile &amp; 1:1 Stamp</h2>
             <p className="text-xs text-slate-400">
               Buyers spending &ge; {formatIdr(event.min_stamp_spend_idr)} unlock your square stamp
-              artwork.
+              artwork. Brand name, description, stamp &amp; menu are shared across all your
+              events; the booth number applies to {event.name} only.
             </p>
           </div>
         </div>
@@ -292,7 +300,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                 htmlFor="setup-booth-name"
                 className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-slate-300"
               >
-                Booth Name
+                Brand Name
               </label>
               <input
                 id="setup-booth-name"
@@ -424,7 +432,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
             <div>
               <h2 className="text-lg font-bold text-white">Quick-Tap POS Catalog</h2>
               <p className="text-xs text-slate-400">
-                1-tap merchandise buttons displayed directly on your POS Terminal.
+                1-tap merchandise buttons for your brand, reused at every event. Price edits
+                never change past receipts.
               </p>
             </div>
           </div>

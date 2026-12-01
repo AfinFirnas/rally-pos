@@ -1,8 +1,8 @@
 import type {
+  CheckoutItemInput,
   OfflineBadgeState,
   OfflineQueueStatusSnapshot,
   OfflineQueuedTransaction,
-  TransactionItemSummary,
 } from '../types/types';
 
 // ============================================================================
@@ -26,7 +26,7 @@ export type OfflineTransactionSyncHandler = (
 export interface EnqueueOfflineTransactionInput {
   clientTxId?: string;
   eventId: string;
-  tenantId: string;
+  tenantEventId: string;
   participantId: string | null;
   buyerQrCode: string;
   buyerUsernameHint?: string;
@@ -37,8 +37,41 @@ export interface EnqueueOfflineTransactionInput {
   hiddenBountyBonusIdr: number;
   isFlagged: boolean;
   flagReason: string | null;
-  itemSummary?: TransactionItemSummary[] | null;
+  /** Keranjang lines exactly as charged (see buildCheckoutItems). */
+  items: CheckoutItemInput[];
   createdAt?: string;
+}
+
+/**
+ * Records queued by older app versions stored the booth as `tenantId` and the
+ * keranjang as `itemSummary` ({ item_id?, item_name, quantity, unit_price_idr }).
+ * Booth ids are unchanged by the Phase 1 migration, so they map 1:1.
+ */
+type StoredQueuedTransaction = Partial<OfflineQueuedTransaction> & {
+  tenantId?: string;
+  itemSummary?: Array<{
+    item_id?: string;
+    item_name: string;
+    quantity: number;
+    unit_price_idr: number;
+  }> | null;
+};
+
+function normalizeQueuedRecord(raw: StoredQueuedTransaction): OfflineQueuedTransaction {
+  const { tenantId, itemSummary, ...rest } = raw;
+  const items: CheckoutItemInput[] = Array.isArray(rest.items)
+    ? rest.items
+    : (itemSummary ?? []).map((line) => ({
+        tenant_item_id: line.item_id ?? null,
+        item_name: line.item_name,
+        unit_price_idr: line.unit_price_idr,
+        quantity: line.quantity,
+      }));
+  return {
+    ...(rest as OfflineQueuedTransaction),
+    tenantEventId: rest.tenantEventId ?? tenantId ?? '',
+    items,
+  };
 }
 
 export interface SyncBatchSummary {
@@ -230,7 +263,7 @@ export class OfflineQueueManager {
     const record: OfflineQueuedTransaction = {
       clientTxId: input.clientTxId ?? generateClientTxId(),
       eventId: input.eventId,
-      tenantId: input.tenantId,
+      tenantEventId: input.tenantEventId,
       participantId: input.participantId,
       buyerQrCode: input.buyerQrCode.trim().toUpperCase(),
       buyerUsernameHint: input.buyerUsernameHint,
@@ -241,7 +274,7 @@ export class OfflineQueueManager {
       hiddenBountyBonusIdr: input.hiddenBountyBonusIdr,
       isFlagged: input.isFlagged,
       flagReason: input.flagReason,
-      itemSummary: input.itemSummary ?? null,
+      items: input.items,
       status: 'pending',
       retryCount: 0,
       lastError: null,
@@ -259,12 +292,14 @@ export class OfflineQueueManager {
    */
   async getQueuedTransactions(filter?: {
     eventId?: string;
-    tenantId?: string;
+    tenantEventId?: string;
   }): Promise<OfflineQueuedTransaction[]> {
-    const all = await this.storage.getAll();
+    const all = (await this.storage.getAll()).map((record) =>
+      normalizeQueuedRecord(record as StoredQueuedTransaction)
+    );
     const filtered = all.filter((item) => {
       if (filter?.eventId && item.eventId !== filter.eventId) return false;
-      if (filter?.tenantId && item.tenantId !== filter.tenantId) return false;
+      if (filter?.tenantEventId && item.tenantEventId !== filter.tenantEventId) return false;
       return true;
     });
 
@@ -277,7 +312,7 @@ export class OfflineQueueManager {
    */
   async getQueueStatus(filter?: {
     eventId?: string;
-    tenantId?: string;
+    tenantEventId?: string;
   }): Promise<OfflineQueueStatusSnapshot> {
     const items = await this.getQueuedTransactions(filter);
     const isOnline = getNavigatorOnline();

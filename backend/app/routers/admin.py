@@ -18,9 +18,9 @@ from ..schemas import (
     EventEnvelope,
     EventOut,
     RotateHiddenBountyRequest,
-    TenantEnvelope,
-    TenantOut,
-    TenantsListResponse,
+    TenantEventEnvelope,
+    TenantEventOut,
+    TenantEventsListResponse,
     TicketsListResponse,
     TicketUidOut,
     ToggleHiddenBountyRequest,
@@ -32,7 +32,7 @@ from ..schemas import (
     EventChatMessageOut,
 )
 from ..security import require_organizer
-from ..tenant_stats import attach_total_buyers, attach_total_buyers_one
+from ..tenant_stats import attach_total_buyers, attach_total_buyers_one, attach_transaction_items_one
 
 router = APIRouter(prefix="/api/organizer", tags=["organizer"])
 
@@ -271,7 +271,7 @@ def activate_cold_bounty(
 
             cur.execute(
                 """
-                UPDATE public.tenants
+                UPDATE public.tenant_events
                 SET is_cold_bounty = TRUE,
                     cold_bounty_expires_at = %s,
                     cold_bounty_multiplier = %s,
@@ -279,17 +279,23 @@ def activate_cold_bounty(
                 WHERE event_id = %s AND id = ANY(%s::UUID[])
                 RETURNING *
                 """,
-                (expires_at, payload.multiplier, now, event_id, payload.tenant_ids),
+                (expires_at, payload.multiplier, now, event_id, payload.tenant_event_ids),
             )
-            updated_tenants = attach_total_buyers(cur, cur.fetchall())
-            if not updated_tenants:
+            updated_booths = attach_total_buyers(cur, cur.fetchall())
+            if not updated_booths:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="No matching booths found for cold-booth bounty.",
                 )
 
+            cur.execute(
+                "SELECT id, brand_name FROM public.tenants WHERE id = ANY(%s::UUID[])",
+                ([str(te["tenant_id"]) for te in updated_booths],),
+            )
+            brand_names = {str(r["id"]): r["brand_name"] for r in cur.fetchall()}
             boosted_names = ", ".join(
-                f'{t["booth_number"]} {t["booth_name"]}' for t in updated_tenants
+                f'{te["booth_number"]} {brand_names.get(str(te["tenant_id"]), "Booth")}'
+                for te in sorted(updated_booths, key=lambda te: te["booth_number"])
             )
             msg_text = (
                 f"GOLD COLD-BOOTH BOUNTY LIVE ({payload.duration_minutes}m): "
@@ -318,80 +324,80 @@ def activate_cold_bounty(
             announcement = cur.fetchone()
 
     return ActivateColdBountyResponse(
-        tenants=[TenantOut.model_validate(t) for t in updated_tenants],
+        tenant_events=[TenantEventOut.model_validate(te) for te in updated_booths],
         announcement=EventChatMessageOut.model_validate(announcement) if announcement else None,
     )
 
 
-@router.delete("/events/{event_id}/cold-bounty/{tenant_id}", response_model=TenantEnvelope)
+@router.delete("/events/{event_id}/cold-bounty/{tenant_event_id}", response_model=TenantEventEnvelope)
 def clear_cold_bounty(
     event_id: str,
-    tenant_id: str,
+    tenant_event_id: str,
     _: dict[str, Any] = Depends(require_organizer),
     conn: Connection[dict[str, Any]] = Depends(get_db),
-) -> TenantEnvelope:
+) -> TenantEventEnvelope:
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute(
                 """
-                UPDATE public.tenants
+                UPDATE public.tenant_events
                 SET is_cold_bounty = FALSE,
                     cold_bounty_expires_at = NULL,
                     updated_at = %s
                 WHERE id = %s AND event_id = %s
                 RETURNING *
                 """,
-                (datetime.now(timezone.utc), tenant_id, event_id),
+                (datetime.now(timezone.utc), tenant_event_id, event_id),
             )
             updated = cur.fetchone()
             if not updated:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booth not found.")
             updated = attach_total_buyers_one(cur, updated)
 
-    return TenantEnvelope(tenant=TenantOut.model_validate(updated))
+    return TenantEventEnvelope(tenant_event=TenantEventOut.model_validate(updated))
 
 
-@router.patch("/booths/{tenant_id}/hidden-bounty", response_model=TenantEnvelope)
+@router.patch("/booths/{tenant_event_id}/hidden-bounty", response_model=TenantEventEnvelope)
 def toggle_hidden_bounty(
-    tenant_id: str,
+    tenant_event_id: str,
     payload: ToggleHiddenBountyRequest,
     _: dict[str, Any] = Depends(require_organizer),
     conn: Connection[dict[str, Any]] = Depends(get_db),
-) -> TenantEnvelope:
+) -> TenantEventEnvelope:
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute(
                 """
-                UPDATE public.tenants
+                UPDATE public.tenant_events
                 SET is_hidden_bounty = %s,
                     updated_at = %s
                 WHERE id = %s
                 RETURNING *
                 """,
-                (payload.is_hidden_bounty, datetime.now(timezone.utc), tenant_id),
+                (payload.is_hidden_bounty, datetime.now(timezone.utc), tenant_event_id),
             )
             updated = cur.fetchone()
             if not updated:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booth not found.")
             updated = attach_total_buyers_one(cur, updated)
 
-    return TenantEnvelope(tenant=TenantOut.model_validate(updated))
+    return TenantEventEnvelope(tenant_event=TenantEventOut.model_validate(updated))
 
 
-@router.post("/events/{event_id}/hidden-bounty/rotate", response_model=TenantsListResponse)
+@router.post("/events/{event_id}/hidden-bounty/rotate", response_model=TenantEventsListResponse)
 def rotate_hidden_bounties(
     event_id: str,
     payload: RotateHiddenBountyRequest,
     _: dict[str, Any] = Depends(require_organizer),
     conn: Connection[dict[str, Any]] = Depends(get_db),
-) -> TenantsListResponse:
+) -> TenantEventsListResponse:
     now = datetime.now(timezone.utc)
     with conn.transaction():
         with conn.cursor() as cur:
-            cur.execute("SELECT id FROM public.tenants WHERE event_id = %s", (event_id,))
+            cur.execute("SELECT id FROM public.tenant_events WHERE event_id = %s", (event_id,))
             booth_ids = [str(row["id"]) for row in cur.fetchall()]
             if not booth_ids:
-                return TenantsListResponse(tenants=[])
+                return TenantEventsListResponse(tenant_events=[])
 
             default_cnt = max(3, min(5, (len(booth_ids) + 1) // 2))
             target_count = min(len(booth_ids), payload.count or default_cnt)
@@ -399,7 +405,7 @@ def rotate_hidden_bounties(
 
             cur.execute(
                 """
-                UPDATE public.tenants
+                UPDATE public.tenant_events
                 SET is_hidden_bounty = (id = ANY(%s::UUID[])),
                     updated_at = %s
                 WHERE event_id = %s
@@ -409,7 +415,7 @@ def rotate_hidden_bounties(
             )
             updated = attach_total_buyers(cur, cur.fetchall())
 
-    return TenantsListResponse(tenants=[TenantOut.model_validate(t) for t in updated])
+    return TenantEventsListResponse(tenant_events=[TenantEventOut.model_validate(te) for te in updated])
 
 
 @router.post("/transactions/{transaction_id}/dismiss-flag", response_model=TransactionEnvelope)
@@ -435,5 +441,6 @@ def dismiss_transaction_flag(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Transaction not found.",
                 )
+            updated = attach_transaction_items_one(cur, updated)
 
     return TransactionEnvelope(transaction=TransactionOut.model_validate(updated))

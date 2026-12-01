@@ -25,8 +25,6 @@ export interface User {
   is_merchant: boolean;
   is_admin: boolean;
   active_view_mode: ViewMode;
-  merchant_brand_name: string | null;
-  merchant_bio: string | null;
   lifetime_actual_spent_idr: number;
   lifetime_sales_idr: number;
   events_count: number;
@@ -76,27 +74,49 @@ export interface EventParticipant {
   updated_at: string;
 }
 
+/** Global, persistent merchant brand (public.tenants). Reused across events. */
 export interface Tenant {
   id: string;
-  event_id: string;
-  user_id: string;
-  booth_number: string;
-  booth_name: string;
+  owner_user_id: string;
+  brand_name: string;
   description: string;
-  stamp_image_url: string;
+  default_stamp_image_url: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** A brand's booth participation in one event (public.tenant_events). */
+export interface TenantEvent {
+  id: string;
+  tenant_id: string;
+  event_id: string;
+  booth_number: string;
+  /** Optional per-event artwork override; falls back to the brand default. */
+  stamp_image_url: string | null;
   event_sales_idr: number;
   unique_stamps_count: number;
   /** Distinct buyers with >= 1 completed sale (server-computed in live mode). */
   total_buyers: number;
   is_cold_bounty: boolean;
   cold_bounty_expires_at: string | null;
-  cold_bounty_multiplier: number;
+  /** null falls back to the event's cold_bounty_multiplier. */
+  cold_bounty_multiplier: number | null;
   is_hidden_bounty: boolean;
   hidden_bounty_bonus_idr: number;
   created_at: string;
   updated_at: string;
 }
 
+/** Read model for UI: a booth joined with its brand (see lib/booths.ts). */
+export interface EventBooth extends TenantEvent {
+  owner_user_id: string;
+  brand_name: string;
+  description: string;
+  /** tenant_events.stamp_image_url ?? tenants.default_stamp_image_url ?? '' */
+  resolved_stamp_image_url: string;
+}
+
+/** Reusable menu item of a global brand (tenant_id = Tenant.id). */
 export interface TenantItem {
   id: string;
   tenant_id: string;
@@ -111,16 +131,30 @@ export interface Stamp {
   id: string;
   event_id: string;
   participant_id: string;
-  tenant_id: string | null;
+  /** null only for the check-in stamp (Stamp #1). */
+  tenant_event_id: string | null;
   stamp_type: StampType;
   unlocked_at: string;
 }
 
-export interface TransactionItemSummary {
-  item_id?: string;
+/** One keranjang line sent at checkout (tenant_item_id null = ad-hoc charge). */
+export interface CheckoutItemInput {
+  tenant_item_id: string | null;
   item_name: string;
-  quantity: number;
   unit_price_idr: number;
+  quantity: number;
+}
+
+/** Immutable receipt line snapshot (public.transaction_items). */
+export interface TransactionItem {
+  id: string;
+  transaction_id: string;
+  tenant_item_id: string | null;
+  item_name_snapshot: string;
+  unit_price_idr: number;
+  quantity: number;
+  subtotal_idr: number;
+  created_at: string;
 }
 
 export interface Transaction {
@@ -128,7 +162,7 @@ export interface Transaction {
   client_tx_id: string | null;
   event_id: string;
   participant_id: string;
-  tenant_id: string;
+  tenant_event_id: string;
   actual_amount_idr: number;
   leaderboard_amount_idr: number;
   multiplier_applied: number;
@@ -137,7 +171,8 @@ export interface Transaction {
   status: TransactionStatus;
   is_flagged: boolean;
   flag_reason: string | null;
-  item_summary: TransactionItemSummary[] | null;
+  /** Receipt lines; never edited after checkout (voids only flip status). */
+  items: TransactionItem[];
   voided_at: string | null;
   voided_by_user_id: string | null;
   created_at: string;
@@ -165,6 +200,7 @@ export interface DemoSeedDataset {
   ticket_uids: TicketUid[];
   event_participants: EventParticipant[];
   tenants: Tenant[];
+  tenant_events: TenantEvent[];
   tenant_items: TenantItem[];
   stamps: Stamp[];
   transactions: Transaction[];
@@ -218,10 +254,10 @@ export type FraudFlagCode =
 
 export interface AntiFraudValidationInput {
   participantId: string;
-  tenantId: string;
+  tenantEventId: string;
   actualAmountIdr: number;
   recentParticipantTransactions: ReadonlyArray<
-    Pick<Transaction, 'id' | 'tenant_id' | 'status' | 'created_at' | 'actual_amount_idr'>
+    Pick<Transaction, 'id' | 'tenant_event_id' | 'status' | 'created_at' | 'actual_amount_idr'>
   >;
   recentTenantTransactions?: ReadonlyArray<
     Pick<Transaction, 'id' | 'participant_id' | 'status' | 'created_at'>
@@ -255,10 +291,10 @@ export interface AntiFraudValidationResult {
 export type StreakStatus = 'inactive' | 'already_active' | 'activated' | 'extended';
 
 export interface StreakEvaluationInput {
-  currentTenantId: string;
+  currentTenantEventId: string;
   currentStreakExpiresAt: string | null;
   recentParticipantTransactions: ReadonlyArray<
-    Pick<Transaction, 'tenant_id' | 'status' | 'created_at'>
+    Pick<Transaction, 'tenant_event_id' | 'status' | 'created_at'>
   >;
   now?: Date | string | number;
   options?: Pick<
@@ -291,8 +327,9 @@ export interface DualIdrCheckoutInput {
     EventParticipant,
     'id' | 'event_id' | 'actual_spent_idr' | 'leaderboard_idr' | 'streak_expires_at'
   >;
-  tenant: Pick<
-    Tenant,
+  /** The booth (tenant_events row) the sale is booked against. */
+  booth: Pick<
+    TenantEvent,
     | 'id'
     | 'event_id'
     | 'is_cold_bounty'
@@ -355,7 +392,8 @@ export type OfflineTxSyncStatus = 'pending' | 'syncing' | 'failed';
 export interface OfflineQueuedTransaction {
   clientTxId: string;
   eventId: string;
-  tenantId: string;
+  /** Booth (tenant_events.id). Older queued entries stored this as `tenantId`. */
+  tenantEventId: string;
   participantId: string | null;
   buyerQrCode: string;
   buyerUsernameHint?: string;
@@ -366,7 +404,7 @@ export interface OfflineQueuedTransaction {
   hiddenBountyBonusIdr: number;
   isFlagged: boolean;
   flagReason: string | null;
-  itemSummary: TransactionItemSummary[] | null;
+  items: CheckoutItemInput[];
   status: OfflineTxSyncStatus;
   retryCount: number;
   lastError: string | null;

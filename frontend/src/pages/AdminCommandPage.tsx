@@ -27,6 +27,8 @@ import {
 import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import { useApp } from '../context/AppContext';
 import { formatIdr, parseIdrInput } from '../lib/ledgerEngine';
+import { buildBoothMap, buildEventBooths, upsertById } from '../lib/booths';
+import { TransactionItemsList } from '../components/TransactionItemsList';
 import { soundFeedback } from '../lib/soundFeedback';
 import { apiClient } from '../services/apiClient';
 import type {
@@ -149,16 +151,17 @@ export const AdminCommandPage: React.FC = () => {
   // Floor Traffic Radar: prioritize booths with the fewest unique buyers
   const radarBooths = useMemo(() => {
     if (!selectedEvent) return [];
-    return liveDataset.tenants
-      .filter((t) => t.event_id === selectedEvent.id)
-      .sort((a, b) => {
+    return buildEventBooths(liveDataset, selectedEvent.id).sort((a, b) => {
         const buyerDifference = a.total_buyers - b.total_buyers;
         if (buyerDifference !== 0) {
           return buyerDifference;
         }
         return a.event_sales_idr - b.event_sales_idr;
       });
-  }, [liveDataset.tenants, selectedEvent]);
+  }, [liveDataset, selectedEvent]);
+
+  // tenant_events.id -> booth joined with its brand (for ledger / fraud rows)
+  const boothMap = useMemo(() => buildBoothMap(liveDataset), [liveDataset]);
 
   const flaggedTransactions = useMemo(() => {
     if (!selectedEvent) return [];
@@ -170,7 +173,6 @@ export const AdminCommandPage: React.FC = () => {
   const masterLedgerRows = useMemo(() => {
     const q = ledgerSearch.trim().toLowerCase();
     const eventMap = new Map(liveDataset.events.map((e) => [e.id, e]));
-    const tenantMap = new Map(liveDataset.tenants.map((t) => [t.id, t]));
     const participantMap = new Map(liveDataset.event_participants.map((p) => [p.id, p]));
 
     return liveDataset.transactions
@@ -185,14 +187,17 @@ export const AdminCommandPage: React.FC = () => {
       })
       .map((tx) => {
         const ev = eventMap.get(tx.event_id);
-        const tenant = tenantMap.get(tx.tenant_id);
+        const booth = boothMap.get(tx.tenant_event_id);
         const part = participantMap.get(tx.participant_id);
         const buyer = part ? userMap.get(part.user_id) : undefined;
         return {
           tx,
           eventName: ev?.name ?? 'Event',
-          boothNumber: tenant?.booth_number ?? '-',
-          boothName: tenant?.booth_name ?? 'Booth',
+          boothNumber: booth?.booth_number ?? '-',
+          boothName: booth?.brand_name ?? 'Booth',
+          itemsLabel: tx.items
+            .map((line) => `${line.quantity}x ${line.item_name_snapshot} @ ${line.unit_price_idr}`)
+            .join('; '),
           buyerUsername: buyer?.username ?? 'Attendee',
           buyerQr: part?.qr_code ?? '-',
         };
@@ -458,21 +463,21 @@ export const AdminCommandPage: React.FC = () => {
         : 1.25;
 
     try {
-      const { tenants: updatedBooths, announcement } =
+      const { tenant_events: updatedBooths, announcement } =
         await apiClient.activateColdBounty(
           selectedEvent.id,
           {
-            tenant_ids: selectedColdBoothIds,
+            tenant_event_ids: selectedColdBoothIds,
             multiplier,
             duration_minutes: 30,
           },
           currentUser ?? undefined
         );
 
-      const updatedMap = new Map(updatedBooths.map((t) => [t.id, t]));
+      const updatedMap = new Map(updatedBooths.map((te) => [te.id, te]));
       updateLiveDataset((prev) => ({
         ...prev,
-        tenants: prev.tenants.map((t) => updatedMap.get(t.id) ?? t),
+        tenant_events: prev.tenant_events.map((te) => updatedMap.get(te.id) ?? te),
         event_chat_messages: announcement
           ? [announcement, ...prev.event_chat_messages]
           : prev.event_chat_messages,
@@ -488,18 +493,16 @@ export const AdminCommandPage: React.FC = () => {
     }
   };
 
-  const handleClearColdBounty = async (tenantId: string) => {
+  const handleClearColdBounty = async (tenantEventId: string) => {
     if (!selectedEvent) return;
     try {
-      const { tenant: updatedTenant } = await apiClient.clearColdBounty(
+      const { tenant_event: updatedBooth } = await apiClient.clearColdBounty(
         selectedEvent.id,
-        tenantId
+        tenantEventId
       );
       updateLiveDataset((prev) => ({
         ...prev,
-        tenants: prev.tenants.map((t) =>
-          t.id === updatedTenant.id ? updatedTenant : t
-        ),
+        tenant_events: upsertById(prev.tenant_events, updatedBooth),
       }));
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to stop boost.');
@@ -510,17 +513,15 @@ export const AdminCommandPage: React.FC = () => {
   // 4. HOURLY HIDDEN BOUNTY SCHEDULER, FRAUD QUEUE & MASTER LEDGER CSV
   // --------------------------------------------------------------------------
 
-  const handleToggleHiddenBounty = async (tenantId: string, nextValue: boolean) => {
+  const handleToggleHiddenBounty = async (tenantEventId: string, nextValue: boolean) => {
     try {
-      const { tenant: updatedTenant } = await apiClient.toggleHiddenBounty(
-        tenantId,
+      const { tenant_event: updatedBooth } = await apiClient.toggleHiddenBounty(
+        tenantEventId,
         nextValue
       );
       updateLiveDataset((prev) => ({
         ...prev,
-        tenants: prev.tenants.map((t) =>
-          t.id === updatedTenant.id ? updatedTenant : t
-        ),
+        tenant_events: upsertById(prev.tenant_events, updatedBooth),
       }));
       await soundFeedback.playTapTick();
     } catch (err) {
@@ -536,14 +537,14 @@ export const AdminCommandPage: React.FC = () => {
     );
 
     try {
-      const { tenants: rotatedBooths } = await apiClient.rotateHiddenBounties(
+      const { tenant_events: rotatedBooths } = await apiClient.rotateHiddenBounties(
         selectedEvent.id,
         targetCount
       );
-      const updatedMap = new Map(rotatedBooths.map((t) => [t.id, t]));
+      const updatedMap = new Map(rotatedBooths.map((te) => [te.id, te]));
       updateLiveDataset((prev) => ({
         ...prev,
-        tenants: prev.tenants.map((t) => updatedMap.get(t.id) ?? t),
+        tenant_events: prev.tenant_events.map((te) => updatedMap.get(te.id) ?? te),
       }));
 
       const activeCount = rotatedBooths.filter((b) => b.is_hidden_bounty).length;
@@ -592,9 +593,7 @@ export const AdminCommandPage: React.FC = () => {
         event_participants: prev.event_participants.map((p) =>
           p.id === reverseRes.participant.id ? reverseRes.participant : p
         ),
-        tenants: prev.tenants.map((t) =>
-          t.id === reverseRes.tenant.id ? reverseRes.tenant : t
-        ),
+        tenant_events: upsertById(prev.tenant_events, reverseRes.tenant_event),
         stamps: reverseRes.reversed_stamp_id
           ? prev.stamps.filter((s) => s.id !== reverseRes.reversed_stamp_id)
           : prev.stamps,
@@ -623,6 +622,7 @@ export const AdminCommandPage: React.FC = () => {
       'status',
       'is_flagged',
       'flag_reason',
+      'items',
     ];
 
     const csvLines = [
@@ -644,6 +644,7 @@ export const AdminCommandPage: React.FC = () => {
           row.tx.status,
           row.tx.is_flagged,
           row.tx.flag_reason ?? '',
+          row.itemsLabel,
         ]
           .map(csvEscape)
           .join(',')
@@ -819,14 +820,14 @@ export const AdminCommandPage: React.FC = () => {
                             checked={checked}
                             onChange={() => toggleColdBoothSelection(booth.id)}
                             className="h-4 w-4 rounded border-slate-700 bg-slate-950 text-amber-500"
-                            aria-label={`Select ${booth.booth_name}`}
+                            aria-label={`Select ${booth.brand_name}`}
                           />
                         </td>
                         <td className="py-3 pr-3">
                           <span className="mr-2 rounded bg-slate-800 px-1.5 py-0.5 font-mono font-bold text-indigo-300">
                             {booth.booth_number}
                           </span>
-                          <span className="font-semibold text-white">{booth.booth_name}</span>
+                          <span className="font-semibold text-white">{booth.brand_name}</span>
                         </td>
                         <td className="py-3 pr-3">
                           <span
@@ -846,7 +847,7 @@ export const AdminCommandPage: React.FC = () => {
                           {isColdActive ? (
                             <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 font-bold text-amber-300">
                               <Flame className="h-3 w-3" />
-                              {booth.cold_bounty_multiplier}x Gold (
+                              {booth.cold_bounty_multiplier ?? selectedEvent.cold_bounty_multiplier}x Gold (
                               {Math.ceil(coldRemainingMs / 60_000)}m left)
                             </span>
                           ) : (
@@ -919,7 +920,7 @@ export const AdminCommandPage: React.FC = () => {
                     <span className="font-mono text-[10px] font-bold text-indigo-300">
                       {booth.booth_number}
                     </span>
-                    <p className="truncate font-semibold text-white">{booth.booth_name}</p>
+                    <p className="truncate font-semibold text-white">{booth.brand_name}</p>
                   </div>
                   <span
                     className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
@@ -952,7 +953,7 @@ export const AdminCommandPage: React.FC = () => {
             ) : (
               <div className="mt-4 space-y-2.5">
                 {flaggedTransactions.map((tx) => {
-                  const booth = liveDataset.tenants.find((t) => t.id === tx.tenant_id);
+                  const booth = boothMap.get(tx.tenant_event_id);
                   const part = liveDataset.event_participants.find(
                     (p) => p.id === tx.participant_id
                   );
@@ -969,7 +970,7 @@ export const AdminCommandPage: React.FC = () => {
                           </span>
                           <span className="text-slate-400">&rarr;</span>
                           <span className="font-semibold text-indigo-300">
-                            {booth?.booth_number} {booth?.booth_name}
+                            {booth?.booth_number} {booth?.brand_name}
                           </span>
                           <span className="rounded bg-rose-500/20 px-2 py-0.5 font-bold text-rose-200">
                             {tx.flag_reason ?? 'ANOMALY'}
@@ -1101,6 +1102,11 @@ export const AdminCommandPage: React.FC = () => {
                           {row.boothNumber}
                         </span>{' '}
                         <span className="text-slate-200">{row.boothName}</span>
+                        <TransactionItemsList
+                          items={row.tx.items}
+                          voided={row.tx.status === 'voided'}
+                          className="mt-1 max-w-[16rem]"
+                        />
                       </td>
                       <td className="py-2.5 pr-3 font-mono font-bold text-white">
                         {formatIdr(row.tx.actual_amount_idr)}

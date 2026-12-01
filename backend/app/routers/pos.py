@@ -6,7 +6,6 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg import Connection
-from psycopg.types.json import Jsonb
 
 from ..config import settings
 from ..database import get_db
@@ -18,11 +17,17 @@ from ..schemas import (
     PosReverseRequest,
     PosReverseResponse,
     StampOut,
-    TenantOut,
+    TenantEventOut,
     TransactionOut,
 )
 from ..security import require_booth
-from ..tenant_stats import attach_total_buyers_one
+from ..tenant_stats import (
+    attach_total_buyers_one,
+    attach_transaction_items_one,
+    fetch_booth_with_owner,
+    insert_transaction_items,
+    strip_owner_columns,
+)
 
 router = APIRouter(prefix="/api/pos", tags=["pos"])
 
@@ -50,21 +55,19 @@ def pos_checkout(
                 )
                 participant = cur.fetchone()
                 cur.execute(
-                    "SELECT * FROM public.tenants WHERE id = %s",
-                    (existing_tx["tenant_id"],),
+                    "SELECT * FROM public.tenant_events WHERE id = %s",
+                    (existing_tx["tenant_event_id"],),
                 )
-                tenant = cur.fetchone()
-                if tenant:
-                    tenant = attach_total_buyers_one(cur, tenant)
-                if not participant or not tenant:
+                booth = cur.fetchone()
+                if not participant or not booth:
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
                         detail="Participant or booth record not found for existing transaction.",
                     )
                 return PosCheckoutResponse(
-                    transaction=TransactionOut.model_validate(existing_tx),
+                    transaction=TransactionOut.model_validate(attach_transaction_items_one(cur, existing_tx)),
                     participant=EventParticipantOut.model_validate(participant),
-                    tenant=TenantOut.model_validate(tenant),
+                    tenant_event=TenantEventOut.model_validate(attach_total_buyers_one(cur, booth)),
                     unlocked_stamp=None,
                     hidden_bounty_triggered=bool(existing_tx["hit_hidden_bounty"]),
                     hidden_bounty_bonus_idr=int(existing_tx["hidden_bounty_bonus_idr"]),
@@ -81,21 +84,15 @@ def pos_checkout(
                     detail="Event is not active.",
                 )
 
-            cur.execute(
-                """
-                SELECT * FROM public.tenants
-                WHERE id = %s AND event_id = %s
-                FOR UPDATE
-                """,
-                (payload.tenant_id, payload.event_id),
-            )
-            tenant = cur.fetchone()
-            if not tenant:
+            booth_row = fetch_booth_with_owner(cur, payload.tenant_event_id, for_update=True)
+            if not booth_row or str(booth_row["event_id"]) != str(event["id"]):
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Booth tenant not found for this event.",
+                    detail="Booth not found for this event.",
                 )
-            if not current_user.get("is_admin") and str(tenant["user_id"]) != str(current_user["id"]):
+            owner_user_id = str(booth_row["owner_user_id"])
+            booth = strip_owner_columns(booth_row)
+            if not current_user.get("is_admin") and owner_user_id != str(current_user["id"]):
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
                     detail="You do not own this booth terminal.",
@@ -131,24 +128,24 @@ def pos_checkout(
             cur.execute(
                 """
                 SELECT * FROM public.transactions
-                WHERE event_id = %s AND tenant_id = %s
+                WHERE event_id = %s AND tenant_event_id = %s
                 ORDER BY created_at DESC
                 LIMIT 50
                 """,
-                (event["id"], tenant["id"]),
+                (event["id"], booth["id"]),
             )
-            recent_tenant_txs = cur.fetchall()
+            recent_booth_txs = cur.fetchall()
 
             cur.execute(
                 """
                 SELECT id FROM public.stamps
                 WHERE event_id = %s
                   AND participant_id = %s
-                  AND tenant_id = %s
+                  AND tenant_event_id = %s
                   AND stamp_type = 'booth'
                 LIMIT 1
                 """,
-                (event["id"], participant["id"], tenant["id"]),
+                (event["id"], participant["id"], booth["id"]),
             )
             existing_booth_stamp = cur.fetchone() is not None
 
@@ -157,9 +154,9 @@ def pos_checkout(
                 actual_amount_idr=payload.actual_amount_idr,
                 event=event,
                 participant=participant,
-                tenant=tenant,
+                tenant=booth,
                 recent_participant_txs=recent_participant_txs,
-                recent_tenant_txs=recent_tenant_txs,
+                recent_tenant_txs=recent_booth_txs,
                 existing_booth_stamp=existing_booth_stamp,
                 now=now,
                 cooldown_seconds=settings.pos_cooldown_seconds,
@@ -171,29 +168,25 @@ def pos_checkout(
                     detail=calc.block_reason or "COOLDOWN_ACTIVE: Duplicate scan cooldown active.",
                 )
 
-            # 4. Atomic Ledger Inserts & Rollup Updates
-            items_json = (
-                Jsonb([item.model_dump() for item in payload.item_summary])
-                if payload.item_summary is not None
-                else None
-            )
+            # 4. Atomic ledger insert: transaction + its keranjang line items + rollups
+            tx_id = str(uuid.uuid4())
             cur.execute(
                 """
                 INSERT INTO public.transactions (
-                    id, client_tx_id, event_id, participant_id, tenant_id,
+                    id, client_tx_id, event_id, participant_id, tenant_event_id,
                     actual_amount_idr, leaderboard_amount_idr, multiplier_applied,
                     hit_hidden_bounty, hidden_bounty_bonus_idr, status,
-                    is_flagged, flag_reason, item_summary, voided_at, voided_by_user_id, created_at
+                    is_flagged, flag_reason, voided_at, voided_by_user_id, created_at
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'completed', %s, %s, %s, NULL, NULL, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'completed', %s, %s, NULL, NULL, %s)
                 RETURNING *
                 """,
                 (
-                    str(uuid.uuid4()),
+                    tx_id,
                     payload.client_tx_id,
                     event["id"],
                     participant["id"],
-                    tenant["id"],
+                    booth["id"],
                     calc.actual_amount_idr,
                     calc.leaderboard_amount_idr,
                     calc.multiplier_applied,
@@ -201,11 +194,19 @@ def pos_checkout(
                     calc.hidden_bounty_bonus_idr,
                     calc.cooldown.is_flagged,
                     calc.cooldown.flag_description,
-                    items_json,
                     now,
                 ),
             )
             new_tx = cur.fetchone()
+            line_items = insert_transaction_items(
+                cur,
+                transaction_id=tx_id,
+                brand_id=str(booth["tenant_id"]),
+                lines=payload.items,
+                actual_amount_idr=calc.actual_amount_idr,
+                created_at=now,
+            )
+            new_tx = {**new_tx, "items": line_items}
 
             cur.execute(
                 """
@@ -231,18 +232,18 @@ def pos_checkout(
             if calc.should_unlock_booth_stamp:
                 cur.execute(
                     """
-                    INSERT INTO public.stamps (id, event_id, participant_id, tenant_id, stamp_type, unlocked_at)
+                    INSERT INTO public.stamps (id, event_id, participant_id, tenant_event_id, stamp_type, unlocked_at)
                     VALUES (%s, %s, %s, %s, 'booth', %s)
                     ON CONFLICT DO NOTHING
                     RETURNING *
                     """,
-                    (str(uuid.uuid4()), event["id"], participant["id"], tenant["id"], now),
+                    (str(uuid.uuid4()), event["id"], participant["id"], booth["id"], now),
                 )
                 unlocked_stamp = cur.fetchone()
 
             cur.execute(
                 """
-                UPDATE public.tenants
+                UPDATE public.tenant_events
                 SET event_sales_idr = event_sales_idr + %s,
                     unique_stamps_count = unique_stamps_count + %s,
                     updated_at = %s
@@ -253,10 +254,10 @@ def pos_checkout(
                     calc.actual_amount_idr,
                     1 if unlocked_stamp is not None else 0,
                     now,
-                    tenant["id"],
+                    booth["id"],
                 ),
             )
-            updated_tenant = attach_total_buyers_one(cur, cur.fetchone())
+            updated_booth = attach_total_buyers_one(cur, cur.fetchone())
 
             cur.execute(
                 """
@@ -274,13 +275,13 @@ def pos_checkout(
                     updated_at = %s
                 WHERE id = %s
                 """,
-                (calc.actual_amount_idr, now, tenant["user_id"]),
+                (calc.actual_amount_idr, now, owner_user_id),
             )
 
     return PosCheckoutResponse(
         transaction=TransactionOut.model_validate(new_tx),
         participant=EventParticipantOut.model_validate(updated_participant),
-        tenant=TenantOut.model_validate(updated_tenant),
+        tenant_event=TenantEventOut.model_validate(updated_booth),
         unlocked_stamp=StampOut.model_validate(unlocked_stamp) if unlocked_stamp else None,
         hidden_bounty_triggered=calc.hidden_bounty_triggered,
         hidden_bounty_bonus_idr=calc.hidden_bounty_bonus_idr,
@@ -313,16 +314,13 @@ def pos_reverse(
             if not event:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
 
-            cur.execute(
-                "SELECT * FROM public.tenants WHERE id = %s FOR UPDATE",
-                (tx["tenant_id"],),
-            )
-            tenant = cur.fetchone()
-            if not tenant:
+            booth_row = fetch_booth_with_owner(cur, str(tx["tenant_event_id"]), for_update=True)
+            if not booth_row:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booth record not found.")
+            owner_user_id = str(booth_row["owner_user_id"])
 
             is_admin = bool(current_user.get("is_admin"))
-            is_booth_owner = str(tenant["user_id"]) == str(current_user["id"])
+            is_booth_owner = owner_user_id == str(current_user["id"])
             if not is_admin and not is_booth_owner:
                 raise HTTPException(
                     status_code=status.HTTP_403_FORBIDDEN,
@@ -365,11 +363,11 @@ def pos_reverse(
                 SELECT * FROM public.stamps
                 WHERE event_id = %s
                   AND participant_id = %s
-                  AND tenant_id = %s
+                  AND tenant_event_id = %s
                   AND stamp_type = 'booth'
                 LIMIT 1
                 """,
-                (tx["event_id"], tx["participant_id"], tx["tenant_id"]),
+                (tx["event_id"], tx["participant_id"], tx["tenant_event_id"]),
             )
             booth_stamp = cur.fetchone()
 
@@ -385,6 +383,7 @@ def pos_reverse(
                     detail=reversal.error_reason or "Cannot void transaction.",
                 )
 
+            # Voids only flip the transaction status; transaction_items stay as the receipt.
             now = datetime.now(timezone.utc)
             cur.execute(
                 """
@@ -398,7 +397,7 @@ def pos_reverse(
                 """,
                 (now, current_user["id"], tx["id"]),
             )
-            voided_tx = cur.fetchone()
+            voided_tx = attach_transaction_items_one(cur, cur.fetchone())
 
             cur.execute(
                 """
@@ -425,7 +424,7 @@ def pos_reverse(
 
             cur.execute(
                 """
-                UPDATE public.tenants
+                UPDATE public.tenant_events
                 SET event_sales_idr = GREATEST(0, event_sales_idr - %s),
                     unique_stamps_count = GREATEST(0, unique_stamps_count - %s),
                     updated_at = %s
@@ -436,10 +435,10 @@ def pos_reverse(
                     reversal.deduct_actual_idr,
                     1 if reversed_stamp_id else 0,
                     now,
-                    tenant["id"],
+                    booth_row["id"],
                 ),
             )
-            updated_tenant = attach_total_buyers_one(cur, cur.fetchone())
+            updated_booth = attach_total_buyers_one(cur, cur.fetchone())
 
             cur.execute(
                 """
@@ -457,13 +456,13 @@ def pos_reverse(
                     updated_at = %s
                 WHERE id = %s
                 """,
-                (reversal.deduct_actual_idr, now, tenant["user_id"]),
+                (reversal.deduct_actual_idr, now, owner_user_id),
             )
 
     return PosReverseResponse(
         transaction=TransactionOut.model_validate(voided_tx),
         participant=EventParticipantOut.model_validate(updated_participant),
-        tenant=TenantOut.model_validate(updated_tenant),
+        tenant_event=TenantEventOut.model_validate(updated_booth),
         reversed_stamp_id=reversed_stamp_id,
         deduct_actual_idr=reversal.deduct_actual_idr,
         deduct_leaderboard_idr=reversal.deduct_leaderboard_idr,

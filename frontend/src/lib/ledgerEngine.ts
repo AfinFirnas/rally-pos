@@ -8,7 +8,8 @@
   MultiplierStackMode,
   StreakEvaluationInput,
   StreakEvaluationResult,
-  Tenant,
+  CheckoutItemInput,
+  TenantEvent,
   Transaction,
   VoidReversalInput,
   VoidReversalResult,
@@ -205,7 +206,7 @@ export function validateAntiFraudAndCooldown(
     const txMs = toTimestampMs(tx.created_at);
     if (txMs > nowMs) continue; // Ignore future-dated records relative to evaluation time
 
-    if (tx.tenant_id === input.tenantId) {
+    if (tx.tenant_event_id === input.tenantEventId) {
       if (latestSameBoothMs === null || txMs > latestSameBoothMs) {
         latestSameBoothMs = txMs;
       }
@@ -324,13 +325,13 @@ export function evaluateSixtyMinuteStreak(
     input.options?.applyStreakOnActivatingPurchase ?? true;
 
   const windowStartMs = nowMs - windowMinutes * 60_000;
-  const distinctBoothSet = new Set([input.currentTenantId]);
+  const distinctBoothSet = new Set([input.currentTenantEventId]);
 
   for (const tx of input.recentParticipantTransactions) {
     if (tx.status !== 'completed') continue;
     const txMs = toTimestampMs(tx.created_at);
     if (txMs >= windowStartMs && txMs <= nowMs) {
-      distinctBoothSet.add(tx.tenant_id);
+      distinctBoothSet.add(tx.tenant_event_id);
     }
   }
 
@@ -428,7 +429,7 @@ export function calculateDualIdrCheckout(
   if (input.participant.event_id !== input.event.id) {
     throw new Error('Participant does not belong to the specified event.');
   }
-  if (input.tenant.event_id !== input.event.id) {
+  if (input.booth.event_id !== input.event.id) {
     throw new Error('Merchant tenant does not belong to the specified event.');
   }
 
@@ -439,7 +440,7 @@ export function calculateDualIdrCheckout(
   // 1. Validate 180s same-booth cooldown and anti-fraud rules
   const cooldown = validateAntiFraudAndCooldown({
     participantId: input.participant.id,
-    tenantId: input.tenant.id,
+    tenantEventId: input.booth.id,
     actualAmountIdr: input.actualAmountIdr,
     recentParticipantTransactions: input.recentParticipantTransactions,
     recentTenantTransactions: input.recentTenantTransactions,
@@ -449,7 +450,7 @@ export function calculateDualIdrCheckout(
 
   // 2. Evaluate 60-minute distinct-booth streak multiplier
   const streak = evaluateSixtyMinuteStreak({
-    currentTenantId: input.tenant.id,
+    currentTenantEventId: input.booth.id,
     currentStreakExpiresAt: input.participant.streak_expires_at,
     recentParticipantTransactions: input.recentParticipantTransactions,
     now: nowMs,
@@ -457,15 +458,15 @@ export function calculateDualIdrCheckout(
   });
 
   // 3. Evaluate Cold-Booth Bounty multiplier
-  const coldExpiresMs = input.tenant.cold_bounty_expires_at
-    ? toTimestampMs(input.tenant.cold_bounty_expires_at)
+  const coldExpiresMs = input.booth.cold_bounty_expires_at
+    ? toTimestampMs(input.booth.cold_bounty_expires_at)
     : null;
   const isColdActive =
-    input.tenant.is_cold_bounty &&
+    input.booth.is_cold_bounty &&
     (coldExpiresMs === null || coldExpiresMs > nowMs);
 
   const configuredColdMultiplier =
-    input.tenant.cold_bounty_multiplier ??
+    input.booth.cold_bounty_multiplier ??
     input.event.cold_bounty_multiplier ??
     input.options?.defaultColdBoothMultiplier ??
     DEFAULT_COLD_BOOTH_MULTIPLIER;
@@ -481,12 +482,12 @@ export function calculateDualIdrCheckout(
     stackMode
   );
 
-  const hiddenBountyTriggered = Boolean(input.tenant.is_hidden_bounty);
+  const hiddenBountyTriggered = Boolean(input.booth.is_hidden_bounty);
   const hiddenBonusIdr = hiddenBountyTriggered
     ? Math.max(
         0,
         Math.round(
-          input.tenant.hidden_bounty_bonus_idr ??
+          input.booth.hidden_bounty_bonus_idr ??
             input.event.hidden_bounty_bonus_idr ??
             input.options?.defaultHiddenBountyBonusIdr ??
             DEFAULT_HIDDEN_BOUNTY_BONUS_IDR
@@ -507,7 +508,7 @@ export function calculateDualIdrCheckout(
       coldBooth: {
         isActive: isColdActive,
         multiplierFromColdBooth,
-        expiresAt: isColdActive ? input.tenant.cold_bounty_expires_at : null,
+        expiresAt: isColdActive ? input.booth.cold_bounty_expires_at : null,
       },
       hiddenBounty: {
         triggered: false,
@@ -536,7 +537,7 @@ export function calculateDualIdrCheckout(
     coldBooth: {
       isActive: isColdActive,
       multiplierFromColdBooth,
-      expiresAt: isColdActive ? input.tenant.cold_bounty_expires_at : null,
+      expiresAt: isColdActive ? input.booth.cold_bounty_expires_at : null,
     },
     hiddenBounty: {
       triggered: hiddenBountyTriggered,
@@ -578,7 +579,7 @@ export function evaluateVoidReversal(input: VoidReversalInput): VoidReversalResu
     (tx) =>
       tx.id !== transactionToVoid.id &&
       tx.status === 'completed' &&
-      tx.tenant_id === transactionToVoid.tenant_id &&
+      tx.tenant_event_id === transactionToVoid.tenant_event_id &&
       tx.actual_amount_idr >= input.eventMinStampSpendIdr
   );
 
@@ -666,36 +667,72 @@ export function computeLeaderboardStanding(
 // ============================================================================
 
 /**
- * Distinct buyers (participants) with at least one completed sale at a booth.
- * Voided transactions are excluded, matching the server-side `total_buyers`.
+ * Distinct buyers (participants) with at least one completed sale at a booth
+ * (tenant_events.id). Voided transactions are excluded, matching the server.
  */
 export function countTotalBuyers(
-  transactions: readonly Pick<Transaction, 'tenant_id' | 'participant_id' | 'status'>[],
-  tenantId: string
+  transactions: readonly Pick<Transaction, 'tenant_event_id' | 'participant_id' | 'status'>[],
+  tenantEventId: string
 ): number {
   const buyers = new Set<string>();
   for (const tx of transactions) {
-    if (tx.tenant_id === tenantId && tx.status === 'completed') {
+    if (tx.tenant_event_id === tenantEventId && tx.status === 'completed') {
       buyers.add(tx.participant_id);
     }
   }
   return buyers.size;
 }
 
-/** Recomputes `total_buyers` for every tenant from a full local transaction list. */
-export function withTotalBuyers<T extends Omit<Tenant, 'total_buyers'>>(
-  tenants: readonly T[],
-  transactions: readonly Pick<Transaction, 'tenant_id' | 'participant_id' | 'status'>[]
+/** Recomputes `total_buyers` for every booth from a full local transaction list. */
+export function withTotalBuyers<T extends Omit<TenantEvent, 'total_buyers'>>(
+  booths: readonly T[],
+  transactions: readonly Pick<Transaction, 'tenant_event_id' | 'participant_id' | 'status'>[]
 ): (T & { total_buyers: number })[] {
-  const buyersByTenant = new Map<string, Set<string>>();
+  const buyersByBooth = new Map<string, Set<string>>();
   for (const tx of transactions) {
     if (tx.status !== 'completed') continue;
-    const buyers = buyersByTenant.get(tx.tenant_id) ?? new Set<string>();
+    const buyers = buyersByBooth.get(tx.tenant_event_id) ?? new Set<string>();
     buyers.add(tx.participant_id);
-    buyersByTenant.set(tx.tenant_id, buyers);
+    buyersByBooth.set(tx.tenant_event_id, buyers);
   }
-  return tenants.map((tenant) => ({
-    ...tenant,
-    total_buyers: buyersByTenant.get(tenant.id)?.size ?? 0,
+  return booths.map((booth) => ({
+    ...booth,
+    total_buyers: buyersByBooth.get(booth.id)?.size ?? 0,
   }));
+}
+
+// ============================================================================
+// POS KERANJANG -> CHECKOUT LINE ITEMS (mirrors backend app/tenant_stats.py)
+// ============================================================================
+
+export const CUSTOM_AMOUNT_ITEM_NAME = 'Custom Amount';
+
+export function cartTotalIdr(cart: readonly CheckoutItemInput[]): number {
+  return cart.reduce((sum, line) => sum + line.unit_price_idr * line.quantity, 0);
+}
+
+/**
+ * Turns the cashier keranjang plus the keypad total into checkout lines whose
+ * subtotals add up exactly to `amountIdr`: catalog lines as tapped, then one
+ * ad-hoc "Custom Amount" line for any keypad/quick-add remainder. Returns null
+ * when the amount is below the cart total (the cart would be under-charged).
+ */
+export function buildCheckoutItems(
+  cart: readonly CheckoutItemInput[],
+  amountIdr: number
+): CheckoutItemInput[] | null {
+  const lines = cart
+    .filter((line) => line.quantity > 0)
+    .map((line) => ({ ...line, item_name: line.item_name.trim() || 'Item' }));
+  const remainder = amountIdr - cartTotalIdr(lines);
+  if (remainder < 0) return null;
+  if (remainder > 0) {
+    lines.push({
+      tenant_item_id: null,
+      item_name: CUSTOM_AMOUNT_ITEM_NAME,
+      unit_price_idr: remainder,
+      quantity: 1,
+    });
+  }
+  return lines;
 }

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { ArrowRight, CheckCircle2, Ticket, X } from 'lucide-react';
 import { type JoinEventResult, useApp } from '../context/AppContext';
+import { findUserBooth, findUserBrands } from '../lib/booths';
 import { soundFeedback } from '../lib/soundFeedback';
 import { ApiHttpError } from '../services/apiClient';
 import type { Event } from '../types/types';
@@ -43,10 +44,14 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
 }) => {
   const { currentUser, dataset, joinEventWithTicketUid } = useApp();
 
-  const [ticketCodeInput, setTicketCodeInput] = useState('');
-  const [boothNameInput, setBoothNameInput] = useState(
-    currentUser?.merchant_brand_name ?? ''
+  // Returning merchants reuse their global brand (and its menu) for a new event booth.
+  const existingBrand = useMemo(
+    () => (currentUser ? findUserBrands(dataset, currentUser.id)[0] ?? null : null),
+    [dataset, currentUser]
   );
+
+  const [ticketCodeInput, setTicketCodeInput] = useState('');
+  const [boothNameInput, setBoothNameInput] = useState('');
   const [boothNumberInput, setBoothNumberInput] = useState('');
   const [inlineError, setInlineError] = useState<string | null>(null);
   const [boothNumberError, setBoothNumberError] = useState<string | null>(null);
@@ -56,13 +61,13 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setTicketCodeInput('');
-      setBoothNameInput(currentUser?.merchant_brand_name ?? '');
+      setBoothNameInput('');
       setBoothNumberInput('');
       setInlineError(null);
       setBoothNumberError(null);
       setCheckInResult(null);
     }
-  }, [isOpen, event?.id, currentUser?.merchant_brand_name]);
+  }, [isOpen, event?.id]);
 
   const isMerchantCodePreview = useMemo(() => {
     if (!event || !ticketCodeInput.trim()) return false;
@@ -74,23 +79,16 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
   }, [event, ticketCodeInput, dataset.ticket_uids]);
 
   const hasBoothForEvent = useMemo(
-    () =>
-      Boolean(
-        event &&
-          currentUser &&
-          dataset.tenants.some(
-            (tenant) =>
-              tenant.event_id === event.id && tenant.user_id === currentUser.id
-          )
-      ),
-    [event, currentUser, dataset.tenants]
+    () => Boolean(event && currentUser && findUserBooth(dataset, event.id, currentUser.id)),
+    [event, currentUser, dataset]
   );
   const needsMerchantBoothSetup = isMerchantCodePreview && !hasBoothForEvent;
 
   if (!isOpen || !event) return null;
 
   const totalStampSlots =
-    dataset.tenants.filter((t) => t.event_id === event.id).length + 1;
+    dataset.tenant_events.filter((te) => te.event_id === event.id).length + 1;
+  const needsBrandName = needsMerchantBoothSetup && !existingBrand;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -99,8 +97,8 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
       setInlineError('Please enter your Event Ticket Code to check in.');
       return;
     }
-    if (needsMerchantBoothSetup && boothNameInput.trim().length < 2) {
-      setInlineError('Enter a Booth Name with at least 2 characters.');
+    if (needsBrandName && boothNameInput.trim().length < 2) {
+      setInlineError('Enter a Brand Name with at least 2 characters.');
       return;
     }
     if (needsMerchantBoothSetup && !boothNumberInput.trim()) {
@@ -116,7 +114,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
       const result = await joinEventWithTicketUid({
         eventId: event.id,
         uidCode: cleanCode,
-        boothName: needsMerchantBoothSetup ? boothNameInput.trim() : undefined,
+        brandName: needsBrandName ? boothNameInput.trim() : undefined,
         boothNumber: needsMerchantBoothSetup
           ? boothNumberInput.trim()
           : undefined,
@@ -184,10 +182,11 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
               <p className="mt-1 font-mono text-2xl font-extrabold tracking-widest text-indigo-300 tabular-nums">
                 {checkInResult.participant.qr_code}
               </p>
-              {checkInResult.tenant && (
+              {checkInResult.tenant && checkInResult.tenantEvent && (
                 <p className="mt-2 text-xs text-emerald-300">
-                  Booth Activated: <strong>{checkInResult.tenant.booth_name}</strong> (
-                  {checkInResult.tenant.booth_number})
+                  Booth Activated: <strong>{checkInResult.tenant.brand_name}</strong> (
+                  {checkInResult.tenantEvent.booth_number})
+                  {!checkInResult.isNewBrand && ' · your saved menu is ready'}
                 </p>
               )}
             </div>
@@ -271,21 +270,31 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
             {needsMerchantBoothSetup && (
               <div className="space-y-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
                 <p className="text-xs font-semibold text-emerald-200">
-                  New Merchant Booth
+                  {existingBrand ? 'New Booth for Your Brand' : 'New Merchant Booth'}
                 </p>
+                {existingBrand && (
+                  <p className="text-[11px] text-emerald-100/80">
+                    This booth will use <strong>{existingBrand.brand_name}</strong> and its saved
+                    menu. Just pick a booth number for {event.name}.
+                  </p>
+                )}
                 <div className="grid gap-2 sm:grid-cols-3">
-                  <label className="sr-only" htmlFor="check-in-booth-name">
-                    Booth Name
-                  </label>
-                  <input
-                    id="check-in-booth-name"
-                    type="text"
-                    value={boothNameInput}
-                    onChange={(e) => setBoothNameInput(e.target.value)}
-                    placeholder="Booth Name"
-                    required
-                    className="min-h-[44px] sm:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                  />
+                  {!existingBrand && (
+                    <>
+                      <label className="sr-only" htmlFor="check-in-booth-name">
+                        Brand Name
+                      </label>
+                      <input
+                        id="check-in-booth-name"
+                        type="text"
+                        value={boothNameInput}
+                        onChange={(e) => setBoothNameInput(e.target.value)}
+                        placeholder="Brand Name"
+                        required
+                        className="min-h-[44px] sm:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                      />
+                    </>
+                  )}
                   <label className="sr-only" htmlFor="check-in-booth-number">
                     Booth Number
                   </label>

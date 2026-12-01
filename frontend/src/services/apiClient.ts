@@ -1,17 +1,22 @@
 import { DEMO_SEED_DATA, USER_IDS } from '../db/seed';
 import {
   calculateDualIdrCheckout,
+  cartTotalIdr,
   computeLeaderboardStanding,
   countTotalBuyers,
+  CUSTOM_AMOUNT_ITEM_NAME,
   evaluateVoidReversal,
   formatIdr,
   generateCryptographicQrCode,
   withTotalBuyers,
 } from '../lib/ledgerEngine';
+import { buildBoothMap, findUserBrands, upsertById } from '../lib/booths';
+import { isLegacyDemoDataset, migrateLegacyDemoDataset } from '../lib/demoMigration';
 import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import type {
   ChatMessageType,
   ChatSenderRole,
+  CheckoutItemInput,
   DemoSeedDataset,
   Event,
   EventChatMessage,
@@ -19,11 +24,12 @@ import type {
   LeaderboardEntry,
   Stamp,
   Tenant,
+  TenantEvent,
   TenantItem,
   TicketRoleType,
   TicketUid,
   Transaction,
-  TransactionItemSummary,
+  TransactionItem,
   User,
   ViewMode,
 } from '../types/types';
@@ -66,6 +72,7 @@ export interface EventsBootstrapResponse {
   events: Event[];
   participants: EventParticipant[];
   tenants: Tenant[];
+  tenant_events: TenantEvent[];
   tenant_items: TenantItem[];
   stamps: Stamp[];
   transactions: Transaction[];
@@ -83,15 +90,59 @@ function normalizeEventMeetupLocations(event: Event): Event {
   };
 }
 
+function normalizeTransaction(tx: Transaction): Transaction {
+  return { ...tx, items: Array.isArray(tx.items) ? tx.items : [] };
+}
+
+/** Immutable receipt lines for a Demo Mode checkout (mirrors backend insert_transaction_items). */
+function toTransactionItems(
+  transactionId: string,
+  lines: readonly CheckoutItemInput[],
+  actualAmountIdr: number,
+  createdAt: string,
+  menu: readonly TenantItem[]
+): TransactionItem[] {
+  const effective: CheckoutItemInput[] =
+    lines.length > 0
+      ? [...lines]
+      : [
+          {
+            tenant_item_id: null,
+            item_name: CUSTOM_AMOUNT_ITEM_NAME,
+            unit_price_idr: actualAmountIdr,
+            quantity: 1,
+          },
+        ];
+  return effective.map((line) => ({
+    id: createUuid(),
+    transaction_id: transactionId,
+    tenant_item_id: line.tenant_item_id ?? null,
+    item_name_snapshot:
+      line.item_name.trim() ||
+      menu.find((i) => i.id === line.tenant_item_id)?.item_name ||
+      'Item',
+    unit_price_idr: line.unit_price_idr,
+    quantity: line.quantity,
+    subtotal_idr: line.unit_price_idr * line.quantity,
+    created_at: createdAt,
+  }));
+}
+
 function boothNumberTakenMessage(boothNumber: string): string {
   return `Booth number "${boothNumber}" is already taken at this event. Choose a different booth number.`;
 }
 
+/**
+ * Merchant tickets register this event's booth for the caller's global brand.
+ * Returning merchants reuse their brand + menu; brand_name / brand_description
+ * only create a brand when they have none. tenant_id picks one of several brands.
+ */
 export interface CheckInRequest {
   uid_code: string;
-  booth_name?: string;
   booth_number?: string;
-  booth_bio?: string;
+  tenant_id?: string;
+  brand_name?: string;
+  brand_description?: string;
 }
 
 export interface CheckInResponse {
@@ -99,40 +150,53 @@ export interface CheckInResponse {
   role_type: TicketRoleType;
   participant: EventParticipant;
   tenant: Tenant | null;
+  tenant_event: TenantEvent | null;
+  is_new_brand: boolean;
   check_in_stamp: Stamp;
   ticket_uid?: TicketUid;
   user?: User;
   is_new_join: boolean;
 }
 
-export interface LinkBoothRequest {
-  uid_code: string;
-  booth_name: string;
-  booth_number?: string;
-  bio?: string;
-}
+export type LinkBoothRequest = CheckInRequest;
 
 export interface LinkBoothResponse {
   user: User;
   tenant: Tenant;
+  tenant_event: TenantEvent;
+  is_new_brand: boolean;
   participant: EventParticipant;
   check_in_stamp: Stamp;
   ticket_uid?: TicketUid;
 }
 
+export interface UpdateBoothProfileRequest {
+  brand_name?: string;
+  description?: string;
+  default_stamp_image_url?: string | null;
+  booth_number?: string;
+  stamp_image_url?: string | null;
+}
+
+export interface BoothEnvelope {
+  tenant: Tenant;
+  tenant_event: TenantEvent;
+}
+
 export interface PosCheckoutRequest {
   client_tx_id: string;
   event_id: string;
-  tenant_id: string;
+  tenant_event_id: string;
   buyer_qr_code: string;
   actual_amount_idr: number;
-  item_summary: TransactionItemSummary[] | null;
+  /** Keranjang lines; must add up to actual_amount_idr. Empty/null = "Custom Amount". */
+  items: CheckoutItemInput[] | null;
 }
 
 export interface PosCheckoutResponse {
   transaction: Transaction;
   participant: EventParticipant;
-  tenant: Tenant;
+  tenant_event: TenantEvent;
   unlocked_stamp: Stamp | null;
   hidden_bounty_triggered: boolean;
   hidden_bounty_bonus_idr: number;
@@ -146,7 +210,7 @@ export interface PosReverseRequest {
 export interface PosReverseResponse {
   transaction: Transaction;
   participant: EventParticipant;
-  tenant: Tenant;
+  tenant_event: TenantEvent;
   reversed_stamp_id: string | null;
   deduct_actual_idr: number;
   deduct_leaderboard_idr: number;
@@ -209,18 +273,34 @@ export function loadLocalDataset(): DemoSeedDataset {
       memoryDatasetCache = fresh;
       return fresh;
     }
-    const parsed = JSON.parse(raw) as DemoSeedDataset;
-    if (!Array.isArray(parsed.users) || !Array.isArray(parsed.events)) {
+    let parsed = JSON.parse(raw) as DemoSeedDataset;
+    let migrated = false;
+    if (isLegacyDemoDataset(parsed)) {
+      // Pre-Phase-1 save (per-event tenants, item_summary): upgrade in place once.
+      parsed = migrateLegacyDemoDataset(parsed, createUuid);
+      migrated = true;
+    }
+    if (
+      !Array.isArray(parsed.users) ||
+      !Array.isArray(parsed.events) ||
+      !Array.isArray(parsed.tenants) ||
+      !Array.isArray(parsed.tenant_events)
+    ) {
       const fresh = cloneSeedDataset();
       memoryDatasetCache = fresh;
       return fresh;
     }
-    const normalized = {
+    const transactions = (parsed.transactions ?? []).map(normalizeTransaction);
+    const normalized: DemoSeedDataset = {
       ...parsed,
       events: parsed.events.map(normalizeEventMeetupLocations),
-      // Older saved demo datasets predate total_buyers; always derive it locally.
-      tenants: withTotalBuyers(parsed.tenants, parsed.transactions ?? []),
+      transactions,
+      // total_buyers is derived; always recompute it from local transactions.
+      tenant_events: withTotalBuyers(parsed.tenant_events, transactions),
     };
+    if (migrated) {
+      saveLocalDataset(normalized);
+    }
     memoryDatasetCache = normalized;
     return normalized;
   } catch {
@@ -493,8 +573,6 @@ export const apiClient = {
             is_merchant: false,
             is_admin: false,
             active_view_mode: 'buyer',
-            merchant_brand_name: null,
-            merchant_bio: null,
             lifetime_actual_spent_idr: 0,
             lifetime_sales_idr: 0,
             events_count: 0,
@@ -548,8 +626,6 @@ export const apiClient = {
               is_merchant: false,
               is_admin: false,
               active_view_mode: 'buyer',
-              merchant_brand_name: null,
-              merchant_bio: null,
               lifetime_actual_spent_idr: 0,
               lifetime_sales_idr: 0,
               events_count: 0,
@@ -671,6 +747,7 @@ export const apiClient = {
           events: ds.events,
           participants: ds.event_participants,
           tenants: ds.tenants,
+          tenant_events: ds.tenant_events,
           tenant_items: ds.tenant_items,
           stamps: ds.stamps,
           transactions: ds.transactions,
@@ -683,6 +760,7 @@ export const apiClient = {
     return {
       ...response,
       events: response.events.map(normalizeEventMeetupLocations),
+      transactions: response.transactions.map(normalizeTransaction),
     };
   },
 
@@ -811,24 +889,31 @@ export const apiClient = {
               id: createUuid(),
               event_id: eventId,
               participant_id: participant.id,
-              tenant_id: null,
+              tenant_event_id: null,
               stamp_type: 'checkin',
               unlocked_at: nowIso,
             };
           }
 
-          let tenant =
-            prev.tenants.find(
-              (t) => t.event_id === eventId && t.user_id === currentUser.id
+          // Merchant ticket: register this event's booth for the user's global brand.
+          const ownedBrands = findUserBrands(prev, currentUser.id);
+          const ownedBrandIds = new Set(ownedBrands.map((b) => b.id));
+          let tenantEvent: TenantEvent | null =
+            prev.tenant_events.find(
+              (te) => te.event_id === eventId && ownedBrandIds.has(te.tenant_id)
             ) ?? null;
-          let isNewTenant = false;
+          let brand: Tenant | null = tenantEvent
+            ? prev.tenants.find((t) => t.id === tenantEvent?.tenant_id) ?? null
+            : null;
+          let isNewTenantEvent = false;
+          let isNewBrand = false;
 
-          if (ticket.role_type === 'merchant' && !tenant) {
-            isNewTenant = true;
+          if (ticket.role_type === 'merchant' && !tenantEvent) {
+            isNewTenantEvent = true;
             const existingBooths = new Set(
-              prev.tenants
-                .filter((t) => t.event_id === eventId)
-                .map((t) => t.booth_number.toUpperCase())
+              prev.tenant_events
+                .filter((te) => te.event_id === eventId)
+                .map((te) => te.booth_number.toUpperCase())
             );
             let cleanBoothNumber = payload.booth_number?.trim().toUpperCase() ?? '';
             if (cleanBoothNumber && existingBooths.has(cleanBoothNumber)) {
@@ -840,28 +925,47 @@ export const apiClient = {
               while (existingBooths.has(`E-${String(idx).padStart(2, '0')}`)) idx += 1;
               cleanBoothNumber = `E-${String(idx).padStart(2, '0')}`;
             }
-            const cleanBoothName =
-              payload.booth_name?.trim() ||
-              currentUser.merchant_brand_name ||
-              `${currentUser.username}'s Booth`;
 
-            tenant = {
+            if (payload.tenant_id) {
+              brand = ownedBrands.find((b) => b.id === payload.tenant_id) ?? null;
+              if (!brand) {
+                throw new ApiHttpError('That brand was not found on your account.', 404);
+              }
+            } else if (ownedBrands.length > 0) {
+              // Returning merchant: reuse the most recently active brand + its menu.
+              brand = ownedBrands[0];
+            } else {
+              const brandName =
+                payload.brand_name?.trim() || `${currentUser.username}'s Booth`;
+              if (brandName.length < 2) {
+                throw new ApiHttpError('Brand name must be at least 2 characters.', 422);
+              }
+              brand = {
+                id: createUuid(),
+                owner_user_id: currentUser.id,
+                brand_name: brandName,
+                description:
+                  payload.brand_description?.trim() ||
+                  'Independent creator booth at the event.',
+                default_stamp_image_url: null,
+                created_at: nowIso,
+                updated_at: nowIso,
+              };
+              isNewBrand = true;
+            }
+
+            tenantEvent = {
               id: createUuid(),
+              tenant_id: brand.id,
               event_id: eventId,
-              user_id: currentUser.id,
               booth_number: cleanBoothNumber,
-              booth_name: cleanBoothName,
-              description:
-                payload.booth_bio?.trim() ||
-                currentUser.merchant_bio ||
-                'Independent creator booth at the event.',
-              stamp_image_url: '',
+              stamp_image_url: null,
               event_sales_idr: 0,
               unique_stamps_count: 0,
               total_buyers: 0,
               is_cold_bounty: false,
               cold_bounty_expires_at: null,
-              cold_bounty_multiplier: targetEvent.cold_bounty_multiplier,
+              cold_bounty_multiplier: null,
               is_hidden_bounty: false,
               hidden_bounty_bonus_idr: targetEvent.hidden_bounty_bonus_idr,
               created_at: nowIso,
@@ -873,9 +977,9 @@ export const apiClient = {
             ...prev.event_participants
               .filter((p) => p.user_id === currentUser.id)
               .map((p) => p.event_id),
-            ...prev.tenants
-              .filter((t) => t.user_id === currentUser.id)
-              .map((t) => t.event_id),
+            ...prev.tenant_events
+              .filter((te) => ownedBrandIds.has(te.tenant_id))
+              .map((te) => te.event_id),
             eventId,
           ]);
 
@@ -892,17 +996,14 @@ export const apiClient = {
             active_view_mode: upgradingToMerchant
               ? 'merchant'
               : currentUser.active_view_mode,
-            merchant_brand_name:
-              upgradingToMerchant && payload.booth_name?.trim()
-                ? payload.booth_name.trim()
-                : currentUser.merchant_brand_name,
             events_count: joinedEventIds.size,
             updated_at: nowIso,
           };
 
           const finalParticipant = participant;
           const finalCheckInStamp = checkInStamp;
-          const finalTenant = tenant;
+          const finalTenantEvent = tenantEvent;
+          const finalBrand = brand;
 
           const next: DemoSeedDataset = {
             ...prev,
@@ -916,9 +1017,11 @@ export const apiClient = {
               ? prev.stamps
               : [...prev.stamps, finalCheckInStamp],
             tenants:
-              isNewTenant && finalTenant
-                ? [...prev.tenants, finalTenant]
-                : prev.tenants,
+              isNewBrand && finalBrand ? [...prev.tenants, finalBrand] : prev.tenants,
+            tenant_events:
+              isNewTenantEvent && finalTenantEvent
+                ? [...prev.tenant_events, finalTenantEvent]
+                : prev.tenant_events,
             users: prev.users.map((u) => (u.id === currentUser.id ? updatedUser : u)),
           };
 
@@ -928,11 +1031,13 @@ export const apiClient = {
               event: targetEvent,
               role_type: ticket.role_type,
               participant: finalParticipant,
-              tenant: finalTenant,
+              tenant: finalBrand,
+              tenant_event: finalTenantEvent,
+              is_new_brand: isNewBrand,
               check_in_stamp: finalCheckInStamp,
               ticket_uid: claimedTicket,
               user: updatedUser,
-              is_new_join: isNewParticipant || isNewTenant,
+              is_new_join: isNewParticipant || isNewTenantEvent,
             },
           };
         })
@@ -944,22 +1049,22 @@ export const apiClient = {
     payload: LinkBoothRequest,
     userId?: string
   ): Promise<LinkBoothResponse> {
-    const cleanBrand = payload.booth_name.trim();
-    const cleanBio = (payload.bio ?? '').trim();
     const normalizedCode = payload.uid_code.trim().toUpperCase();
+    const body = {
+      uid_code: normalizedCode,
+      booth_number: payload.booth_number?.trim() || undefined,
+      tenant_id: payload.tenant_id || undefined,
+      brand_name: payload.brand_name?.trim() || undefined,
+      brand_description: payload.brand_description?.trim() || undefined,
+    };
 
     return requestWithFallback<LinkBoothResponse>(
       `/api/events/${encodeURIComponent(eventId)}/link-booth`,
       {
         method: 'POST',
-        body: JSON.stringify({
-          uid_code: normalizedCode,
-          booth_name: cleanBrand,
-          booth_number: payload.booth_number?.trim() || undefined,
-          bio: cleanBio,
-        }),
+        body: JSON.stringify(body),
       },
-      () => {
+      async () => {
         const dataset = loadLocalDataset();
         const ticket = dataset.ticket_uids.find(
           (t) =>
@@ -974,82 +1079,35 @@ export const apiClient = {
           );
         }
 
-        // Perform check-in & booth minting, then apply brand/bio details
-        return (async () => {
-          const joinRes = await apiClient.checkInEvent(
-            eventId,
-            {
-              uid_code: normalizedCode,
-              booth_name: cleanBrand,
-              booth_number: payload.booth_number,
-              booth_bio: cleanBio,
-            },
-            userId
-          );
-
-          if (!joinRes.tenant) {
-            throw new Error('Merchant booth could not be provisioned for this ticket.');
-          }
-
-          return mutateLocalDataset((prev) => {
-            const targetUserId = resolveCurrentLocalUserId(userId);
-            const nowIso = new Date().toISOString();
-            const existingUser = prev.users.find((u) => u.id === targetUserId);
-            if (!existingUser) {
-              throw new Error('Authentication required.');
-            }
-
-            const updatedUser: User = {
-              ...existingUser,
-              is_merchant: true,
-              active_view_mode: 'merchant',
-              merchant_brand_name: cleanBrand,
-              merchant_bio: cleanBio,
-              updated_at: nowIso,
-            };
-
-            const updatedTenant: Tenant = {
-              ...joinRes.tenant!,
-              booth_name: cleanBrand,
-              description: cleanBio || joinRes.tenant!.description,
-              updated_at: nowIso,
-            };
-
-            return {
-              next: {
-                ...prev,
-                users: prev.users.map((u) =>
-                  u.id === targetUserId ? updatedUser : u
-                ),
-                tenants: prev.tenants.map((t) =>
-                  t.id === updatedTenant.id ? updatedTenant : t
-                ),
-              },
-              result: {
-                user: updatedUser,
-                tenant: updatedTenant,
-                participant: joinRes.participant,
-                check_in_stamp: joinRes.check_in_stamp,
-                ticket_uid: joinRes.ticket_uid,
-              },
-            };
-          });
-        })();
+        // Same flow as check-in: reuse the user's brand, or create one if they have none.
+        const joinRes = await apiClient.checkInEvent(eventId, body, userId);
+        if (!joinRes.tenant_event || !joinRes.tenant || !joinRes.user) {
+          throw new Error('Merchant booth could not be provisioned for this ticket.');
+        }
+        return {
+          user: joinRes.user,
+          tenant: joinRes.tenant,
+          tenant_event: joinRes.tenant_event,
+          is_new_brand: joinRes.is_new_brand,
+          participant: joinRes.participant,
+          check_in_stamp: joinRes.check_in_stamp,
+          ticket_uid: joinRes.ticket_uid,
+        };
       }
     );
   },
 
+  /**
+   * Partial booth update. Brand-level fields (brand_name, description,
+   * default_stamp_image_url) apply to every event; booth_number and
+   * stamp_image_url (per-event override, null clears) apply to this booth only.
+   */
   async updateBoothProfile(
-    tenantId: string,
-    payload: {
-      booth_name: string;
-      booth_number: string;
-      description: string;
-      stamp_image_url: string;
-    }
-  ): Promise<{ tenant: Tenant }> {
-    return requestWithFallback<{ tenant: Tenant }>(
-      `/api/booths/${encodeURIComponent(tenantId)}`,
+    tenantEventId: string,
+    payload: UpdateBoothProfileRequest
+  ): Promise<BoothEnvelope> {
+    return requestWithFallback<BoothEnvelope>(
+      `/api/booths/${encodeURIComponent(tenantEventId)}`,
       {
         method: 'PATCH',
         body: JSON.stringify(payload),
@@ -1057,25 +1115,67 @@ export const apiClient = {
       () =>
         mutateLocalDataset((prev) => {
           const nowIso = new Date().toISOString();
-          let updated: Tenant | null = null;
-          const tenants = prev.tenants.map((t) => {
-            if (t.id !== tenantId) return t;
-            updated = {
-              ...t,
-              booth_name: payload.booth_name,
-              booth_number: payload.booth_number,
-              description: payload.description,
-              stamp_image_url: payload.stamp_image_url,
-              updated_at: nowIso,
-            };
-            return updated;
-          });
-          if (!updated) throw new Error('Booth not found.');
-          return { next: { ...prev, tenants }, result: { tenant: updated } };
+          const booth = prev.tenant_events.find((te) => te.id === tenantEventId);
+          const brand = booth ? prev.tenants.find((t) => t.id === booth.tenant_id) : null;
+          if (!booth || !brand) throw new ApiHttpError('Booth not found.', 404);
+
+          const boothNumber = payload.booth_number?.trim().toUpperCase();
+          if (
+            boothNumber &&
+            prev.tenant_events.some(
+              (te) =>
+                te.event_id === booth.event_id &&
+                te.id !== booth.id &&
+                te.booth_number.toUpperCase() === boothNumber
+            )
+          ) {
+            throw new ApiHttpError(boothNumberTakenMessage(boothNumber), 409);
+          }
+          const brandName = payload.brand_name?.trim();
+          if (
+            brandName &&
+            prev.tenants.some(
+              (t) =>
+                t.owner_user_id === brand.owner_user_id &&
+                t.id !== brand.id &&
+                t.brand_name.trim().toLowerCase() === brandName.toLowerCase()
+            )
+          ) {
+            throw new ApiHttpError('You already have another brand with this name.', 409);
+          }
+
+          const updatedBrand: Tenant = {
+            ...brand,
+            brand_name: brandName ?? brand.brand_name,
+            description: payload.description?.trim() ?? brand.description,
+            default_stamp_image_url:
+              payload.default_stamp_image_url !== undefined
+                ? payload.default_stamp_image_url?.trim() || null
+                : brand.default_stamp_image_url,
+            updated_at: nowIso,
+          };
+          const updatedBooth: TenantEvent = {
+            ...booth,
+            booth_number: boothNumber ?? booth.booth_number,
+            stamp_image_url:
+              payload.stamp_image_url !== undefined
+                ? payload.stamp_image_url?.trim() || null
+                : booth.stamp_image_url,
+            updated_at: nowIso,
+          };
+          return {
+            next: {
+              ...prev,
+              tenants: upsertById(prev.tenants, updatedBrand),
+              tenant_events: upsertById(prev.tenant_events, updatedBooth),
+            },
+            result: { tenant: updatedBrand, tenant_event: updatedBooth },
+          };
         })
     );
   },
 
+  // Global brand menu (tenant_items keyed by tenants.id, shared by every event booth)
   async createBoothItem(
     tenantId: string,
     payload: {
@@ -1086,7 +1186,7 @@ export const apiClient = {
     }
   ): Promise<{ item: TenantItem }> {
     return requestWithFallback<{ item: TenantItem }>(
-      `/api/booths/${encodeURIComponent(tenantId)}/items`,
+      `/api/tenants/${encodeURIComponent(tenantId)}/items`,
       {
         method: 'POST',
         body: JSON.stringify(payload),
@@ -1116,6 +1216,7 @@ export const apiClient = {
     );
   },
 
+  /** Editing a menu price never changes past receipts (transaction items are snapshots). */
   async updateBoothItem(
     tenantId: string,
     itemId: string,
@@ -1127,7 +1228,7 @@ export const apiClient = {
     }
   ): Promise<{ item: TenantItem }> {
     return requestWithFallback<{ item: TenantItem }>(
-      `/api/booths/${encodeURIComponent(tenantId)}/items/${encodeURIComponent(itemId)}`,
+      `/api/tenants/${encodeURIComponent(tenantId)}/items/${encodeURIComponent(itemId)}`,
       {
         method: 'PATCH',
         body: JSON.stringify(payload),
@@ -1154,13 +1255,26 @@ export const apiClient = {
     itemId: string
   ): Promise<{ ok: boolean; id: string }> {
     return requestWithFallback<{ ok: boolean; id: string }>(
-      `/api/booths/${encodeURIComponent(tenantId)}/items/${encodeURIComponent(itemId)}`,
+      `/api/tenants/${encodeURIComponent(tenantId)}/items/${encodeURIComponent(itemId)}`,
       { method: 'DELETE' },
       () =>
         mutateLocalDataset((prev) => ({
           next: {
             ...prev,
             tenant_items: prev.tenant_items.filter((i) => i.id !== itemId),
+            // Receipt snapshots stay; only their link to the deleted item is cleared.
+            transactions: prev.transactions.map((tx) =>
+              tx.items.some((line) => line.tenant_item_id === itemId)
+                ? {
+                    ...tx,
+                    items: tx.items.map((line) =>
+                      line.tenant_item_id === itemId
+                        ? { ...line, tenant_item_id: null }
+                        : line
+                    ),
+                  }
+                : tx
+            ),
           },
           result: { ok: true, id: itemId },
         }))
@@ -1188,8 +1302,8 @@ export const apiClient = {
             const participant = prev.event_participants.find(
               (p) => p.id === existingTx.participant_id
             );
-            const tenant = prev.tenants.find((t) => t.id === existingTx.tenant_id);
-            if (!participant || !tenant) {
+            const booth = prev.tenant_events.find((te) => te.id === existingTx.tenant_event_id);
+            if (!participant || !booth) {
               throw new Error('Participant or booth record not found.');
             }
             return {
@@ -1197,7 +1311,7 @@ export const apiClient = {
               result: {
                 transaction: existingTx,
                 participant,
-                tenant,
+                tenant_event: booth,
                 unlocked_stamp: null,
                 hidden_bounty_triggered: existingTx.hit_hidden_bounty,
                 hidden_bounty_bonus_idr: existingTx.hidden_bounty_bonus_idr,
@@ -1209,10 +1323,32 @@ export const apiClient = {
           if (!event) throw new Error('Event not found.');
           if (event.status !== 'active') throw new Error('Event is not active.');
 
-          const tenant = prev.tenants.find(
-            (t) => t.id === payload.tenant_id && t.event_id === payload.event_id
+          const booth = prev.tenant_events.find(
+            (te) => te.id === payload.tenant_event_id && te.event_id === payload.event_id
           );
-          if (!tenant) throw new Error('Booth tenant not found for this event.');
+          if (!booth) throw new Error('Booth not found for this event.');
+          const brand = prev.tenants.find((t) => t.id === booth.tenant_id);
+
+          // Same server-side keranjang verification as POST /api/pos/checkout
+          const lines = payload.items ?? [];
+          if (lines.length > 0) {
+            const linesTotal = cartTotalIdr(lines);
+            if (linesTotal !== payload.actual_amount_idr) {
+              throw new ApiHttpError(
+                `Line items total ${linesTotal} IDR but actual_amount_idr is ${payload.actual_amount_idr} IDR.`,
+                422
+              );
+            }
+            const foreign = lines.some(
+              (line) =>
+                line.tenant_item_id &&
+                prev.tenant_items.find((i) => i.id === line.tenant_item_id)?.tenant_id !==
+                  booth.tenant_id
+            );
+            if (foreign) {
+              throw new ApiHttpError("Checkout items must come from this booth's own menu.", 422);
+            }
+          }
 
           const normalizedQr = payload.buyer_qr_code.trim().toUpperCase();
           const participant = prev.event_participants.find(
@@ -1229,13 +1365,13 @@ export const apiClient = {
               tx.event_id === event.id && tx.participant_id === participant.id
           );
           const recentTenantTransactions = prev.transactions.filter(
-            (tx) => tx.event_id === event.id && tx.tenant_id === tenant.id
+            (tx) => tx.event_id === event.id && tx.tenant_event_id === booth.id
           );
           const existingBoothStamp = prev.stamps.some(
             (s) =>
               s.event_id === event.id &&
               s.participant_id === participant.id &&
-              s.tenant_id === tenant.id &&
+              s.tenant_event_id === booth.id &&
               s.stamp_type === 'booth'
           );
 
@@ -1243,7 +1379,7 @@ export const apiClient = {
             actualAmountIdr: payload.actual_amount_idr,
             event,
             participant,
-            tenant,
+            booth,
             recentParticipantTransactions,
             recentTenantTransactions,
             existingBoothStamp,
@@ -1255,12 +1391,13 @@ export const apiClient = {
           }
 
           const nowIso = new Date().toISOString();
+          const txId = createUuid();
           const newTx: Transaction = {
-            id: createUuid(),
+            id: txId,
             client_tx_id: payload.client_tx_id,
             event_id: event.id,
             participant_id: participant.id,
-            tenant_id: tenant.id,
+            tenant_event_id: booth.id,
             actual_amount_idr: calc.actualAmountIdr,
             leaderboard_amount_idr: calc.leaderboardAmountIdr,
             multiplier_applied: calc.multiplierApplied,
@@ -1269,7 +1406,7 @@ export const apiClient = {
             status: 'completed',
             is_flagged: calc.cooldown.isFlagged,
             flag_reason: calc.cooldown.flagDescription,
-            item_summary: payload.item_summary,
+            items: toTransactionItems(txId, lines, calc.actualAmountIdr, nowIso, prev.tenant_items),
             voided_at: null,
             voided_by_user_id: null,
             created_at: nowIso,
@@ -1283,12 +1420,13 @@ export const apiClient = {
             updated_at: nowIso,
           };
 
-          const updatedTenant: Tenant = {
-            ...tenant,
-            event_sales_idr: tenant.event_sales_idr + calc.actualAmountIdr,
+          const nextTransactions = [newTx, ...prev.transactions];
+          const updatedBooth: TenantEvent = {
+            ...booth,
+            event_sales_idr: booth.event_sales_idr + calc.actualAmountIdr,
             unique_stamps_count:
-              tenant.unique_stamps_count + (calc.shouldUnlockBoothStamp ? 1 : 0),
-            total_buyers: countTotalBuyers([newTx, ...prev.transactions], tenant.id),
+              booth.unique_stamps_count + (calc.shouldUnlockBoothStamp ? 1 : 0),
+            total_buyers: countTotalBuyers(nextTransactions, booth.id),
             updated_at: nowIso,
           };
 
@@ -1297,7 +1435,7 @@ export const apiClient = {
                 id: createUuid(),
                 event_id: event.id,
                 participant_id: participant.id,
-                tenant_id: tenant.id,
+                tenant_event_id: booth.id,
                 stamp_type: 'booth',
                 unlocked_at: nowIso,
               }
@@ -1305,13 +1443,11 @@ export const apiClient = {
 
           const next: DemoSeedDataset = {
             ...prev,
-            transactions: [newTx, ...prev.transactions],
+            transactions: nextTransactions,
             event_participants: prev.event_participants.map((p) =>
               p.id === participant.id ? updatedParticipant : p
             ),
-            tenants: prev.tenants.map((t) =>
-              t.id === tenant.id ? updatedTenant : t
-            ),
+            tenant_events: upsertById(prev.tenant_events, updatedBooth),
             stamps: unlockedStamp ? [...prev.stamps, unlockedStamp] : prev.stamps,
             users: prev.users.map((u) => {
               if (u.id === participant.user_id) {
@@ -1321,7 +1457,7 @@ export const apiClient = {
                     u.lifetime_actual_spent_idr + calc.actualAmountIdr,
                 };
               }
-              if (u.id === tenant.user_id) {
+              if (brand && u.id === brand.owner_user_id) {
                 return {
                   ...u,
                   lifetime_sales_idr: u.lifetime_sales_idr + calc.actualAmountIdr,
@@ -1336,7 +1472,7 @@ export const apiClient = {
             result: {
               transaction: newTx,
               participant: updatedParticipant,
-              tenant: updatedTenant,
+              tenant_event: updatedBooth,
               unlocked_stamp: unlockedStamp,
               hidden_bounty_triggered: calc.hiddenBounty.triggered,
               hidden_bounty_bonus_idr: calc.hiddenBounty.bonusIdr,
@@ -1380,8 +1516,8 @@ export const apiClient = {
           const participant = prev.event_participants.find(
             (p) => p.id === tx.participant_id
           );
-          const tenant = prev.tenants.find((t) => t.id === tx.tenant_id);
-          if (!participant || !tenant) {
+          const booth = prev.tenant_events.find((te) => te.id === tx.tenant_event_id);
+          if (!participant || !booth) {
             throw new Error('Participant or booth record not found.');
           }
 
@@ -1394,7 +1530,7 @@ export const apiClient = {
             (s) =>
               s.event_id === tx.event_id &&
               s.participant_id === tx.participant_id &&
-              s.tenant_id === tx.tenant_id &&
+              s.tenant_event_id === tx.tenant_event_id &&
               s.stamp_type === 'booth'
           );
 
@@ -1408,6 +1544,7 @@ export const apiClient = {
             throw new Error(reversal.errorReason ?? 'Cannot void transaction.');
           }
 
+          // Voids only flip status; the receipt line items stay untouched.
           const nowIso = new Date().toISOString();
           const voidedTx: Transaction = {
             ...tx,
@@ -1434,16 +1571,13 @@ export const apiClient = {
             item.id === tx.id ? voidedTx : item
           );
 
-          const updatedTenant: Tenant = {
-            ...tenant,
-            total_buyers: countTotalBuyers(nextTransactions, tenant.id),
-            event_sales_idr: Math.max(
-              0,
-              tenant.event_sales_idr - reversal.deductActualIdr
-            ),
+          const updatedBooth: TenantEvent = {
+            ...booth,
+            total_buyers: countTotalBuyers(nextTransactions, booth.id),
+            event_sales_idr: Math.max(0, booth.event_sales_idr - reversal.deductActualIdr),
             unique_stamps_count: Math.max(
               0,
-              tenant.unique_stamps_count - (reversal.shouldReverseBoothStamp ? 1 : 0)
+              booth.unique_stamps_count - (reversal.shouldReverseBoothStamp ? 1 : 0)
             ),
             updated_at: nowIso,
           };
@@ -1457,9 +1591,7 @@ export const apiClient = {
             event_participants: prev.event_participants.map((p) =>
               p.id === participant.id ? updatedParticipant : p
             ),
-            tenants: prev.tenants.map((t) =>
-              t.id === tenant.id ? updatedTenant : t
-            ),
+            tenant_events: upsertById(prev.tenant_events, updatedBooth),
             stamps: reversedStampId
               ? prev.stamps.filter((s) => s.id !== reversedStampId)
               : prev.stamps,
@@ -1470,7 +1602,7 @@ export const apiClient = {
             result: {
               transaction: voidedTx,
               participant: updatedParticipant,
-              tenant: updatedTenant,
+              tenant_event: updatedBooth,
               reversed_stamp_id: reversedStampId,
               deduct_actual_idr: reversal.deductActualIdr,
               deduct_leaderboard_idr: reversal.deductLeaderboardIdr,
@@ -1822,11 +1954,11 @@ export const apiClient = {
 
   async activateColdBounty(
     eventId: string,
-    payload: { tenant_ids: string[]; multiplier: number; duration_minutes?: number },
+    payload: { tenant_event_ids: string[]; multiplier: number; duration_minutes?: number },
     actorUser?: User
-  ): Promise<{ tenants: Tenant[]; announcement: EventChatMessage | null }> {
+  ): Promise<{ tenant_events: TenantEvent[]; announcement: EventChatMessage | null }> {
     return requestWithFallback<{
-      tenants: Tenant[];
+      tenant_events: TenantEvent[];
       announcement: EventChatMessage | null;
     }>(
       `/api/organizer/events/${encodeURIComponent(eventId)}/cold-bounty`,
@@ -1840,24 +1972,28 @@ export const apiClient = {
           const expiresIso = new Date(
             Date.now() + durationMinutes * 60_000
           ).toISOString();
-          const targetSet = new Set(payload.tenant_ids);
-          const updatedTenants: Tenant[] = [];
+          const targetSet = new Set(payload.tenant_event_ids);
+          const updatedBooths: TenantEvent[] = [];
 
-          const tenants = prev.tenants.map((t) => {
-            if (!targetSet.has(t.id) || t.event_id !== eventId) return t;
-            const nextTenant: Tenant = {
-              ...t,
+          const tenant_events = prev.tenant_events.map((te) => {
+            if (!targetSet.has(te.id) || te.event_id !== eventId) return te;
+            const nextBooth: TenantEvent = {
+              ...te,
               is_cold_bounty: true,
               cold_bounty_expires_at: expiresIso,
               cold_bounty_multiplier: payload.multiplier,
             };
-            updatedTenants.push(nextTenant);
-            return nextTenant;
+            updatedBooths.push(nextBooth);
+            return nextBooth;
           });
+          if (updatedBooths.length === 0) {
+            throw new ApiHttpError('No matching booths found for cold-booth bounty.', 404);
+          }
 
-          const boostedNames = updatedTenants.map(
-            (b) => `${b.booth_number} ${b.booth_name}`
-          );
+          const boothMap = buildBoothMap({ tenants: prev.tenants, tenant_events });
+          const boostedNames = updatedBooths
+            .map((b) => `${b.booth_number} ${boothMap.get(b.id)?.brand_name ?? 'Booth'}`)
+            .sort();
           const actor =
             actorUser ??
             prev.users.find((u) => u.id === getLocalSessionUserId()) ??
@@ -1886,12 +2022,12 @@ export const apiClient = {
           return {
             next: {
               ...prev,
-              tenants,
+              tenant_events,
               event_chat_messages: announcement
                 ? [announcement, ...prev.event_chat_messages]
                 : prev.event_chat_messages,
             },
-            result: { tenants: updatedTenants, announcement },
+            result: { tenant_events: updatedBooths, announcement },
           };
         })
     );
@@ -1899,47 +2035,51 @@ export const apiClient = {
 
   async clearColdBounty(
     eventId: string,
-    tenantId: string
-  ): Promise<{ tenant: Tenant }> {
-    return requestWithFallback<{ tenant: Tenant }>(
+    tenantEventId: string
+  ): Promise<{ tenant_event: TenantEvent }> {
+    return requestWithFallback<{ tenant_event: TenantEvent }>(
       `/api/organizer/events/${encodeURIComponent(eventId)}/cold-bounty/${encodeURIComponent(
-        tenantId
+        tenantEventId
       )}`,
       { method: 'DELETE' },
       () =>
         mutateLocalDataset((prev) => {
-          let updated: Tenant | null = null;
-          const tenants = prev.tenants.map((t) => {
-            if (t.id !== tenantId) return t;
-            updated = { ...t, is_cold_bounty: false, cold_bounty_expires_at: null };
-            return updated;
-          });
-          if (!updated) throw new Error('Booth not found.');
-          return { next: { ...prev, tenants }, result: { tenant: updated } };
+          const booth = prev.tenant_events.find(
+            (te) => te.id === tenantEventId && te.event_id === eventId
+          );
+          if (!booth) throw new ApiHttpError('Booth not found.', 404);
+          const updated: TenantEvent = {
+            ...booth,
+            is_cold_bounty: false,
+            cold_bounty_expires_at: null,
+          };
+          return {
+            next: { ...prev, tenant_events: upsertById(prev.tenant_events, updated) },
+            result: { tenant_event: updated },
+          };
         })
     );
   },
 
   async toggleHiddenBounty(
-    tenantId: string,
+    tenantEventId: string,
     isHiddenBounty: boolean
-  ): Promise<{ tenant: Tenant }> {
-    return requestWithFallback<{ tenant: Tenant }>(
-      `/api/organizer/booths/${encodeURIComponent(tenantId)}/hidden-bounty`,
+  ): Promise<{ tenant_event: TenantEvent }> {
+    return requestWithFallback<{ tenant_event: TenantEvent }>(
+      `/api/organizer/booths/${encodeURIComponent(tenantEventId)}/hidden-bounty`,
       {
         method: 'PATCH',
         body: JSON.stringify({ is_hidden_bounty: isHiddenBounty }),
       },
       () =>
         mutateLocalDataset((prev) => {
-          let updated: Tenant | null = null;
-          const tenants = prev.tenants.map((t) => {
-            if (t.id !== tenantId) return t;
-            updated = { ...t, is_hidden_bounty: isHiddenBounty };
-            return updated;
-          });
-          if (!updated) throw new Error('Booth not found.');
-          return { next: { ...prev, tenants }, result: { tenant: updated } };
+          const booth = prev.tenant_events.find((te) => te.id === tenantEventId);
+          if (!booth) throw new ApiHttpError('Booth not found.', 404);
+          const updated: TenantEvent = { ...booth, is_hidden_bounty: isHiddenBounty };
+          return {
+            next: { ...prev, tenant_events: upsertById(prev.tenant_events, updated) },
+            result: { tenant_event: updated },
+          };
         })
     );
   },
@@ -1947,8 +2087,8 @@ export const apiClient = {
   async rotateHiddenBounties(
     eventId: string,
     count?: number
-  ): Promise<{ tenants: Tenant[] }> {
-    return requestWithFallback<{ tenants: Tenant[] }>(
+  ): Promise<{ tenant_events: TenantEvent[] }> {
+    return requestWithFallback<{ tenant_events: TenantEvent[] }>(
       `/api/organizer/events/${encodeURIComponent(eventId)}/hidden-bounty/rotate`,
       {
         method: 'POST',
@@ -1956,7 +2096,7 @@ export const apiClient = {
       },
       () =>
         mutateLocalDataset((prev) => {
-          const eventBooths = prev.tenants.filter((t) => t.event_id === eventId);
+          const eventBooths = prev.tenant_events.filter((te) => te.event_id === eventId);
           const targetCount = Math.min(
             eventBooths.length,
             count ?? Math.max(3, Math.min(5, Math.ceil(eventBooths.length / 2)))
@@ -1964,17 +2104,17 @@ export const apiClient = {
           const shuffled = [...eventBooths].sort(() => Math.random() - 0.5);
           const chosenIds = new Set(shuffled.slice(0, targetCount).map((b) => b.id));
 
-          const updatedEventBooths: Tenant[] = [];
-          const tenants = prev.tenants.map((t) => {
-            if (t.event_id !== eventId) return t;
-            const nextTenant = { ...t, is_hidden_bounty: chosenIds.has(t.id) };
-            updatedEventBooths.push(nextTenant);
-            return nextTenant;
+          const updatedEventBooths: TenantEvent[] = [];
+          const tenant_events = prev.tenant_events.map((te) => {
+            if (te.event_id !== eventId) return te;
+            const nextBooth = { ...te, is_hidden_bounty: chosenIds.has(te.id) };
+            updatedEventBooths.push(nextBooth);
+            return nextBooth;
           });
 
           return {
-            next: { ...prev, tenants },
-            result: { tenants: updatedEventBooths },
+            next: { ...prev, tenant_events },
+            result: { tenant_events: updatedEventBooths },
           };
         })
     );

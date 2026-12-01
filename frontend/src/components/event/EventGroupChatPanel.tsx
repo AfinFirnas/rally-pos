@@ -14,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { buildEventBooths } from '../../lib/booths';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { apiClient } from '../../services/apiClient';
 import type {
@@ -100,16 +101,16 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
   const eventBooths = useMemo(
     () =>
-      dataset.tenants
-        .filter((t) => t.event_id === event.id)
-        .sort((a, b) => a.booth_number.localeCompare(b.booth_number)),
-    [dataset.tenants, event.id]
+      buildEventBooths(dataset, event.id).sort((a, b) =>
+        a.booth_number.localeCompare(b.booth_number)
+      ),
+    [dataset, event.id]
   );
 
   const locationOptions = useMemo(() => {
     const zones = event.meetup_locations ?? [];
     const boothLocations = eventBooths.map(
-      (b) => `Booth ${b.booth_number} (${b.booth_name})`
+      (b) => `Booth ${b.booth_number} (${b.brand_name})`
     );
     return [...zones, ...boothLocations];
   }, [event.meetup_locations, eventBooths]);
@@ -124,17 +125,15 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     const hasParticipant = dataset.event_participants.some(
       (p) => p.event_id === event.id && p.user_id === currentUser.id
     );
-    const hasTenant = dataset.tenants.some(
-      (t) => t.event_id === event.id && t.user_id === currentUser.id
-    );
-    return hasParticipant || hasTenant;
-  }, [currentUser, isEventArchived, dataset.event_participants, dataset.tenants, event.id]);
+    const hasBooth = eventBooths.some((b) => b.owner_user_id === currentUser.id);
+    return hasParticipant || hasBooth;
+  }, [currentUser, isEventArchived, dataset.event_participants, eventBooths, event.id]);
 
   const senderRole: ChatSenderRole = useMemo(() => {
     if (currentUser?.is_admin) return 'organizer';
     if (
       activeViewMode === 'merchant' &&
-      eventBooths.some((b) => b.user_id === currentUser?.id)
+      eventBooths.some((b) => b.owner_user_id === currentUser?.id)
     ) {
       return 'merchant';
     }

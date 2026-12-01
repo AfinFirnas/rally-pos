@@ -24,27 +24,33 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import {
+  buildCheckoutItems,
   calculateDualIdrCheckout,
+  cartTotalIdr,
   countTotalBuyers,
   extractEventQrCode,
   formatIdr,
   validateAntiFraudAndCooldown,
 } from '../../lib/ledgerEngine';
+import { upsertById } from '../../lib/booths';
+import { TransactionItemsList } from '../TransactionItemsList';
 import { generateClientTxId, offlineQueue } from '../../lib/offlineQueue';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { apiClient } from '../../services/apiClient';
 import type {
+  CheckoutItemInput,
   DemoSeedDataset,
   Event,
+  EventBooth,
   EventParticipant,
-  Tenant,
   Transaction,
-  TransactionItemSummary,
+  TransactionItem,
 } from '../../types/types';
 
 interface MerchantPosTerminalProps {
   event: Event;
-  tenant: Tenant;
+  /** This event's booth (tenant_events) joined with its global brand. */
+  booth: EventBooth;
   dataset: DemoSeedDataset;
   onDatasetChange: (updater: (prev: DemoSeedDataset) => DemoSeedDataset) => void;
 }
@@ -71,15 +77,17 @@ function formatSecondsMmSs(totalSeconds: number): string {
 
 export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   event,
-  tenant,
+  booth,
   dataset,
   onDatasetChange,
 }) => {
   const { currentUser, offlineStatus } = useApp();
 
-  // Amount & Catalog Basket State
+  // Amount & Keranjang (cashier cart) State - kept in React state for fast/offline checkout
   const [amountIdr, setAmountIdr] = useState<number>(0);
-  const [itemCart, setItemCart] = useState<TransactionItemSummary[]>([]);
+  const [itemCart, setItemCart] = useState<CheckoutItemInput[]>([]);
+  const cartTotal = useMemo(() => cartTotalIdr(itemCart), [itemCart]);
+  const isAmountBelowCart = amountIdr < cartTotal;
 
   // Scanned / Selected Buyer State
   const [selectedParticipantId, setSelectedParticipantId] = useState<string | null>(null);
@@ -93,8 +101,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const [cameraError, setCameraError] = useState<string | null>(null);
   const scannerRef = useRef<Html5Qrcode | null>(null);
   const scannerMountId = useMemo(
-    () => `qr-reader-${tenant.id.slice(0, 8)}`,
-    [tenant.id]
+    () => `qr-reader-${booth.id.slice(0, 8)}`,
+    [booth.id]
   );
 
   // Sensory Feedback State (500ms border flash, mute, hidden bounty modal, status toast)
@@ -137,17 +145,17 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const activeCatalogItems = useMemo(
     () =>
       dataset.tenant_items
-        .filter((i) => i.tenant_id === tenant.id && i.is_active)
+        .filter((i) => i.tenant_id === booth.tenant_id && i.is_active)
         .sort((a, b) => a.sort_order - b.sort_order),
-    [dataset.tenant_items, tenant.id]
+    [dataset.tenant_items, booth.tenant_id]
   );
 
   const boothTransactions = useMemo(
     () =>
       dataset.transactions
-        .filter((tx) => tx.event_id === event.id && tx.tenant_id === tenant.id)
+        .filter((tx) => tx.event_id === event.id && tx.tenant_event_id === booth.id)
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
-    [dataset.transactions, event.id, tenant.id]
+    [dataset.transactions, event.id, booth.id]
   );
 
   const selectedParticipant = useMemo(
@@ -180,7 +188,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     );
     return validateAntiFraudAndCooldown({
       participantId: selectedParticipant.id,
-      tenantId: tenant.id,
+      tenantEventId: booth.id,
       actualAmountIdr: Math.max(1, amountIdr),
       recentParticipantTransactions: recentBuyerTxs,
       recentTenantTransactions: boothTransactions,
@@ -190,7 +198,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     selectedParticipant,
     dataset.transactions,
     event.id,
-    tenant.id,
+    booth.id,
     amountIdr,
     boothTransactions,
     nowMs,
@@ -240,16 +248,16 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     void soundFeedback.playTapTick();
     setAmountIdr((prev) => Math.min(999_999_999, prev + item.price_idr));
     setItemCart((prev) => {
-      const existing = prev.find((c) => c.item_id === item.id);
+      const existing = prev.find((c) => c.tenant_item_id === item.id);
       if (existing) {
         return prev.map((c) =>
-          c.item_id === item.id ? { ...c, quantity: c.quantity + 1 } : c
+          c.tenant_item_id === item.id ? { ...c, quantity: c.quantity + 1 } : c
         );
       }
       return [
         ...prev,
         {
-          item_id: item.id,
+          tenant_item_id: item.id,
           item_name: item.item_name,
           quantity: 1,
           unit_price_idr: item.price_idr,
@@ -288,7 +296,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       );
       const check = validateAntiFraudAndCooldown({
         participantId: matchByCode.id,
-        tenantId: tenant.id,
+        tenantEventId: booth.id,
         actualAmountIdr: Math.max(1, amountIdr),
         recentParticipantTransactions: recentTxs,
       });
@@ -310,7 +318,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       event.name,
       event.id,
       dataset.transactions,
-      tenant.id,
+      booth.id,
       amountIdr,
       triggerBorderFlash,
       userNameMap,
@@ -413,6 +421,19 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const handleCompleteCheckout = useCallback(async () => {
     if (!selectedParticipant || amountIdr <= 0 || checkoutBusy) return;
 
+    // Keranjang lines + one "Custom Amount" line for any keypad/quick-add remainder.
+    const checkoutItems = buildCheckoutItems(itemCart, amountIdr);
+    if (!checkoutItems) {
+      await soundFeedback.playErrorTone();
+      triggerBorderFlash('crimson');
+      setLastReceiptBanner({
+        type: 'error',
+        title: 'Amount Below Cart Total',
+        detail: `The cart totals ${formatIdr(cartTotal)}. Raise the amount or clear the cart.`,
+      });
+      return;
+    }
+
     setCheckoutBusy(true);
     setLookupError(null);
     await soundFeedback.unlockAudioContext();
@@ -426,7 +447,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         (s) =>
           s.event_id === event.id &&
           s.participant_id === selectedParticipant.id &&
-          s.tenant_id === tenant.id &&
+          s.tenant_event_id === booth.id &&
           s.stamp_type === 'booth'
       );
 
@@ -434,7 +455,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         actualAmountIdr: amountIdr,
         event,
         participant: selectedParticipant,
-        tenant,
+        booth,
         recentParticipantTransactions: recentBuyerTxs,
         recentTenantTransactions: boothTransactions,
         existingBoothStamp: existingStamp,
@@ -461,7 +482,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         await offlineQueue.enqueueTransaction({
           clientTxId,
           eventId: event.id,
-          tenantId: tenant.id,
+          tenantEventId: booth.id,
           participantId: selectedParticipant.id,
           buyerQrCode: selectedParticipant.qr_code,
           buyerUsernameHint: buyerName,
@@ -472,10 +493,10 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           hiddenBountyBonusIdr: calc.hiddenBounty.bonusIdr,
           isFlagged: calc.cooldown.isFlagged,
           flagReason: calc.cooldown.flagDescription,
-          itemSummary: itemCart.length > 0 ? itemCart : null,
+          items: checkoutItems,
         });
 
-        await applyLocalTransactionState(calc, clientTxId);
+        await applyLocalTransactionState(calc, clientTxId, checkoutItems);
         await soundFeedback.playSuccessChime();
         triggerBorderFlash('emerald');
         setLastReceiptBanner({
@@ -490,10 +511,10 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       const checkoutRes = await apiClient.processPosCheckout({
         client_tx_id: clientTxId,
         event_id: event.id,
-        tenant_id: tenant.id,
+        tenant_event_id: booth.id,
         buyer_qr_code: selectedParticipant.qr_code,
         actual_amount_idr: amountIdr,
-        item_summary: itemCart.length > 0 ? itemCart : null,
+        items: checkoutItems,
       });
 
       onDatasetChange((prev) => ({
@@ -505,9 +526,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         event_participants: prev.event_participants.map((p) =>
           p.id === checkoutRes.participant.id ? checkoutRes.participant : p
         ),
-        tenants: prev.tenants.map((t) =>
-          t.id === checkoutRes.tenant.id ? checkoutRes.tenant : t
-        ),
+        tenant_events: upsertById(prev.tenant_events, checkoutRes.tenant_event),
         stamps: checkoutRes.unlocked_stamp
           ? [...prev.stamps, checkoutRes.unlocked_stamp]
           : prev.stamps,
@@ -519,7 +538,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 u.lifetime_actual_spent_idr + checkoutRes.transaction.actual_amount_idr,
             };
           }
-          if (u.id === tenant.user_id) {
+          if (u.id === booth.owner_user_id) {
             return {
               ...u,
               lifetime_sales_idr:
@@ -571,15 +590,28 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
 
     async function applyLocalTransactionState(
       calc: ReturnType<typeof calculateDualIdrCheckout>,
-      clientTxId: string
+      clientTxId: string,
+      lines: CheckoutItemInput[]
     ) {
       const txTimestamp = new Date().toISOString();
-      const newTx: Transaction = {
+      const localTxId = createUuid();
+      // Provisional receipt; the server re-creates these snapshots on sync.
+      const localItems: TransactionItem[] = lines.map((line) => ({
         id: createUuid(),
+        transaction_id: localTxId,
+        tenant_item_id: line.tenant_item_id,
+        item_name_snapshot: line.item_name,
+        unit_price_idr: line.unit_price_idr,
+        quantity: line.quantity,
+        subtotal_idr: line.unit_price_idr * line.quantity,
+        created_at: txTimestamp,
+      }));
+      const newTx: Transaction = {
+        id: localTxId,
         client_tx_id: clientTxId,
         event_id: event.id,
         participant_id: selectedParticipant!.id,
-        tenant_id: tenant.id,
+        tenant_event_id: booth.id,
         actual_amount_idr: calc.actualAmountIdr,
         leaderboard_amount_idr: calc.leaderboardAmountIdr,
         multiplier_applied: calc.multiplierApplied,
@@ -588,7 +620,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         status: 'completed',
         is_flagged: calc.cooldown.isFlagged,
         flag_reason: calc.cooldown.flagDescription,
-        item_summary: itemCart.length > 0 ? itemCart : null,
+        items: localItems,
         voided_at: null,
         voided_by_user_id: null,
         created_at: txTimestamp,
@@ -608,17 +640,17 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               }
             : p
         ),
-        tenants: prev.tenants.map((t) =>
-          t.id === tenant.id
+        tenant_events: prev.tenant_events.map((te) =>
+          te.id === booth.id
             ? {
-                ...t,
-                event_sales_idr: t.event_sales_idr + calc.actualAmountIdr,
+                ...te,
+                event_sales_idr: te.event_sales_idr + calc.actualAmountIdr,
                 unique_stamps_count:
-                  t.unique_stamps_count + (calc.shouldUnlockBoothStamp ? 1 : 0),
-                total_buyers: countTotalBuyers([newTx, ...prev.transactions], t.id),
+                  te.unique_stamps_count + (calc.shouldUnlockBoothStamp ? 1 : 0),
+                total_buyers: countTotalBuyers([newTx, ...prev.transactions], te.id),
                 updated_at: txTimestamp,
               }
-            : t
+            : te
         ),
         stamps: calc.shouldUnlockBoothStamp
           ? [
@@ -627,7 +659,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 id: createUuid(),
                 event_id: event.id,
                 participant_id: selectedParticipant!.id,
-                tenant_id: tenant.id,
+                tenant_event_id: booth.id,
                 stamp_type: 'booth',
                 unlocked_at: txTimestamp,
               },
@@ -641,7 +673,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 u.lifetime_actual_spent_idr + calc.actualAmountIdr,
             };
           }
-          if (u.id === tenant.user_id) {
+          if (u.id === booth.owner_user_id) {
             return {
               ...u,
               lifetime_sales_idr: u.lifetime_sales_idr + calc.actualAmountIdr,
@@ -658,11 +690,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     dataset.transactions,
     dataset.stamps,
     event,
-    tenant,
+    booth,
     boothTransactions,
     triggerBorderFlash,
     userNameMap,
     itemCart,
+    cartTotal,
     onDatasetChange,
   ]);
 
@@ -732,9 +765,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         event_participants: prev.event_participants.map((p) =>
           p.id === reverseRes.participant.id ? reverseRes.participant : p
         ),
-        tenants: prev.tenants.map((t) =>
-          t.id === reverseRes.tenant.id ? reverseRes.tenant : t
-        ),
+        tenant_events: upsertById(prev.tenant_events, reverseRes.tenant_event),
         stamps: reverseRes.reversed_stamp_id
           ? prev.stamps.filter((s) => s.id !== reverseRes.reversed_stamp_id)
           : prev.stamps,
@@ -777,16 +808,16 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/90 px-4 py-3">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="rounded-lg bg-emerald-500/20 px-2.5 py-1 font-mono text-xs font-bold text-emerald-300">
-            {tenant.booth_number}
+            {booth.booth_number}
           </span>
-          <span className="text-sm font-bold text-white">{tenant.booth_name}</span>
-          {tenant.is_cold_bounty && (
+          <span className="text-sm font-bold text-white">{booth.brand_name}</span>
+          {booth.is_cold_bounty && (
             <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 text-[11px] font-bold text-amber-300">
               <Sparkles className="h-3 w-3" />
-              Cold-Booth {tenant.cold_bounty_multiplier}x Active
+              Cold-Booth {booth.cold_bounty_multiplier ?? event.cold_bounty_multiplier}x Active
             </span>
           )}
-          {tenant.is_hidden_bounty && (
+          {booth.is_hidden_bounty && (
             <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/40 bg-violet-500/15 px-2.5 py-0.5 text-[11px] font-bold text-violet-200">
               <Gift className="h-3 w-3" />
               Hidden Bounty Active
@@ -892,12 +923,22 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               <div className="mt-3 flex flex-wrap gap-1.5 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5">
                 {itemCart.map((c) => (
                   <span
-                    key={c.item_name}
+                    key={c.tenant_item_id ?? c.item_name}
                     className="inline-flex items-center gap-1 rounded-lg bg-indigo-500/20 px-2 py-1 text-[11px] font-semibold text-indigo-200"
                   >
                     {c.quantity}&times; {c.item_name}
                   </span>
                 ))}
+                {amountIdr > cartTotal && (
+                  <span className="inline-flex items-center rounded-lg bg-slate-800 px-2 py-1 text-[11px] font-semibold text-slate-300">
+                    + Custom Amount {formatIdr(amountIdr - cartTotal)}
+                  </span>
+                )}
+                {isAmountBelowCart && (
+                  <span role="alert" className="w-full text-[11px] font-semibold text-rose-300">
+                    Amount is below the cart total ({formatIdr(cartTotal)}). Raise it or clear the cart.
+                  </span>
+                )}
               </div>
             )}
 
@@ -1131,6 +1172,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               disabled={
                 !selectedParticipant ||
                 amountIdr <= 0 ||
+                isAmountBelowCart ||
                 checkoutBusy ||
                 Boolean(selectedBuyerGuardrail?.cooldownBlocked)
               }
@@ -1222,6 +1264,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                           })}
                           {isVoided && ' • VOIDED'}
                         </p>
+                        <TransactionItemsList
+                          items={tx.items}
+                          voided={isVoided}
+                          className="mt-1"
+                        />
                       </div>
 
                       <div className="flex items-center gap-2.5 shrink-0">
@@ -1313,7 +1360,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             <p className="mt-2 text-xs text-slate-300">
               Voiding <strong>{formatIdr(voidTargetTx.actual_amount_idr)}</strong> automatically
               deducts Dual-IDR totals and reverses any stamp unlocked solely by this order.
+              The receipt lines below are kept for the audit trail.
             </p>
+            <TransactionItemsList
+              items={voidTargetTx.items}
+              showTotal
+              className="mt-3 rounded-xl border border-slate-800 bg-slate-950/60 p-2.5"
+            />
 
             {voidError && (
               <div className="mt-3 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">

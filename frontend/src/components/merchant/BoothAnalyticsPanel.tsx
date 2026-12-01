@@ -18,11 +18,11 @@ import {
   TrendingUp,
 } from 'lucide-react';
 import { formatIdr } from '../../lib/ledgerEngine';
-import type { DemoSeedDataset, Event, Tenant } from '../../types/types';
+import type { DemoSeedDataset, Event, EventBooth } from '../../types/types';
 
 interface BoothAnalyticsPanelProps {
   event: Event;
-  tenant: Tenant;
+  booth: EventBooth;
   dataset: DemoSeedDataset;
 }
 
@@ -34,14 +34,14 @@ interface HourlyBucket {
 
 export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
   event,
-  tenant,
+  booth,
   dataset,
 }) => {
   const [chartMetric, setChartMetric] = useState<'salesIdr' | 'orders'>('salesIdr');
 
   const analytics = useMemo(() => {
     const boothTxs = dataset.transactions.filter(
-      (tx) => tx.event_id === event.id && tx.tenant_id === tenant.id
+      (tx) => tx.event_id === event.id && tx.tenant_event_id === booth.id
     );
     const completedTxs = boothTxs.filter((tx) => tx.status === 'completed');
     const voidedCount = boothTxs.length - completedTxs.length;
@@ -104,7 +104,7 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
       hourlySeries,
       peakHourBucket,
     };
-  }, [dataset.transactions, event.id, tenant.id]);
+  }, [dataset.transactions, event.id, booth.id]);
 
   return (
     <div className="space-y-6">
@@ -112,10 +112,10 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="text-lg font-bold text-white">
-            {tenant.booth_name} &mdash; Event Analytics
+            {booth.brand_name} &mdash; Event Analytics
           </h2>
           <p className="text-xs text-slate-400">
-            Strictly scoped to <strong>{event.name}</strong> ({tenant.booth_number}).
+            Strictly scoped to <strong>{event.name}</strong> ({booth.booth_number}).
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-300">

@@ -8,7 +8,7 @@ import {
   parseIdrInput,
   validateAntiFraudAndCooldown,
 } from '../lib/ledgerEngine';
-import { DEMO_SEED_DATA, EVENT_IDS, TENANT_IDS, verifySeedIntegrity } from '../db/seed';
+import { DEMO_SEED_DATA, EVENT_IDS, TENANT_EVENT_IDS, verifySeedIntegrity } from '../db/seed';
 import { apiClient } from './apiClient';
 
 test('seed integrity check passes with zero mismatches', () => {
@@ -32,8 +32,8 @@ test('ledgerEngine enforces 180s same-booth cooldown and dual-IDR math', () => {
     leaderboard_idr: 100_000,
     streak_expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
   };
-  const tenant = {
-    ...DEMO_SEED_DATA.tenants.find((t) => t.id === TENANT_IDS.T02)!,
+  const booth = {
+    ...DEMO_SEED_DATA.tenant_events.find((te) => te.id === TENANT_EVENT_IDS.T02)!,
     is_cold_bounty: true,
     cold_bounty_expires_at: new Date(Date.now() + 20 * 60_000).toISOString(),
     cold_bounty_multiplier: 1.25,
@@ -46,7 +46,7 @@ test('ledgerEngine enforces 180s same-booth cooldown and dual-IDR math', () => {
     actualAmountIdr: 50_000,
     event,
     participant,
-    tenant,
+    booth,
     recentParticipantTransactions: [],
     recentTenantTransactions: [],
     existingBoothStamp: false,
@@ -63,12 +63,12 @@ test('ledgerEngine enforces 180s same-booth cooldown and dual-IDR math', () => {
 
   const cooldownBlocked = validateAntiFraudAndCooldown({
     participantId: participant.id,
-    tenantId: tenant.id,
+    tenantEventId: booth.id,
     actualAmountIdr: 50_000,
     recentParticipantTransactions: [
       {
         id: 'tx-recent',
-        tenant_id: tenant.id,
+        tenant_event_id: booth.id,
         actual_amount_idr: 50_000,
         status: 'completed',
         created_at: new Date(nowMs - 30_000).toISOString(),
@@ -101,10 +101,10 @@ test('apiClient standalone fallback supports demo check-in, POS checkout, idempo
   const checkout = await apiClient.processPosCheckout({
     client_tx_id: clientTxId,
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    tenant_id: TENANT_IDS.T01,
+    tenant_event_id: TENANT_EVENT_IDS.T01,
     buyer_qr_code: checkIn.participant.qr_code,
     actual_amount_idr: 50_000,
-    item_summary: [{ item_name: 'Artbook', quantity: 1, unit_price_idr: 50_000 }],
+    items: [{ tenant_item_id: null, item_name: 'Artbook', quantity: 1, unit_price_idr: 50_000 }],
   });
 
   assert.equal(checkout.transaction.actual_amount_idr, 50_000);
@@ -115,10 +115,10 @@ test('apiClient standalone fallback supports demo check-in, POS checkout, idempo
   const duplicateCheckout = await apiClient.processPosCheckout({
     client_tx_id: clientTxId,
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    tenant_id: TENANT_IDS.T01,
+    tenant_event_id: TENANT_EVENT_IDS.T01,
     buyer_qr_code: checkIn.participant.qr_code,
     actual_amount_idr: 50_000,
-    item_summary: [{ item_name: 'Artbook', quantity: 1, unit_price_idr: 50_000 }],
+    items: [{ tenant_item_id: null, item_name: 'Artbook', quantity: 1, unit_price_idr: 50_000 }],
   });
   assert.equal(duplicateCheckout.transaction.id, checkout.transaction.id);
   assert.equal(duplicateCheckout.participant.actual_spent_idr, 50_000);

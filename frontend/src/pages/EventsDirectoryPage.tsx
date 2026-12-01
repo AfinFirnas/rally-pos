@@ -20,7 +20,7 @@ export const EventsDirectoryPage: React.FC = () => {
   const {
     dataset,
     getParticipantForEvent,
-    getTenantForEvent,
+    getBoothForEvent,
     setActiveEventId,
   } = useApp();
   const navigate = useNavigate();
@@ -41,9 +41,9 @@ export const EventsDirectoryPage: React.FC = () => {
 
   const renderEventCard = (ev: Event) => {
     const participant = getParticipantForEvent(ev.id);
-    const tenant = getTenantForEvent(ev.id);
-    const isJoined = Boolean(participant || tenant);
-    const eventBooths = dataset.tenants.filter((t) => t.event_id === ev.id);
+    const booth = getBoothForEvent(ev.id);
+    const isJoined = Boolean(participant || booth);
+    const eventBooths = dataset.tenant_events.filter((te) => te.event_id === ev.id);
     const eventAttendees = dataset.event_participants.filter(
       (p) => p.event_id === ev.id
     );
@@ -129,9 +129,9 @@ export const EventsDirectoryPage: React.FC = () => {
             </div>
           )}
 
-          {tenant && (
+          {booth && (
             <div className="mt-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-200">
-              Your Booth: <strong>{tenant.booth_number}</strong> &middot; {tenant.booth_name}
+              Your Booth: <strong>{booth.booth_number}</strong> &middot; {booth.brand_name}
             </div>
           )}
         </div>

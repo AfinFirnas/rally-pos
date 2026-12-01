@@ -10,10 +10,11 @@ from psycopg import Connection, errors as pg_errors
 from ..database import get_db
 from ..schemas import (
     BoothAnalyticsResponse,
+    BoothEnvelope,
     BoothItemEnvelope,
     CreateBoothItemRequest,
     DeleteBoothItemResponse,
-    TenantEnvelope,
+    TenantEventOut,
     TenantItemOut,
     TenantOut,
     TransactionOut,
@@ -21,36 +22,63 @@ from ..schemas import (
     UpdateBoothProfileRequest,
 )
 from ..security import require_booth
-from ..tenant_stats import attach_total_buyers_one
+from ..tenant_stats import (
+    attach_total_buyers_one,
+    attach_transaction_items,
+    booth_number_taken,
+    fetch_booth_with_owner,
+    is_booth_number_violation,
+    strip_owner_columns,
+)
 
+# Per-event booth endpoints (keyed by tenant_events.id)
 router = APIRouter(prefix="/api/booths", tags=["booths"])
+# Global brand endpoints (keyed by tenants.id): the reusable menu
+tenants_router = APIRouter(prefix="/api/tenants", tags=["tenants"])
+
+
+def _assert_owner(owner_user_id: Any, current_user: dict[str, Any], message: str) -> None:
+    if not current_user.get("is_admin") and str(owner_user_id) != str(current_user["id"]):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=message)
 
 
 def _assert_booth_access(
+    conn: Connection[dict[str, Any]],
+    tenant_event_id: str,
+    current_user: dict[str, Any],
+) -> dict[str, Any]:
+    with conn.cursor() as cur:
+        booth = fetch_booth_with_owner(cur, tenant_event_id)
+    if not booth:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booth not found.")
+    _assert_owner(booth["owner_user_id"], current_user, "You do not have permission to manage this booth.")
+    return booth
+
+
+def _assert_brand_access(
     conn: Connection[dict[str, Any]],
     tenant_id: str,
     current_user: dict[str, Any],
 ) -> dict[str, Any]:
     with conn.cursor() as cur:
         cur.execute("SELECT * FROM public.tenants WHERE id = %s", (tenant_id,))
-        tenant = cur.fetchone()
-    if not tenant:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booth not found.")
-    if not current_user.get("is_admin") and str(tenant["user_id"]) != str(current_user["id"]):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You do not have permission to manage this booth.",
-        )
-    return tenant
+        brand = cur.fetchone()
+    if not brand:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Brand not found.")
+    _assert_owner(brand["owner_user_id"], current_user, "You do not have permission to manage this brand.")
+    return brand
 
 
-@router.get("/{tenant_id}/analytics", response_model=BoothAnalyticsResponse)
+# ----------------------------------------------------------------------------
+# Booth analytics & profile (tenant_events)
+# ----------------------------------------------------------------------------
+@router.get("/{tenant_event_id}/analytics", response_model=BoothAnalyticsResponse)
 def get_booth_analytics(
-    tenant_id: str,
+    tenant_event_id: str,
     current_user: dict[str, Any] = Depends(require_booth),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> BoothAnalyticsResponse:
-    tenant = _assert_booth_access(conn, tenant_id, current_user)
+    booth = _assert_booth_access(conn, tenant_event_id, current_user)
     with conn.cursor() as cur:
         cur.execute(
             """
@@ -60,90 +88,126 @@ def get_booth_analytics(
                 COUNT(*) FILTER (WHERE status = 'voided')::INT AS voided_cnt,
                 COUNT(DISTINCT participant_id) FILTER (WHERE status = 'completed')::INT AS total_buyers
             FROM public.transactions
-            WHERE tenant_id = %s
+            WHERE tenant_event_id = %s
             """,
-            (tenant_id,),
+            (tenant_event_id,),
         )
         agg = cur.fetchone()
 
         cur.execute(
             """
             SELECT * FROM public.transactions
-            WHERE tenant_id = %s
+            WHERE tenant_event_id = %s
             ORDER BY created_at DESC
             LIMIT 50
             """,
-            (tenant_id,),
+            (tenant_event_id,),
         )
-        recent_txs = cur.fetchall()
+        recent_txs = attach_transaction_items(cur, cur.fetchall())
 
+        cur.execute("SELECT * FROM public.tenants WHERE id = %s", (booth["tenant_id"],))
+        brand = cur.fetchone()
+
+    tenant_event = {**strip_owner_columns(booth), "total_buyers": int(agg["total_buyers"])}
     return BoothAnalyticsResponse(
-        tenant=TenantOut.model_validate({**tenant, "total_buyers": int(agg["total_buyers"])}),
+        tenant=TenantOut.model_validate(brand),
+        tenant_event=TenantEventOut.model_validate(tenant_event),
         total_sales_idr=int(agg["total_sales"]),
         completed_transactions_count=int(agg["completed_cnt"]),
         voided_transactions_count=int(agg["voided_cnt"]),
         total_buyers=int(agg["total_buyers"]),
-        unique_stamps_count=int(tenant["unique_stamps_count"]),
+        unique_stamps_count=int(booth["unique_stamps_count"]),
         recent_transactions=[TransactionOut.model_validate(tx) for tx in recent_txs],
     )
 
 
-@router.patch("/{tenant_id}", response_model=TenantEnvelope)
+@router.patch("/{tenant_event_id}", response_model=BoothEnvelope)
 def update_booth_profile(
-    tenant_id: str,
+    tenant_event_id: str,
     payload: UpdateBoothProfileRequest,
     current_user: dict[str, Any] = Depends(require_booth),
     conn: Connection[dict[str, Any]] = Depends(get_db),
-) -> TenantEnvelope:
-    _assert_booth_access(conn, tenant_id, current_user)
-    clean_booth_number = payload.booth_number.strip().upper()
+) -> BoothEnvelope:
+    booth = _assert_booth_access(conn, tenant_event_id, current_user)
+    sent = payload.model_fields_set
+    clean_booth_number = payload.booth_number.strip().upper() if payload.booth_number is not None else None
+    now = datetime.now(timezone.utc)
+
     try:
         with conn.transaction():
             with conn.cursor() as cur:
+                # Brand-level (global) fields
                 cur.execute(
                     """
                     UPDATE public.tenants
-                    SET booth_name = %s,
-                        booth_number = %s,
-                        description = %s,
-                        stamp_image_url = %s,
+                    SET brand_name = COALESCE(%s, brand_name),
+                        description = COALESCE(%s, description),
+                        default_stamp_image_url = CASE WHEN %s THEN %s ELSE default_stamp_image_url END,
                         updated_at = %s
                     WHERE id = %s
                     RETURNING *
                     """,
                     (
-                        payload.booth_name.strip(),
+                        payload.brand_name.strip() if payload.brand_name is not None else None,
+                        payload.description.strip() if payload.description is not None else None,
+                        "default_stamp_image_url" in sent,
+                        (payload.default_stamp_image_url or "").strip() or None,
+                        now,
+                        booth["tenant_id"],
+                    ),
+                )
+                brand = cur.fetchone()
+
+                # Event-level booth fields
+                cur.execute(
+                    """
+                    UPDATE public.tenant_events
+                    SET booth_number = COALESCE(%s, booth_number),
+                        stamp_image_url = CASE WHEN %s THEN %s ELSE stamp_image_url END,
+                        updated_at = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (
                         clean_booth_number,
-                        payload.description.strip(),
-                        payload.stamp_image_url.strip(),
-                        datetime.now(timezone.utc),
-                        tenant_id,
+                        "stamp_image_url" in sent,
+                        (payload.stamp_image_url or "").strip() or None,
+                        now,
+                        tenant_event_id,
                     ),
                 )
                 updated = attach_total_buyers_one(cur, cur.fetchone())
     except pg_errors.UniqueViolation as exc:
-        if exc.diag.constraint_name == "uq_tenant_event_booth":
+        if is_booth_number_violation(exc) and clean_booth_number:
+            raise booth_number_taken(clean_booth_number) from exc
+        if exc.diag.constraint_name == "uq_tenants_owner_brand_ci":
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=f'Booth number "{clean_booth_number}" is already taken at this event. Choose a different booth number.',
+                detail="You already have another brand with this name.",
             ) from exc
         raise
 
-    return TenantEnvelope(tenant=TenantOut.model_validate(updated))
+    return BoothEnvelope(
+        tenant=TenantOut.model_validate(brand),
+        tenant_event=TenantEventOut.model_validate(updated),
+    )
 
 
-@router.post(
+# ----------------------------------------------------------------------------
+# Global brand menu (tenant_items keyed by tenants.id)
+# ----------------------------------------------------------------------------
+@tenants_router.post(
     "/{tenant_id}/items",
     response_model=BoothItemEnvelope,
     status_code=status.HTTP_201_CREATED,
 )
-def create_booth_item(
+def create_menu_item(
     tenant_id: str,
     payload: CreateBoothItemRequest,
     current_user: dict[str, Any] = Depends(require_booth),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> BoothItemEnvelope:
-    _assert_booth_access(conn, tenant_id, current_user)
+    _assert_brand_access(conn, tenant_id, current_user)
     with conn.transaction():
         with conn.cursor() as cur:
             sort_order = payload.sort_order
@@ -175,15 +239,16 @@ def create_booth_item(
     return BoothItemEnvelope(item=TenantItemOut.model_validate(item))
 
 
-@router.patch("/{tenant_id}/items/{item_id}", response_model=BoothItemEnvelope)
-def update_booth_item(
+@tenants_router.patch("/{tenant_id}/items/{item_id}", response_model=BoothItemEnvelope)
+def update_menu_item(
     tenant_id: str,
     item_id: str,
     payload: UpdateBoothItemRequest,
     current_user: dict[str, Any] = Depends(require_booth),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> BoothItemEnvelope:
-    _assert_booth_access(conn, tenant_id, current_user)
+    """Editing a menu price never touches past receipts (transaction_items are snapshots)."""
+    _assert_brand_access(conn, tenant_id, current_user)
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute(
@@ -221,14 +286,15 @@ def update_booth_item(
     return BoothItemEnvelope(item=TenantItemOut.model_validate(updated))
 
 
-@router.delete("/{tenant_id}/items/{item_id}", response_model=DeleteBoothItemResponse)
-def delete_booth_item(
+@tenants_router.delete("/{tenant_id}/items/{item_id}", response_model=DeleteBoothItemResponse)
+def delete_menu_item(
     tenant_id: str,
     item_id: str,
     current_user: dict[str, Any] = Depends(require_booth),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> DeleteBoothItemResponse:
-    _assert_booth_access(conn, tenant_id, current_user)
+    """Past receipt lines keep their snapshot; their tenant_item_id becomes NULL."""
+    _assert_brand_access(conn, tenant_id, current_user)
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute(

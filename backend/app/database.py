@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from contextlib import ExitStack
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -32,14 +33,18 @@ def close_pool() -> None:
 
 
 def get_db() -> Iterator[Connection[dict[str, Any]]]:
-    try:
-        with pool.connection(timeout=10.0) as conn:
-            yield conn
-    except Exception as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Database connection unavailable: {exc}",
-        ) from exc
+    # Only failures to *acquire* a connection are a 503. Errors raised by the
+    # route itself (HTTPException 404/409/422, validation errors, ...) are thrown
+    # back into this generator at `yield` and must propagate unchanged.
+    with ExitStack() as stack:
+        try:
+            conn = stack.enter_context(pool.connection(timeout=10.0))
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Database connection unavailable: {exc}",
+            ) from exc
+        yield conn
 
 
 def check_database_health() -> bool:

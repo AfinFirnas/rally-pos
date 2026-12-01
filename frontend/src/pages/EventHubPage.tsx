@@ -13,7 +13,9 @@ import {
   Ticket,
   Trophy,
 } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import { useApp, type JoinEventParams } from '../context/AppContext';
+import { buildEventBooths, findUserBooth, findUserBrands } from '../lib/booths';
+import type { Tenant } from '../types/types';
 import { formatIdr } from '../lib/ledgerEngine';
 import { soundFeedback } from '../lib/soundFeedback';
 import { EventCheckInModal } from '../components/EventCheckInModal';
@@ -102,19 +104,22 @@ export const EventHubPage: React.FC = () => {
     );
   }, [liveDataset.event_participants, currentUser, event]);
 
-  const tenant = useMemo(() => {
+  // This user's booth at this event (tenant_events row joined with its global brand)
+  const booth = useMemo(() => {
     if (!currentUser || !event) return null;
-    return (
-      liveDataset.tenants.find(
-        (t) => t.event_id === event.id && t.user_id === currentUser.id
-      ) ?? null
-    );
-  }, [liveDataset.tenants, currentUser, event]);
+    return findUserBooth(liveDataset, event.id, currentUser.id);
+  }, [liveDataset, currentUser, event]);
+
+  // Brand reused when this user registers a booth for an event they haven't joined yet
+  const reusableBrand = useMemo<Tenant | null>(() => {
+    if (!currentUser) return null;
+    return findUserBrands(liveDataset, currentUser.id)[0] ?? null;
+  }, [liveDataset, currentUser]);
 
   const eventBooths = useMemo(() => {
     if (!event) return [];
-    return liveDataset.tenants.filter((t) => t.event_id === event.id);
-  }, [liveDataset.tenants, event]);
+    return buildEventBooths(liveDataset, event.id);
+  }, [liveDataset, event]);
 
   const participantStamps = useMemo(() => {
     if (!event || !participant) return [];
@@ -141,7 +146,7 @@ export const EventHubPage: React.FC = () => {
     );
   }
 
-  const isEnrolled = Boolean(participant || tenant || currentUser?.is_admin);
+  const isEnrolled = Boolean(participant || booth || currentUser?.is_admin);
   const meetupCount = liveDataset.event_chat_messages.filter(
     (m) => m.event_id === event.id
   ).length;
@@ -241,13 +246,13 @@ export const EventHubPage: React.FC = () => {
                 </div>
               )}
 
-              {tenant && activeViewMode === 'merchant' && (
+              {booth && activeViewMode === 'merchant' && (
                 <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-right">
                   <p className="text-[10px] font-semibold text-emerald-300">
-                    Booth {tenant.booth_number}
+                    Booth {booth.booth_number}
                   </p>
                   <p className="max-w-[130px] truncate text-xs font-bold text-white">
-                    {tenant.booth_name}
+                    {booth.brand_name}
                   </p>
                 </div>
               )}
@@ -384,10 +389,10 @@ export const EventHubPage: React.FC = () => {
         )}
 
         {activeTab === 'merchant_pos' && activeViewMode === 'merchant' && (
-          tenant ? (
+          booth ? (
             <MerchantPosTerminal
               event={event}
-              tenant={tenant}
+              booth={booth}
               dataset={liveDataset}
               onDatasetChange={updateLiveDataset}
             />
@@ -395,28 +400,30 @@ export const EventHubPage: React.FC = () => {
             <MissingEventBoothNotice
               eventName={event.name}
               eventId={event.id}
+              existingBrand={reusableBrand}
               onJoinBooth={joinEventWithTicketUid}
             />
           )
         )}
 
         {activeTab === 'merchant_analytics' && activeViewMode === 'merchant' && (
-          tenant ? (
-            <BoothAnalyticsPanel event={event} tenant={tenant} dataset={liveDataset} />
+          booth ? (
+            <BoothAnalyticsPanel event={event} booth={booth} dataset={liveDataset} />
           ) : (
             <MissingEventBoothNotice
               eventName={event.name}
               eventId={event.id}
+              existingBrand={reusableBrand}
               onJoinBooth={joinEventWithTicketUid}
             />
           )
         )}
 
         {activeTab === 'merchant_setup' && activeViewMode === 'merchant' && (
-          tenant ? (
+          booth ? (
             <BoothSetupPanel
               event={event}
-              tenant={tenant}
+              booth={booth}
               dataset={liveDataset}
               onDatasetChange={updateLiveDataset}
             />
@@ -424,6 +431,7 @@ export const EventHubPage: React.FC = () => {
             <MissingEventBoothNotice
               eventName={event.name}
               eventId={event.id}
+              existingBrand={reusableBrand}
               onJoinBooth={joinEventWithTicketUid}
             />
           )
@@ -452,13 +460,10 @@ export const EventHubPage: React.FC = () => {
 const MissingEventBoothNotice: React.FC<{
   eventName: string;
   eventId: string;
-  onJoinBooth: (params: {
-    eventId: string;
-    uidCode: string;
-    boothName?: string;
-    boothNumber?: string;
-  }) => Promise<unknown>;
-}> = ({ eventName, eventId, onJoinBooth }) => {
+  /** Returning merchants reuse this brand + menu; only new merchants name a brand. */
+  existingBrand: Tenant | null;
+  onJoinBooth: (params: JoinEventParams) => Promise<unknown>;
+}> = ({ eventName, eventId, existingBrand, onJoinBooth }) => {
   const [uid, setUid] = useState('');
   const [boothName, setBoothName] = useState('');
   const [boothNumber, setBoothNumber] = useState('');
@@ -471,8 +476,8 @@ const MissingEventBoothNotice: React.FC<{
       setError('Please enter your Booth Event Ticket Code.');
       return;
     }
-    if (boothName.trim().length < 2) {
-      setError('Please enter a Booth Name (at least 2 characters).');
+    if (!existingBrand && boothName.trim().length < 2) {
+      setError('Please enter a Brand Name (at least 2 characters).');
       return;
     }
 
@@ -482,7 +487,7 @@ const MissingEventBoothNotice: React.FC<{
       await onJoinBooth({
         eventId,
         uidCode: uid.trim(),
-        boothName: boothName.trim(),
+        brandName: existingBrand ? undefined : boothName.trim(),
         boothNumber: boothNumber.trim(),
       });
       await soundFeedback.playSuccessChime();
@@ -524,22 +529,33 @@ const MissingEventBoothNotice: React.FC<{
           placeholder="Booth Event Ticket Code (TKT-DEMO-SLR)"
           className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 font-mono text-sm uppercase text-white"
         />
+        {existingBrand && (
+          <p className="text-xs text-slate-400">
+            Your booth will use your brand{' '}
+            <span className="font-semibold text-emerald-300">{existingBrand.brand_name}</span>{' '}
+            and its saved menu.
+          </p>
+        )}
         <div className="grid gap-2 sm:grid-cols-3">
-          <input
-            type="text"
-            value={boothName}
-            onChange={(e) => {
-              setBoothName(e.target.value);
-              if (error) setError(null);
-            }}
-            placeholder="Booth Name"
-            className="min-h-[44px] sm:col-span-2 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs text-white"
-          />
+          {!existingBrand && (
+            <input
+              type="text"
+              value={boothName}
+              onChange={(e) => {
+                setBoothName(e.target.value);
+                if (error) setError(null);
+              }}
+              placeholder="Brand Name"
+              aria-label="Brand Name"
+              className="min-h-[44px] sm:col-span-2 rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs text-white"
+            />
+          )}
           <input
             type="text"
             value={boothNumber}
             onChange={(e) => setBoothNumber(e.target.value.toUpperCase())}
             placeholder="No. (E-04)"
+            aria-label="Booth Number"
             className="min-h-[44px] rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs uppercase text-white"
           />
         </div>
