@@ -25,6 +25,7 @@ import {
 import { useApp } from '../../context/AppContext';
 import {
   calculateDualIdrCheckout,
+  countTotalBuyers,
   extractEventQrCode,
   formatIdr,
   validateAntiFraudAndCooldown,
@@ -614,6 +615,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 event_sales_idr: t.event_sales_idr + calc.actualAmountIdr,
                 unique_stamps_count:
                   t.unique_stamps_count + (calc.shouldUnlockBoothStamp ? 1 : 0),
+                total_buyers: countTotalBuyers([newTx, ...prev.transactions], t.id),
                 updated_at: txTimestamp,
               }
             : t

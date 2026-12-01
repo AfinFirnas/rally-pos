@@ -22,6 +22,7 @@ from ..schemas import (
     TransactionOut,
 )
 from ..security import require_booth
+from ..tenant_stats import attach_total_buyers_one
 
 router = APIRouter(prefix="/api/pos", tags=["pos"])
 
@@ -53,6 +54,8 @@ def pos_checkout(
                     (existing_tx["tenant_id"],),
                 )
                 tenant = cur.fetchone()
+                if tenant:
+                    tenant = attach_total_buyers_one(cur, tenant)
                 if not participant or not tenant:
                     raise HTTPException(
                         status_code=status.HTTP_404_NOT_FOUND,
@@ -253,7 +256,7 @@ def pos_checkout(
                     tenant["id"],
                 ),
             )
-            updated_tenant = cur.fetchone()
+            updated_tenant = attach_total_buyers_one(cur, cur.fetchone())
 
             cur.execute(
                 """
@@ -436,7 +439,7 @@ def pos_reverse(
                     tenant["id"],
                 ),
             )
-            updated_tenant = cur.fetchone()
+            updated_tenant = attach_total_buyers_one(cur, cur.fetchone())
 
             cur.execute(
                 """

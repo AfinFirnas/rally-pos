@@ -23,8 +23,7 @@ pool = ConnectionPool(
 
 
 def init_pool() -> None:
-    if pool.closed:
-        raise RuntimeError("Database connection pool has already been closed.")
+    # Pool is created with open=False, so it is always 'closed' until first opened.
     pool.open(wait=True, timeout=10.0)
 
 

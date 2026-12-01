@@ -1,0 +1,7 @@
+# Local secrets: never commit real environment files (keep *.env.example tracked)
+backend/.env
+**/.env
+
+# Python bytecode & virtualenvs
+**/__pycache__/
+**/.venv/

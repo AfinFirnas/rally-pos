@@ -26,11 +26,13 @@ from ..schemas import (
     ToggleHiddenBountyRequest,
     TransactionEnvelope,
     TransactionOut,
+    UpdateEventRequest,
     UpdateEventStatusRequest,
     UpdateEventStatusResponse,
     EventChatMessageOut,
 )
 from ..security import require_organizer
+from ..tenant_stats import attach_total_buyers, attach_total_buyers_one
 
 router = APIRouter(prefix="/api/organizer", tags=["organizer"])
 
@@ -51,10 +53,10 @@ def create_event(
                 INSERT INTO public.events (
                     id, name, description, status, min_stamp_spend_idr,
                     admin_void_pin, cold_bounty_multiplier, hidden_bounty_bonus_idr,
-                    venue_zones, event_date, started_at, ended_at, created_by,
+                    venue_zones, meetup_locations, event_date, started_at, ended_at, created_by,
                     created_at, updated_at
                 )
-                VALUES (%s, %s, %s, 'draft', %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s, %s)
+                VALUES (%s, %s, %s, 'draft', %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s, %s)
                 RETURNING *
                 """,
                 (
@@ -66,6 +68,7 @@ def create_event(
                     payload.cold_bounty_multiplier,
                     payload.hidden_bounty_bonus_idr,
                     zones,
+                    payload.meetup_locations,
                     now,
                     current_user["id"],
                     now,
@@ -75,6 +78,42 @@ def create_event(
             event = cur.fetchone()
 
     return EventEnvelope(event=EventOut.model_validate(event))
+
+
+@router.patch("/events/{event_id}", response_model=EventEnvelope)
+def update_event(
+    event_id: str,
+    payload: UpdateEventRequest,
+    _: dict[str, Any] = Depends(require_organizer),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
+) -> EventEnvelope:
+    now = datetime.now(timezone.utc)
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT * FROM public.events WHERE id = %s FOR UPDATE",
+                (event_id,),
+            )
+            existing = cur.fetchone()
+            if not existing:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
+
+            if payload.meetup_locations is None:
+                return EventEnvelope(event=EventOut.model_validate(existing))
+
+            cur.execute(
+                """
+                UPDATE public.events
+                SET meetup_locations = %s,
+                    updated_at = %s
+                WHERE id = %s
+                RETURNING *
+                """,
+                (payload.meetup_locations, now, event_id),
+            )
+            updated_event = cur.fetchone()
+
+    return EventEnvelope(event=EventOut.model_validate(updated_event))
 
 
 @router.patch("/events/{event_id}/status", response_model=UpdateEventStatusResponse)
@@ -242,7 +281,7 @@ def activate_cold_bounty(
                 """,
                 (expires_at, payload.multiplier, now, event_id, payload.tenant_ids),
             )
-            updated_tenants = cur.fetchall()
+            updated_tenants = attach_total_buyers(cur, cur.fetchall())
             if not updated_tenants:
                 raise HTTPException(
                     status_code=status.HTTP_404_NOT_FOUND,
@@ -307,6 +346,7 @@ def clear_cold_bounty(
             updated = cur.fetchone()
             if not updated:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booth not found.")
+            updated = attach_total_buyers_one(cur, updated)
 
     return TenantEnvelope(tenant=TenantOut.model_validate(updated))
 
@@ -333,6 +373,7 @@ def toggle_hidden_bounty(
             updated = cur.fetchone()
             if not updated:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booth not found.")
+            updated = attach_total_buyers_one(cur, updated)
 
     return TenantEnvelope(tenant=TenantOut.model_validate(updated))
 
@@ -366,7 +407,7 @@ def rotate_hidden_bounties(
                 """,
                 (chosen_ids, now, event_id),
             )
-            updated = cur.fetchall()
+            updated = attach_total_buyers(cur, cur.fetchall())
 
     return TenantsListResponse(tenants=[TenantOut.model_validate(t) for t in updated])
 

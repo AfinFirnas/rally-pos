@@ -20,6 +20,14 @@ When `VITE_API_BASE_URL` is unset or unreachable (`Failed to fetch`), `src/servi
 ```
 Note: `apiClient.ts` only triggers the local mock fallback on network/reachability errors (`TypeError: Failed to fetch`). Domain errors (`400`, `401`, `403`, `404`, `409`, `422`) are thrown to the UI and displayed inline.
 
+### Shared Model Fields
+
+**`Event.meetup_locations`** (`string[]`, always at least 1 entry)
+Organizer-configured meetup spots offered in the Meetup board's location picker (booths are appended client-side as `Booth <number> (<name>)`). Defaults to `["Main Stage", "Photo Zone A", "Cosplay Lounge", "Food Court"]`. Independent of `venue_zones`, which is no longer used for meetups.
+
+**`Tenant.total_buyers`** (`integer`, server-computed, read-only)
+Distinct buyers (`participant_id`) with at least one **completed** (non-voided) transaction at the booth. Returned on **every** `Tenant` payload (bootstrap, check-in, POS checkout/reverse, booth and organizer endpoints), so it is accurate immediately after a sale or void without re-fetching. Powers the Organizer Floor Traffic Radar (ascending sort) and Merchant Booth Analytics. Not to be confused with `unique_stamps_count`, which still tracks booth stamps unlocked by purchases meeting `min_stamp_spend_idr`.
+
 ---
 
 ## 1. Authentication & Session
@@ -142,6 +150,8 @@ Switch between Attendee (`buyer`) and Booth (`merchant`) views for users with `i
 ### `GET /api/events`
 Hydrate events directory, participant passes, booths, catalog items, stamps, transactions, ticket codes, meetup board messages, and public user profiles.
 
+Each `Event` includes `meetup_locations`; each `Tenant` includes server-computed `total_buyers` (see *Shared Model Fields*). Note: non-organizers only receive their own transactions, so clients must not derive `total_buyers` from `transactions`.
+
 **Response (`200 OK`):**
 ```json
 {
@@ -184,7 +194,9 @@ Fetch ranked public leaderboard standings for an event (privacy-safe: omits `act
 ## 3. Event Check-In & Booth Setup
 
 ### `POST /api/events/:eventId/check-in`
-Claim an Event Ticket Code (`TKT-...`), mint a cryptographic `EV-XXXXXX` QR pass, unlock Stamp #1 (`stamp_type: "checkin"`), and optionally provision a booth when claiming a merchant ticket.
+Claim an Event Ticket Code (`TKT-...`), mint a cryptographic `EV-XXXXXX` QR pass, unlock Stamp #1 (`stamp_type: "checkin"`), and auto-register a booth (`Tenant`) the first time a merchant ticket is claimed for this event.
+
+`booth_number` is trimmed and upper-cased. If it is already used by another booth in the same event the request fails with **`409 Conflict`** (`"Booth number \"E-04\" is already taken at this event. Choose a different booth number."`); it is never silently reassigned. If omitted, the next free `E-NN` number is assigned.
 
 **Request Body:**
 ```json
@@ -228,7 +240,7 @@ Claim an Event Ticket Code (`TKT-...`), mint a cryptographic `EV-XXXXXX` QR pass
 ```
 
 ### `POST /api/events/:eventId/link-booth`
-Upgrade the signed-in attendee to Merchant / Booth mode by claiming a Booth Event Ticket Code (`role_type: "merchant"`).
+Upgrade the signed-in attendee to Merchant / Booth mode by claiming a Booth Event Ticket Code (`role_type: "merchant"`). Same `booth_number` rules (and `409 Conflict`) as check-in.
 
 **Request Body:**
 ```json
@@ -252,7 +264,7 @@ Upgrade the signed-in attendee to Merchant / Booth mode by claiming a Booth Even
 ```
 
 ### `PATCH /api/booths/:tenantId`
-Update booth profile metadata and 1:1 square stamp artwork URL/data URI.
+Update booth profile metadata and 1:1 square stamp artwork URL/data URI. Returns `409 Conflict` if the new `booth_number` is already used by another booth in the same event.
 
 **Request Body:**
 ```json
@@ -370,7 +382,7 @@ Process an idempotent Dual-IDR booth checkout (used both live and when replaying
     "created_at": "2025-05-01T11:15:00.000Z"
   },
   "participant": { "...EventParticipant (updated totals)" },
-  "tenant": { "...Tenant (updated sales & stamp count)" },
+  "tenant": { "...Tenant (updated sales & stamp count, recomputed total_buyers)" },
   "unlocked_stamp": { "...Stamp | null" },
   "hidden_bounty_triggered": true,
   "hidden_bounty_bonus_idr": 25000
@@ -393,7 +405,7 @@ Void a completed transaction (protected by Organizer Admin Void PIN or organizer
 {
   "transaction": { "...Transaction (status: 'voided')" },
   "participant": { "...EventParticipant (deducted totals)" },
-  "tenant": { "...Tenant (deducted sales & stamp count)" },
+  "tenant": { "...Tenant (deducted sales & stamp count, recomputed total_buyers)" },
   "reversed_stamp_id": "stamp-uuid-or-null",
   "deduct_actual_idr": 50000,
   "deduct_leaderboard_idr": 62500
@@ -475,14 +487,37 @@ Create a new draft convention event.
   "name": "Comifuro Winter",
   "description": "Live Dual-IDR POS & Stamp Rally event.",
   "min_stamp_spend_idr": 20000,
-  "admin_void_pin": "123456"
+  "admin_void_pin": "123456",
+  "meetup_locations": ["Main Stage", "West Atrium", "Food Court"]
 }
 ```
+`meetup_locations` is optional (defaults listed under *Shared Model Fields*). When provided it is validated like the PATCH below.
 
 **Response (`201 Created` / `200 OK`):**
 ```json
 {
   "event": { "...Event" }
+}
+```
+
+### `PATCH /api/organizer/events/:eventId`
+Partially update an event's configuration. Organizer only. Currently supports `meetup_locations`.
+
+**Request Body:**
+```json
+{
+  "meetup_locations": ["Main Stage", "Photo Zone A", "Gaming Arena"]
+}
+```
+
+Rules:
+- Omitted (or `null`) fields are left unchanged; `{}` is a no-op that returns the current event. Lists are **never** reset to defaults implicitly.
+- `meetup_locations`, when provided: each entry is trimmed; blank entries are rejected; case-insensitive duplicates are removed (first occurrence wins, order preserved); at least one location is required. Violations return `422` with a human-readable `error`.
+
+**Response (`200 OK`):**
+```json
+{
+  "event": { "...Event (updated meetup_locations)" }
 }
 ```
 

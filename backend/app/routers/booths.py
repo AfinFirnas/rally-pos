@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from psycopg import Connection
+from psycopg import Connection, errors as pg_errors
 
 from ..database import get_db
 from ..schemas import (
@@ -21,6 +21,7 @@ from ..schemas import (
     UpdateBoothProfileRequest,
 )
 from ..security import require_booth
+from ..tenant_stats import attach_total_buyers_one
 
 router = APIRouter(prefix="/api/booths", tags=["booths"])
 
@@ -56,7 +57,8 @@ def get_booth_analytics(
             SELECT
                 COALESCE(SUM(actual_amount_idr) FILTER (WHERE status = 'completed'), 0)::BIGINT AS total_sales,
                 COUNT(*) FILTER (WHERE status = 'completed')::INT AS completed_cnt,
-                COUNT(*) FILTER (WHERE status = 'voided')::INT AS voided_cnt
+                COUNT(*) FILTER (WHERE status = 'voided')::INT AS voided_cnt,
+                COUNT(DISTINCT participant_id) FILTER (WHERE status = 'completed')::INT AS total_buyers
             FROM public.transactions
             WHERE tenant_id = %s
             """,
@@ -76,10 +78,11 @@ def get_booth_analytics(
         recent_txs = cur.fetchall()
 
     return BoothAnalyticsResponse(
-        tenant=TenantOut.model_validate(tenant),
+        tenant=TenantOut.model_validate({**tenant, "total_buyers": int(agg["total_buyers"])}),
         total_sales_idr=int(agg["total_sales"]),
         completed_transactions_count=int(agg["completed_cnt"]),
         voided_transactions_count=int(agg["voided_cnt"]),
+        total_buyers=int(agg["total_buyers"]),
         unique_stamps_count=int(tenant["unique_stamps_count"]),
         recent_transactions=[TransactionOut.model_validate(tx) for tx in recent_txs],
     )
@@ -93,29 +96,38 @@ def update_booth_profile(
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> TenantEnvelope:
     _assert_booth_access(conn, tenant_id, current_user)
-    with conn.transaction():
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                UPDATE public.tenants
-                SET booth_name = %s,
-                    booth_number = %s,
-                    description = %s,
-                    stamp_image_url = %s,
-                    updated_at = %s
-                WHERE id = %s
-                RETURNING *
-                """,
-                (
-                    payload.booth_name.strip(),
-                    payload.booth_number.strip().upper(),
-                    payload.description.strip(),
-                    payload.stamp_image_url.strip(),
-                    datetime.now(timezone.utc),
-                    tenant_id,
-                ),
-            )
-            updated = cur.fetchone()
+    clean_booth_number = payload.booth_number.strip().upper()
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    UPDATE public.tenants
+                    SET booth_name = %s,
+                        booth_number = %s,
+                        description = %s,
+                        stamp_image_url = %s,
+                        updated_at = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (
+                        payload.booth_name.strip(),
+                        clean_booth_number,
+                        payload.description.strip(),
+                        payload.stamp_image_url.strip(),
+                        datetime.now(timezone.utc),
+                        tenant_id,
+                    ),
+                )
+                updated = attach_total_buyers_one(cur, cur.fetchone())
+    except pg_errors.UniqueViolation as exc:
+        if exc.diag.constraint_name == "uq_tenant_event_booth":
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=f'Booth number "{clean_booth_number}" is already taken at this event. Choose a different booth number.',
+            ) from exc
+        raise
 
     return TenantEnvelope(tenant=TenantOut.model_validate(updated))
 

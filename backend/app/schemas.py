@@ -15,6 +15,25 @@ ChatSenderRole = Literal["organizer", "buyer", "merchant"]
 ChatMessageType = Literal["admin_announcement", "looking_for"]
 DemoPresetRole = Literal["fresh_buyer", "active_buyer", "merchant", "admin"]
 
+DEFAULT_MEETUP_LOCATIONS: tuple[str, ...] = ("Main Stage", "Photo Zone A", "Cosplay Lounge", "Food Court")
+
+
+def normalize_meetup_locations(values: list[str]) -> list[str]:
+    """Trim, reject blanks, de-duplicate (case-insensitive, first wins), require at least one."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        location = raw.strip()
+        if not location:
+            raise ValueError("Meetup locations cannot be empty.")
+        key = location.casefold()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(location)
+    if not cleaned:
+        raise ValueError("At least one meetup location is required.")
+    return cleaned
+
 
 def _to_iso(value: Any) -> Any:
     if isinstance(value, datetime):
@@ -81,6 +100,7 @@ class EventOut(ApiBaseModel):
     cold_bounty_multiplier: float
     hidden_bounty_bonus_idr: int
     venue_zones: list[str] = Field(default_factory=list)
+    meetup_locations: list[str] = Field(default_factory=lambda: list(DEFAULT_MEETUP_LOCATIONS))
     event_date: str | None = None
     started_at: str | None = None
     ended_at: str | None = None
@@ -156,6 +176,7 @@ class TenantOut(ApiBaseModel):
     stamp_image_url: str
     event_sales_idr: int
     unique_stamps_count: int
+    total_buyers: int = 0
     is_cold_bounty: bool
     cold_bounty_expires_at: str | None = None
     cold_bounty_multiplier: float
@@ -434,6 +455,7 @@ class BoothAnalyticsResponse(BaseModel):
     total_sales_idr: int
     completed_transactions_count: int
     voided_transactions_count: int
+    total_buyers: int
     unique_stamps_count: int
     recent_transactions: list[TransactionOut]
 
@@ -566,6 +588,23 @@ class CreateEventRequest(BaseModel):
     cold_bounty_multiplier: float = Field(default=1.5, ge=1.0)
     hidden_bounty_bonus_idr: int = Field(default=25000, ge=0)
     venue_zones: list[str] | None = None
+    meetup_locations: list[str] = Field(default_factory=lambda: list(DEFAULT_MEETUP_LOCATIONS))
+
+    @field_validator("meetup_locations")
+    @classmethod
+    def _clean_meetup_locations(cls, v: list[str]) -> list[str]:
+        return normalize_meetup_locations(v)
+
+
+class UpdateEventRequest(BaseModel):
+    """Partial update: omitted (or null) fields leave the stored value unchanged."""
+
+    meetup_locations: list[str] | None = None
+
+    @field_validator("meetup_locations")
+    @classmethod
+    def _clean_meetup_locations(cls, v: list[str] | None) -> list[str] | None:
+        return None if v is None else normalize_meetup_locations(v)
 
 
 class EventEnvelope(BaseModel):
