@@ -168,35 +168,40 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
           <div className="flex items-center gap-2.5 shrink-0">
             <OfflineSyncBadge />
-            <InstallAppButton />
+            {/* Signed-in users find Install App in the account menu. */}
+            {!currentUser && <InstallAppButton />}
 
             {currentUser ? (
               <>
                 {/* Only show Buyer | Booth switcher after user has unlocked a booth.
-                    Below sm it lives in the account menu instead. */}
+                    Below sm the labels drop to icons so the bar never wraps. */}
                 {isMerchant(currentUser) && (
-                  <div className="tm-seg hidden sm:inline-flex" role="group" aria-label="Pass or Booth mode">
+                  <div className="tm-seg shrink-0 whitespace-nowrap" role="group" aria-label="Pass or Booth mode">
                     <button
                       type="button"
                       aria-pressed={activeViewMode === 'buyer'}
                       onClick={() => void handleModeToggle('buyer')}
-                      className={`tm-seg-btn min-h-[30px] ${
+                      aria-label="Buyer view"
+                      title="Buyer view"
+                      className={`tm-seg-btn min-h-[30px] px-2 sm:px-2.5 ${
                         activeViewMode === 'buyer' ? 'tm-seg-btn-active' : ''
                       }`}
                     >
                       <ShoppingBag className="h-3.5 w-3.5" />
-                      <span>Buyer</span>
+                      <span className="hidden sm:inline">Buyer</span>
                     </button>
                     <button
                       type="button"
                       aria-pressed={activeViewMode === 'merchant'}
                       onClick={() => void handleModeToggle('merchant')}
-                      className={`tm-seg-btn min-h-[30px] ${
+                      aria-label="Booth view"
+                      title="Booth view"
+                      className={`tm-seg-btn min-h-[30px] px-2 sm:px-2.5 ${
                         activeViewMode === 'merchant' ? 'tm-seg-btn-active' : ''
                       }`}
                     >
                       <Store className="h-3.5 w-3.5" />
-                      <span>Booth</span>
+                      <span className="hidden sm:inline">Booth</span>
                     </button>
                   </div>
                 )}

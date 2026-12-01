@@ -2,9 +2,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useLocation, useNavigate } from 'react-router-dom';
 import {
-  ArrowLeftRight,
+  BookOpen,
   ChevronDown,
+  Download,
   LogOut,
+  Settings,
   Shield,
   Store,
   Trophy,
@@ -12,24 +14,32 @@ import {
 import { useApp } from '../context/AppContext';
 import { isMerchant, isOrganizer } from '../lib/roles';
 import { BecomeMerchantModal } from './BecomeMerchantModal';
+import { usePwaInstall } from './InstallPwaBanner';
+import { RallyGuideModal } from './RallyGuideModal';
+import { SettingsModal } from './SettingsModal';
+
+type DialogId = 'merchant' | 'settings' | 'guide' | null;
 
 /**
- * Top-right account trigger (avatar + chevron) and its popover menu. Profile,
- * Organizer Admin, view switching and Sign Out live here so the left nav
- * stays on Events / Event Hub and Sign Out can't be tapped by accident.
+ * Top-right account trigger (avatar + chevron) and its popover menu: account
+ * navigation, device preferences / help, and Sign Out. Buyer | Booth switching
+ * stays on the navbar pill right next to it.
  */
 export const AccountMenu: React.FC = () => {
-  const { currentUser, userTenants, activeViewMode, switchViewMode, logout } = useApp();
+  const { currentUser, userTenants, logout } = useApp();
   const navigate = useNavigate();
   const location = useLocation();
+  const { canNativeInstall, isInstalled, isIosSafari, promptInstall } = usePwaInstall();
 
   const [open, setOpen] = useState(false);
-  const [merchantModalOpen, setMerchantModalOpen] = useState(false);
+  const [dialog, setDialog] = useState<DialogId>(null);
+  const [installTip, setInstallTip] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const isOnProfile = location.pathname.startsWith('/profile');
+  const isOnAdmin = location.pathname.startsWith('/admin');
 
   const close = useCallback((restoreFocus = false) => {
     setOpen(false);
@@ -56,9 +66,10 @@ export const AccountMenu: React.FC = () => {
     };
   }, [open, close]);
 
-  // Move focus into the menu when it opens (keyboard users land on item 1).
+  // Move focus into the menu when it opens; reset the install tip when it closes.
   useEffect(() => {
     if (open) menuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    else setInstallTip(null);
   }, [open]);
 
   // Any route change closes it.
@@ -70,13 +81,34 @@ export const AccountMenu: React.FC = () => {
 
   const merchant = isMerchant(currentUser);
   const organizer = isOrganizer(currentUser);
-  const brandName = userTenants[0]?.brand_name ?? null;
+  const brandName = merchant ? userTenants[0]?.brand_name ?? null : null;
   const initial = currentUser.username.slice(0, 1).toUpperCase();
-  const nextViewMode = activeViewMode === 'merchant' ? 'buyer' : 'merchant';
+
+  const closeDialog = () => {
+    setDialog(null);
+    // The menu item that opened it is gone; hand focus back to the avatar.
+    triggerRef.current?.focus();
+  };
 
   const runAndClose = (action: () => void | Promise<void>) => {
     setOpen(false);
     void action();
+  };
+
+  const handleInstall = async () => {
+    if (canNativeInstall) {
+      setOpen(false);
+      await promptInstall();
+      return;
+    }
+    // No native prompt: leave the menu open and explain in one line.
+    setInstallTip(
+      isInstalled
+        ? 'RallyPOS is already installed on this device.'
+        : isIosSafari
+          ? 'In Safari, tap Share, then Add to Home Screen.'
+          : "Use your browser menu's Install app / Add to Home screen option."
+    );
   };
 
   const handleMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
@@ -102,6 +134,8 @@ export const AccountMenu: React.FC = () => {
         ? 'bg-raised text-ink'
         : 'text-ink-muted hover:bg-raised hover:text-ink focus-visible:bg-raised focus-visible:text-ink'
     }`;
+  const pillClass =
+    'rounded-full border border-line bg-raised px-2 py-0.5 text-[10px] font-medium leading-4 text-ink-muted';
 
   return (
     <div ref={containerRef} className="relative">
@@ -138,34 +172,26 @@ export const AccountMenu: React.FC = () => {
           role="menu"
           aria-label="Account"
           onKeyDown={handleMenuKeyDown}
-          className="absolute right-0 top-full z-50 mt-2 w-60 overflow-hidden rounded-xl border border-line bg-overlay shadow-2xl shadow-black/50"
+          className="absolute right-0 top-full z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-line bg-overlay shadow-2xl shadow-black/50"
         >
           {/* Header (not interactive) */}
           <div className="px-3.5 py-3">
             <p className="truncate text-sm font-semibold text-ink">{currentUser.username}</p>
-            <p className="truncate text-xs text-ink-dim">{currentUser.email}</p>
-            <div className="mt-2 flex flex-wrap gap-1">
-              <span className="rounded-md border border-line bg-raised px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
-                Attendee
-              </span>
-              {merchant && (
-                <span
-                  className="max-w-full truncate rounded-md border border-line bg-raised px-1.5 py-0.5 text-[10px] font-medium text-ink-muted"
-                  title={brandName ?? undefined}
-                >
-                  Booth Creator{brandName ? ` · ${brandName}` : ''}
-                </span>
-              )}
-              {organizer && (
-                <span className="rounded-md border border-line bg-raised px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
-                  Organizer
-                </span>
-              )}
+            <p className="truncate text-xs text-ink-muted">{currentUser.email}</p>
+            {brandName && (
+              <p className="mt-1 truncate text-[11px] text-ink-dim" title={brandName}>
+                Booth: <span className="text-ink-muted">{brandName}</span>
+              </p>
+            )}
+            <div className="mt-2 flex flex-wrap gap-1.5">
+              <span className={pillClass}>Attendee</span>
+              {merchant && <span className={pillClass}>Booth Creator</span>}
+              {organizer && <span className={pillClass}>Organizer</span>}
             </div>
           </div>
 
-          {/* Account actions */}
-          <div className="border-t border-line p-1.5">
+          {/* Navigation */}
+          <div className="border-t border-line p-1.5" role="group" aria-label="Navigation">
             <button
               type="button"
               role="menuitem"
@@ -182,7 +208,7 @@ export const AccountMenu: React.FC = () => {
               <button
                 type="button"
                 role="menuitem"
-                onClick={() => runAndClose(() => setMerchantModalOpen(true))}
+                onClick={() => runAndClose(() => setDialog('merchant'))}
                 className={itemClass()}
               >
                 <Store className="h-4 w-4 shrink-0" />
@@ -190,37 +216,61 @@ export const AccountMenu: React.FC = () => {
               </button>
             )}
 
-            {merchant && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() =>
-                  runAndClose(async () => {
-                    try {
-                      await switchViewMode(nextViewMode);
-                    } catch {
-                      // Only possible once a booth is unlocked; nothing to show.
-                    }
-                  })
-                }
-                className={itemClass()}
-              >
-                <ArrowLeftRight className="h-4 w-4 shrink-0" />
-                Switch to {nextViewMode === 'merchant' ? 'Booth' : 'Buyer'} View
-              </button>
-            )}
-
             {organizer && (
               <button
                 type="button"
                 role="menuitem"
-                aria-current={location.pathname.startsWith('/admin') ? 'page' : undefined}
+                aria-current={isOnAdmin ? 'page' : undefined}
                 onClick={() => runAndClose(() => navigate('/admin'))}
-                className={itemClass(location.pathname.startsWith('/admin'))}
+                className={itemClass(isOnAdmin)}
               >
                 <Shield className="h-4 w-4 shrink-0" />
-                Organizer Admin
+                <span className="flex-1">Organizer Console</span>
+                {isOnAdmin && <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />}
               </button>
+            )}
+          </div>
+
+          {/* Preferences & utility */}
+          <div className="border-t border-line p-1.5" role="group" aria-label="Preferences">
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="dialog"
+              onClick={() => runAndClose(() => setDialog('settings'))}
+              className={itemClass()}
+            >
+              <Settings className="h-4 w-4 shrink-0" />
+              Settings
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              aria-haspopup="dialog"
+              onClick={() => runAndClose(() => setDialog('guide'))}
+              className={itemClass()}
+            >
+              <BookOpen className="h-4 w-4 shrink-0" />
+              Rally Guide &amp; Shortcuts
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => void handleInstall()}
+              aria-describedby={installTip ? 'account-menu-install-tip' : undefined}
+              className={itemClass()}
+            >
+              <Download className="h-4 w-4 shrink-0" />
+              Install App
+            </button>
+            {installTip && (
+              <p
+                id="account-menu-install-tip"
+                role="status"
+                className="px-2.5 pb-1.5 pl-9 text-[11px] leading-snug text-ink-dim"
+              >
+                {installTip}
+              </p>
             )}
           </div>
 
@@ -246,9 +296,11 @@ export const AccountMenu: React.FC = () => {
 
       {/* Portaled: the header's backdrop-filter would otherwise trap a fixed modal. */}
       {createPortal(
-        <BecomeMerchantModal isOpen={merchantModalOpen} onClose={() => setMerchantModalOpen(false)} />,
+        <BecomeMerchantModal isOpen={dialog === 'merchant'} onClose={closeDialog} />,
         document.body
       )}
+      <SettingsModal isOpen={dialog === 'settings'} onClose={closeDialog} />
+      <RallyGuideModal isOpen={dialog === 'guide'} onClose={closeDialog} />
     </div>
   );
 };

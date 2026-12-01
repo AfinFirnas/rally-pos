@@ -21,6 +21,7 @@ import { useApp, type JoinEventParams } from '../context/AppContext';
 import { buildEventBooths, findUserBooth, findUserBrands } from '../lib/booths';
 import type { Tenant } from '../types/types';
 import { soundFeedback } from '../lib/soundFeedback';
+import { usePosPreference } from '../lib/posPreferences';
 import { EventCheckInModal } from '../components/EventCheckInModal';
 import { BuyerDashboardPanel } from '../components/buyer/BuyerDashboardPanel';
 import { BoothSetupPanel } from '../components/merchant/BoothSetupPanel';
@@ -54,7 +55,8 @@ export const EventHubPage: React.FC = () => {
 
   const liveDataset = dataset;
   const [checkInModalOpen, setCheckInModalOpen] = useState(true);
-  const [soundMuted, setSoundMuted] = useState<boolean>(() => soundFeedback.getMuted());
+  // Shared with Settings and the sound engine (localStorage-backed).
+  const [soundMuted, setSoundMuted] = usePosPreference('soundMuted');
 
   useEffect(() => {
     if (eventId) {
@@ -213,9 +215,7 @@ export const EventHubPage: React.FC = () => {
       ];
   const showBoothBadge = Boolean(booth && isMerchantView);
   const toggleSoundMute = () => {
-    const next = !soundMuted;
-    soundFeedback.setMuted(next);
-    setSoundMuted(next);
+    setSoundMuted(!soundMuted);
   };
 
   return (

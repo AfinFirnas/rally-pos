@@ -58,6 +58,7 @@ import { IdrInput } from '../IdrInput';
 import { loadQrisImage } from '../../lib/qrisImage';
 import { generateClientTxId, offlineQueue } from '../../lib/offlineQueue';
 import { soundFeedback } from '../../lib/soundFeedback';
+import { readPreference, usePosPreference } from '../../lib/posPreferences';
 import { apiClient } from '../../services/apiClient';
 import type {
   CheckoutItemInput,
@@ -155,7 +156,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
 
   // Tender helper (UI only). Cash defaults to "Uang Pas" (exact, follows the
   // total); a round-up preset falls back to it when the total changes.
-  const [tenderMethod, setTenderMethod] = useState<TenderMethod>('qris');
+  // Starts on the Settings default (QRIS unless changed on this device).
+  const [tenderMethod, setTenderMethod] = useState<TenderMethod>(() =>
+    readPreference('defaultPaymentMethod')
+  );
+  const [catalogDensity] = usePosPreference('catalogDensity');
+  const isCompactCatalog = catalogDensity === 'compact';
   const [cashSelection, setCashSelection] = useState<CashSelection>({ kind: 'exact' });
   useEffect(() => {
     setCashSelection((prev) => (prev.kind === 'preset' ? { kind: 'exact' } : prev));
@@ -694,7 +700,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       setKeypadDraftIdr(0);
       setSelectedParticipantId(null);
       // Next sale starts clean: default tender, no cash amount picked.
-      setTenderMethod('qris');
+      setTenderMethod(readPreference('defaultPaymentMethod'));
       setCashSelection({ kind: 'exact' });
     }
 
@@ -1041,7 +1047,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4">
+                <div
+                  className={
+                    isCompactCatalog
+                      ? 'grid grid-cols-2 gap-1.5 sm:grid-cols-4 xl:grid-cols-5'
+                      : 'grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4'
+                  }
+                >
                   {activeCatalogItems.map((item) => {
                     const inCart = cartQuantityByItemId.get(item.id) ?? 0;
                     return (
@@ -1050,16 +1062,26 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         type="button"
                         onClick={() => tapCatalogItem(item)}
                         aria-label={`${item.item_name}, ${formatIdr(item.price_idr)}${inCart > 0 ? `, ${inCart} in cart` : ''}`}
-                        className={`relative flex min-h-[84px] flex-col items-start justify-between rounded-xl border p-3 text-left transition active:scale-[0.97] ${
+                        className={`relative flex flex-col items-start justify-between rounded-xl border text-left transition active:scale-[0.97] ${
+                          isCompactCatalog ? 'min-h-[60px] p-2' : 'min-h-[84px] p-3'
+                        } ${
                           inCart > 0
                             ? 'border-brand/50 bg-raised'
                             : 'border-line bg-raised/60 hover:border-line-strong hover:bg-raised'
                         }`}
                       >
-                        <span className="line-clamp-2 pr-8 text-[13px] font-semibold leading-snug text-ink">
+                        <span
+                          className={`line-clamp-2 pr-8 font-semibold leading-snug text-ink ${
+                            isCompactCatalog ? 'text-xs' : 'text-[13px]'
+                          }`}
+                        >
                           {item.item_name}
                         </span>
-                        <span className="mt-1.5 text-sm font-semibold tabular-nums text-ink-muted">
+                        <span
+                          className={`font-semibold tabular-nums text-ink-muted ${
+                            isCompactCatalog ? 'mt-1 text-xs' : 'mt-1.5 text-sm'
+                          }`}
+                        >
                           {formatIdr(item.price_idr)}
                         </span>
                         {inCart > 0 && (
