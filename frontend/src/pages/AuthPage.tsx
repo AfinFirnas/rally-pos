@@ -99,66 +99,66 @@ export const AuthPage: React.FC = () => {
       <div className="grid w-full gap-8 lg:grid-cols-12 lg:items-center">
         {/* Left Hero Column */}
         <div className="space-y-5 lg:col-span-6">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-indigo-300">
+          <div className="inline-flex items-center gap-2 text-xs font-semibold text-ink-muted">
             <Sparkles className="h-3.5 w-3.5" />
             <span>Convention Pass &amp; Digital Stamp Rally</span>
           </div>
 
-          <h1 className="text-3xl font-extrabold tracking-tight text-white sm:text-4xl [text-wrap:balance]">
+          <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl [text-wrap:balance]">
             Every Booth Visited.
-            <span className="block bg-gradient-to-r from-indigo-400 via-sky-300 to-emerald-400 bg-clip-text text-transparent">
+            <span className="block text-brand-hover">
               Every Stamp Collected.
             </span>
           </h1>
 
-          <p className="text-sm leading-relaxed text-slate-300 sm:text-base">
+          <p className="text-sm leading-relaxed text-ink-muted sm:text-base">
             Check in with your Event Ticket Code, collect a custom stamp from every booth, trigger
-            60-minute <strong className="text-white">1.25x</strong> leaderboard streaks, or
+            60-minute <strong className="font-semibold text-ink tabular-nums">1.25x</strong> leaderboard streaks, or
             unlock a booth terminal anytime.
           </p>
 
           <div className="grid gap-3 sm:grid-cols-2">
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-indigo-300">
+            <div className="rounded-xl border border-line bg-surface p-4">
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink">
                 <ShoppingBag className="h-4 w-4" />
                 <span>Attendee Pass Ready</span>
               </div>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-ink-muted">
                 Get your personal Attendee Checkout QR, private spend summary, and digital stamp
                 passport immediately.
               </p>
             </div>
-            <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-              <div className="flex items-center gap-2 text-sm font-semibold text-emerald-300">
+            <div className="rounded-xl border border-line bg-surface p-4">
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink">
                 <Store className="h-4 w-4" />
                 <span>Optional Booth Switch</span>
               </div>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-ink-muted">
                 Link a Booth Event Ticket Code anytime to switch seamlessly between{' '}
-                <strong className="text-slate-200">Buyer &hArr; Booth</strong> views.
+                <strong className="font-semibold text-ink">Buyer &hArr; Booth</strong> views.
               </p>
             </div>
           </div>
 
           {/* Interactive Demo Preview Panel */}
-          <div className="rounded-2xl border border-indigo-500/35 bg-gradient-to-br from-indigo-950/60 via-slate-900 to-slate-900 p-5 shadow-xl">
+          <div className="rounded-2xl border border-line bg-surface p-5">
             <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-bold text-white">
-                <Zap className="h-4 w-4 text-amber-400" />
+              <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <Zap className="h-4 w-4 text-ink-muted" />
                 <span>Interactive Demo Preview</span>
               </div>
-              <span className="text-[11px] font-semibold text-emerald-300">
+              <span className="text-[11px] font-medium text-ink-dim">
                 {isDemoMode ? 'Offline-Ready' : 'Quick Preview'}
               </span>
             </div>
 
-            <p className="mt-1.5 text-xs text-slate-300">
+            <p className="mt-1.5 text-xs text-ink-muted">
               Explore Comifuro Demo with sample booths, attendees, and Event Ticket Codes{' '}
-              <code className="rounded bg-slate-800 px-1.5 py-0.5 text-indigo-300">
+              <code className="rounded border border-line bg-raised px-1.5 py-0.5 text-ink">
                 TKT-DEMO-BYR
               </code>{' '}
               &amp;{' '}
-              <code className="rounded bg-slate-800 px-1.5 py-0.5 text-emerald-300">
+              <code className="rounded border border-line bg-raised px-1.5 py-0.5 text-ink">
                 TKT-DEMO-SLR
               </code>
               .
@@ -182,8 +182,8 @@ export const AuthPage: React.FC = () => {
                     onClick={() => setDemoPreset(item.id)}
                     className={`flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium transition ${
                       selected
-                        ? 'border-indigo-400 bg-indigo-500/20 text-white'
-                        : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700 hover:text-slate-200'
+                        ? 'border-line-strong bg-raised text-ink'
+                        : 'border-line bg-recess text-ink-muted hover:border-line-strong hover:text-ink'
                     }`}
                   >
                     <Icon className="h-3.5 w-3.5 shrink-0" />
@@ -197,7 +197,7 @@ export const AuthPage: React.FC = () => {
               type="button"
               disabled={submitting}
               onClick={() => void handleDemoContinue(demoPreset)}
-              className="mt-3 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-indigo-600 to-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-lg shadow-indigo-500/20 transition hover:from-indigo-500 hover:to-emerald-500 disabled:opacity-60"
+              className="tm-btn-ghost mt-3 min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm disabled:opacity-60"
             >
               <span>Launch Demo Preview</span>
               <ArrowRight className="h-4 w-4" />
@@ -207,19 +207,15 @@ export const AuthPage: React.FC = () => {
 
         {/* Right Auth Form Column */}
         <div className="lg:col-span-6">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/80 p-6 shadow-2xl sm:p-8">
-            <div className="grid grid-cols-2 rounded-xl border border-slate-800 bg-slate-950 p-1">
+          <div className="rounded-2xl border border-line bg-surface p-6 shadow-2xl shadow-black/20 sm:p-8">
+            <div className="tm-seg grid w-full grid-cols-2">
               <button
                 type="button"
                 onClick={() => {
                   setMode('login');
                   setError(null);
                 }}
-                className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition ${
-                  mode === 'login'
-                    ? 'bg-indigo-600 text-white shadow'
-                    : 'text-slate-400 hover:text-white'
-                }`}
+                className={`tm-seg-btn min-h-[40px] py-2 text-sm ${mode === 'login' ? 'tm-seg-btn-active' : ''}`}
               >
                 Sign In
               </button>
@@ -229,20 +225,16 @@ export const AuthPage: React.FC = () => {
                   setMode('register');
                   setError(null);
                 }}
-                className={`min-h-[40px] rounded-lg py-2 text-sm font-semibold transition ${
-                  mode === 'register'
-                    ? 'bg-indigo-600 text-white shadow'
-                    : 'text-slate-400 hover:text-white'
-                }`}
+                className={`tm-seg-btn min-h-[40px] py-2 text-sm ${mode === 'register' ? 'tm-seg-btn-active' : ''}`}
               >
                 Create Account
               </button>
             </div>
 
-            <h2 className="mt-6 text-xl font-bold text-white">
+            <h2 className="mt-6 text-xl font-semibold text-ink">
               {mode === 'login' ? 'Welcome back' : 'Create your convention pass'}
             </h2>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-ink-muted">
               {mode === 'login'
                 ? 'Sign in with your email and password to open your Event Hubs.'
                 : 'Your Display Name appears on event leaderboards and the meetup board.'}
@@ -251,7 +243,7 @@ export const AuthPage: React.FC = () => {
             {error && (
               <div
                 role="alert"
-                className="mt-4 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-xs font-medium text-rose-200"
+                className="mt-4 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs font-medium text-ink"
               >
                 {error}
               </div>
@@ -262,7 +254,7 @@ export const AuthPage: React.FC = () => {
                 <div>
                   <label
                     htmlFor="auth-username"
-                    className="mb-1.5 block text-xs font-semibold text-slate-300"
+                    className="mb-1.5 block text-xs font-semibold text-ink-muted"
                   >
                     Display Name
                   </label>
@@ -275,7 +267,7 @@ export const AuthPage: React.FC = () => {
                       if (error) setError(null);
                     }}
                     placeholder="e.g. AkiraCosplay"
-                    className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    className="tm-input min-h-[44px] w-full px-3.5 py-2.5 text-sm"
                   />
                 </div>
               )}
@@ -283,7 +275,7 @@ export const AuthPage: React.FC = () => {
               <div>
                 <label
                   htmlFor="auth-email"
-                  className="mb-1.5 block text-xs font-semibold text-slate-300"
+                  className="mb-1.5 block text-xs font-semibold text-ink-muted"
                 >
                   Email Address
                 </label>
@@ -296,14 +288,14 @@ export const AuthPage: React.FC = () => {
                     if (error) setError(null);
                   }}
                   placeholder="you@example.com"
-                  className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                  className="tm-input min-h-[44px] w-full px-3.5 py-2.5 text-sm"
                 />
               </div>
 
               <div>
                 <label
                   htmlFor="auth-password"
-                  className="mb-1.5 block text-xs font-semibold text-slate-300"
+                  className="mb-1.5 block text-xs font-semibold text-ink-muted"
                 >
                   Password
                 </label>
@@ -317,12 +309,12 @@ export const AuthPage: React.FC = () => {
                       if (error) setError(null);
                     }}
                     placeholder="Minimum 6 characters"
-                    className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2.5 pr-11 text-sm text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                    className="tm-input min-h-[44px] w-full px-3.5 py-2.5 pr-11 text-sm"
                   />
                   <button
                     type="button"
                     onClick={() => setShowPassword((p) => !p)}
-                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:text-slate-200"
+                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-ink-dim hover:text-ink"
                     aria-label={showPassword ? 'Hide password' : 'Show password'}
                   >
                     {showPassword ? (
@@ -335,8 +327,8 @@ export const AuthPage: React.FC = () => {
               </div>
 
               {mode === 'register' && (
-                <div className="flex items-center gap-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-                  <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                <div className="flex items-center gap-2 rounded-xl border border-line bg-raised px-3 py-2 text-xs text-ink-muted">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-ink-muted" />
                   <span>
                     Starts as an <strong>Attendee Pass</strong>. Unlock a booth anytime with a booth
                     ticket code.
@@ -347,7 +339,7 @@ export const AuthPage: React.FC = () => {
               <button
                 type="submit"
                 disabled={submitting}
-                className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-500 disabled:opacity-60"
+                className="tm-btn-primary min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
               >
                 <span>
                   {submitting
@@ -361,15 +353,15 @@ export const AuthPage: React.FC = () => {
             </form>
 
             <div className="my-5 flex items-center gap-3">
-              <div className="h-px flex-1 bg-slate-800" />
-              <span className="text-[11px] font-medium text-slate-500">Or</span>
-              <div className="h-px flex-1 bg-slate-800" />
+              <div className="h-px flex-1 bg-line" />
+              <span className="text-[11px] font-medium text-ink-dim">Or</span>
+              <div className="h-px flex-1 bg-line" />
             </div>
 
             <button
               type="button"
               onClick={() => void handleGoogleLogin()}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-slate-700 bg-slate-950 px-4 py-2.5 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+              className="tm-btn-ghost min-h-[44px] w-full gap-2 px-4 py-2.5 text-xs"
             >
               <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
                 <path

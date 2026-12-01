@@ -40,28 +40,28 @@ const BUYER_TROPHY_BADGES: BadgeDefinition[] = [
     title: 'Completionist',
     description: 'Collected every participating booth stamp in an event album.',
     icon: Trophy,
-    accentClass: 'from-amber-500/25 to-yellow-500/10 border-amber-400/50 text-amber-300',
+    accentClass: 'border-gold/50 bg-gold/[0.08] text-gold',
   },
   {
     id: 'Speedrunner Streak',
     title: 'Speedrunner Streak',
     description: 'Visited 3 distinct booths within 60 minutes to trigger 1.25x.',
     icon: Flame,
-    accentClass: 'from-orange-500/25 to-rose-500/10 border-orange-400/50 text-orange-300',
+    accentClass: 'border-gold/50 bg-gold/[0.08] text-gold',
   },
   {
     id: 'Bounty Hunter',
     title: 'Bounty Hunter',
     description: 'Purchased from a Gold Cold-Booth or Secret Hourly Bounty booth.',
     icon: Zap,
-    accentClass: 'from-emerald-500/25 to-teal-500/10 border-emerald-400/50 text-emerald-300',
+    accentClass: 'border-gold/50 bg-gold/[0.08] text-gold',
   },
   {
     id: 'Patron Whale',
     title: 'Event Patron',
     description: 'Spent Rp 1.000.000+ supporting creators at convention booths.',
     icon: Crown,
-    accentClass: 'from-indigo-500/25 to-violet-500/10 border-indigo-400/50 text-indigo-300',
+    accentClass: 'border-brand/50 bg-brand/[0.08] text-brand-hover',
   },
 ];
 
@@ -219,55 +219,55 @@ export const GlobalProfilePage: React.FC = () => {
   // Lifetime Merchant Stats (merchant accounts only); shown first in Booth view.
   const merchantFirst = activeViewMode === 'merchant';
   const merchantStatsSection = isMerchant(currentUser) ? (
-        <section className="space-y-4 rounded-2xl border border-emerald-500/30 bg-emerald-950/15 p-6">
+        <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Store className="h-5 w-5 text-emerald-400" />
-              <h2 className="text-lg font-bold text-white">
+              <Store className="h-5 w-5 text-ink-muted" />
+              <h2 className="text-lg font-semibold text-ink">
                 Lifetime Merchant Stats
               </h2>
             </div>
-            <span className="text-xs font-medium text-emerald-300">
+            <span className="text-xs font-medium text-ink-muted">
               {userTenants[0]?.brand_name ?? currentUser.username}
             </span>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-3">
-            <div className="rounded-xl border border-emerald-500/25 bg-slate-950/70 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
+            <div className="rounded-xl border border-line bg-surface p-4">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                <TrendingUp className="h-3.5 w-3.5 text-ink-dim" />
                 <span>Cumulative Real Sales</span>
               </div>
-              <p className="mt-2 text-2xl font-extrabold text-emerald-300">
+              <p className="mt-2 text-2xl font-semibold tabular-nums text-money">
                 {formatIdr(profileStats.lifetimeMerchantSalesIdr)}
               </p>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs tabular-nums text-ink-dim">
                 Exact unmultiplied IDR revenue across all events
               </p>
             </div>
 
-            <div className="rounded-xl border border-emerald-500/25 bg-slate-950/70 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                <Package className="h-3.5 w-3.5 text-sky-400" />
+            <div className="rounded-xl border border-line bg-surface p-4">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                <Package className="h-3.5 w-3.5 text-ink-dim" />
                 <span>Total Orders Fulfilled</span>
               </div>
-              <p className="mt-2 text-2xl font-extrabold text-white">
+              <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
                 {profileStats.totalMerchantOrders}
               </p>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs tabular-nums text-ink-dim">
                 {profileStats.totalBoothStampsIssued} unique rally stamps issued
               </p>
             </div>
 
-            <div className="rounded-xl border border-emerald-500/25 bg-slate-950/70 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+            <div className="rounded-xl border border-line bg-surface p-4">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+                <Sparkles className="h-3.5 w-3.5 text-ink-dim" />
                 <span>Lifetime Average Order Value</span>
               </div>
-              <p className="mt-2 text-2xl font-extrabold text-amber-300">
+              <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
                 {formatIdr(profileStats.merchantAvgOrderIdr)}
               </p>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs tabular-nums text-ink-dim">
                 Across {userBooths.length} booth event(s)
               </p>
             </div>
@@ -275,15 +275,15 @@ export const GlobalProfilePage: React.FC = () => {
 
           {profileStats.merchantBadges.length > 0 && (
             <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="text-xs font-semibold text-slate-400">
+              <span className="text-xs font-semibold text-ink-muted">
                 Merchant Milestones:
               </span>
               {profileStats.merchantBadges.map((mBadge) => (
                 <span
                   key={mBadge}
-                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-200"
+                  className="inline-flex items-center gap-1 rounded-full border border-line bg-raised px-3 py-1 text-xs font-semibold text-ink"
                 >
-                  <CheckCircle2 className="h-3 w-3" />
+                  <CheckCircle2 className="h-3 w-3 text-money" />
                   {mBadge}
                 </span>
               ))}
@@ -295,34 +295,34 @@ export const GlobalProfilePage: React.FC = () => {
   return (
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-8">
       {/* Identity Header */}
-      <section className="rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-900 via-slate-900 to-indigo-950/50 p-6 shadow-xl">
+      <section className="rounded-2xl border border-line bg-surface p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-indigo-500 to-emerald-500 text-2xl font-extrabold text-white shadow-lg">
+            <div className="flex h-16 w-16 items-center justify-center rounded-2xl border border-line-strong bg-raised text-2xl font-semibold text-ink">
               {currentUser.username.slice(0, 1).toUpperCase()}
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
-                <h1 className="text-2xl font-bold text-white">
+                <h1 className="text-2xl font-semibold text-ink">
                   {currentUser.username}
                 </h1>
-                <span className="text-xs font-medium text-indigo-300">
+                <span className="text-xs font-medium text-ink-muted">
                   &middot; Attendee
                 </span>
                 {isMerchant(currentUser) && (
-                  <span className="text-xs font-medium text-emerald-300">
+                  <span className="text-xs font-medium text-ink-muted">
                     &middot; Booth Creator
                   </span>
                 )}
                 {isOrganizer(currentUser) && (
-                  <span className="text-xs font-medium text-amber-300">
+                  <span className="text-xs font-medium text-ink-muted">
                     &middot; Organizer
                   </span>
                 )}
               </div>
-              <p className="mt-0.5 text-sm text-slate-400">{currentUser.email}</p>
+              <p className="mt-0.5 text-sm text-ink-dim">{currentUser.email}</p>
               {userTenants.length > 0 && (
-                <p className="mt-1 text-xs font-medium text-emerald-300">
+                <p className="mt-1 text-xs font-medium text-ink-muted">
                   Booth Brand{userTenants.length > 1 ? 's' : ''}:{' '}
                   {userTenants.map((t) => t.brand_name).join(', ')}
                 </p>
@@ -335,7 +335,7 @@ export const GlobalProfilePage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setMerchantModalOpen(true)}
-                className="inline-flex min-h-[40px] items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white transition hover:bg-emerald-500"
+                className="tm-btn-primary min-h-[40px] gap-2 px-4 py-2 text-xs"
               >
                 <Store className="h-4 w-4" />
                 Unlock a Booth
@@ -343,7 +343,7 @@ export const GlobalProfilePage: React.FC = () => {
             )}
             <Link
               to="/events"
-              className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-100 transition hover:bg-slate-700"
+              className="tm-btn-ghost min-h-[40px] gap-2 px-4 py-2 text-xs"
             >
               <Calendar className="h-4 w-4" />
               Browse Events
@@ -359,50 +359,50 @@ export const GlobalProfilePage: React.FC = () => {
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <ShoppingBag className="h-5 w-5 text-indigo-400" />
-            <h2 className="text-lg font-bold text-white">Lifetime Attendee Stats</h2>
+            <ShoppingBag className="h-5 w-5 text-ink-muted" />
+            <h2 className="text-lg font-semibold text-ink">Lifetime Attendee Stats</h2>
           </div>
-          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-300">
-            <Lock className="h-3.5 w-3.5 text-emerald-400" />
+          <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted">
+            <Lock className="h-3.5 w-3.5 text-ink-dim" />
             Personal Spend Summary &middot; Private
           </span>
         </div>
 
         {/* Same card anatomy as Lifetime Merchant Stats: icon + ALL-CAPS label */}
         <div className="grid gap-4 sm:grid-cols-3">
-          <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              <Wallet className="h-3.5 w-3.5 text-indigo-400" />
+          <div className="rounded-xl border border-line bg-surface p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+              <Wallet className="h-3.5 w-3.5 text-ink-dim" />
               <span>Total Spent (Private)</span>
             </div>
-            <p className="mt-2 text-2xl font-extrabold text-white tabular-nums">
+            <p className="mt-2 text-2xl font-semibold text-ink tabular-nums">
               {formatIdr(profileStats.lifetimeActualSpentIdr)}
             </p>
-            <p className="mt-1 text-xs text-slate-400">Across all attended events</p>
+            <p className="mt-1 text-xs tabular-nums text-ink-dim">Across all attended events</p>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              <CalendarCheck className="h-3.5 w-3.5 text-sky-400" />
+          <div className="rounded-xl border border-line bg-surface p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+              <CalendarCheck className="h-3.5 w-3.5 text-ink-dim" />
               <span>Events Attended</span>
             </div>
-            <p className="mt-2 text-2xl font-extrabold text-indigo-300 tabular-nums">
+            <p className="mt-2 text-2xl font-semibold text-ink tabular-nums">
               {profileStats.eventsAttendedCount}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs tabular-nums text-ink-dim">
               Verified via Event Ticket Code check-in
             </p>
           </div>
 
-          <div className="rounded-xl border border-slate-800 bg-slate-900/80 p-4">
-            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-              <Stamp className="h-3.5 w-3.5 text-emerald-400" />
+          <div className="rounded-xl border border-line bg-surface p-4">
+            <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-ink-muted">
+              <Stamp className="h-3.5 w-3.5 text-ink-dim" />
               <span>Unique Booths Stamped</span>
             </div>
-            <p className="mt-2 text-2xl font-extrabold text-emerald-300 tabular-nums">
+            <p className="mt-2 text-2xl font-semibold text-ink tabular-nums">
               {profileStats.uniqueBoothsStampedCount}
             </p>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs tabular-nums text-ink-dim">
               Distinct creator booths stamped lifetime
             </p>
           </div>
@@ -412,8 +412,8 @@ export const GlobalProfilePage: React.FC = () => {
       {/* Earned Badges Trophy Case */}
       <section className="space-y-4">
         <div className="flex items-center gap-2">
-          <Award className="h-5 w-5 text-amber-400" />
-          <h2 className="text-lg font-bold text-white">Earned Badges Trophy Case</h2>
+          <Award className="h-5 w-5 text-ink-muted" />
+          <h2 className="text-lg font-semibold text-ink">Earned Badges Trophy Case</h2>
         </div>
 
         <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -426,26 +426,26 @@ export const GlobalProfilePage: React.FC = () => {
                 key={badge.id}
                 className={`rounded-2xl border p-4 transition ${
                   unlocked
-                    ? `bg-gradient-to-br ${badge.accentClass}`
-                    : 'border-slate-800 bg-slate-900/40 opacity-60'
+                    ? badge.accentClass
+                    : 'border-line bg-surface text-ink-dim opacity-60'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-slate-950/60">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-canvas/60">
                     <Icon className="h-5 w-5" />
                   </div>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                       unlocked
-                        ? 'bg-emerald-500/20 text-emerald-200'
-                        : 'bg-slate-800 text-slate-400'
+                        ? 'bg-canvas/60 text-ink'
+                        : 'bg-raised text-ink-dim'
                     }`}
                   >
                     {unlocked ? 'Unlocked' : 'Locked'}
                   </span>
                 </div>
-                <h3 className="mt-3 text-sm font-bold text-white">{badge.title}</h3>
-                <p className="mt-1 text-xs text-slate-300">{badge.description}</p>
+                <h3 className="mt-3 text-sm font-semibold text-ink">{badge.title}</h3>
+                <p className="mt-1 text-xs text-ink-muted">{badge.description}</p>
               </div>
             );
           })}
@@ -459,30 +459,30 @@ export const GlobalProfilePage: React.FC = () => {
       <section className="space-y-4">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <QrCode className="h-5 w-5 text-indigo-400" />
-            <h2 className="text-lg font-bold text-white">
+            <QrCode className="h-5 w-5 text-ink-muted" />
+            <h2 className="text-lg font-semibold text-ink">
               Event History &amp; Stamp Albums
             </h2>
           </div>
           <Link
             to="/events"
-            className="text-xs font-semibold text-indigo-400 hover:text-indigo-300"
+            className="text-xs font-semibold text-brand-hover hover:text-ink"
           >
             Join another event &rarr;
           </Link>
         </div>
 
         {profileStats.eventAlbums.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-slate-800 bg-slate-900/40 p-8 text-center">
-            <p className="text-sm font-medium text-slate-300">
+          <div className="rounded-2xl border border-dashed border-line p-8 text-center">
+            <p className="text-sm font-medium text-ink">
               You haven&apos;t joined any events yet.
             </p>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs tabular-nums text-ink-dim">
               Head to Events and enter your Event Ticket Code to unlock Stamp #1!
             </p>
             <Link
               to="/events"
-              className="mt-4 inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-500"
+              className="tm-btn-primary mt-4 gap-2 px-4 py-2 text-xs"
             >
               Open Event Directory
             </Link>
@@ -502,49 +502,49 @@ export const GlobalProfilePage: React.FC = () => {
                 return (
                   <div
                     key={event.id}
-                    className="rounded-2xl border border-slate-800 bg-slate-900/80 p-5"
+                    className="rounded-2xl border border-line bg-surface p-5"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div>
                         <span
-                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
+                          className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider ${
                             event.status === 'active'
-                              ? 'bg-emerald-500/20 text-emerald-300'
-                              : 'bg-slate-800 text-slate-300'
+                              ? 'bg-money/10 text-money'
+                              : 'bg-raised text-ink-muted'
                           }`}
                         >
                           {event.status === 'active' ? 'Live Active' : 'Archived'}
                         </span>
-                        <h3 className="mt-1.5 text-base font-bold text-white">
+                        <h3 className="mt-1.5 text-base font-semibold text-ink">
                           {event.name}
                         </h3>
                       </div>
 
                       <Link
                         to={`/event/${event.id}`}
-                        className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                        className="tm-btn-secondary rounded-lg px-3 py-1.5 text-xs"
                       >
                         Open Hub
                       </Link>
                     </div>
 
                     {participant && (
-                      <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3 text-xs">
+                      <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-line bg-recess p-3 text-xs tabular-nums">
                         <div>
-                          <span className="text-slate-400">Total Spent</span>
-                          <p className="font-mono font-bold text-white tabular-nums">
+                          <span className="text-ink-dim">Total Spent</span>
+                          <p className="font-semibold text-ink">
                             {formatIdr(participant.actual_spent_idr)}
                           </p>
                         </div>
                         <div>
-                          <span className="text-slate-400">Leaderboard Score</span>
-                          <p className="font-mono font-bold text-amber-300 tabular-nums">
+                          <span className="text-ink-dim">Leaderboard Score</span>
+                          <p className="font-semibold text-ink">
                             {formatIdr(participant.leaderboard_idr)}
                           </p>
                         </div>
                         <div>
-                          <span className="text-slate-400">Stamps</span>
-                          <p className="font-bold text-emerald-300">
+                          <span className="text-ink-dim">Stamps</span>
+                          <p className="font-semibold text-ink">
                             {stamps.length} / {totalAlbumSlots}
                           </p>
                         </div>
@@ -552,9 +552,9 @@ export const GlobalProfilePage: React.FC = () => {
                     )}
 
                     {myBooth && (
-                      <div className="mt-2 rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200">
-                        Booth <strong>{myBooth.booth_number}</strong> &middot; {myBooth.brand_name} &mdash;
-                        Real Sales: <strong>{formatIdr(myBooth.event_sales_idr)}</strong>
+                      <div className="mt-2 rounded-xl border border-line bg-raised px-3 py-2 text-xs text-ink-muted">
+                        Booth <strong className="font-semibold text-ink">{myBooth.booth_number}</strong> &middot; {myBooth.brand_name} &mdash;
+                        Real Sales: <strong className="font-semibold tabular-nums text-ink">{formatIdr(myBooth.event_sales_idr)}</strong>
                       </div>
                     )}
 
@@ -564,8 +564,8 @@ export const GlobalProfilePage: React.FC = () => {
                         <div
                           className={`flex h-12 w-12 flex-col items-center justify-center rounded-xl border text-[10px] font-bold ${
                             checkInUnlocked
-                              ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-200'
-                              : 'border-slate-800 bg-slate-950 text-slate-600'
+                              ? 'border-brand/50 bg-brand/15 text-ink'
+                              : 'border-line bg-canvas text-ink-dim'
                           }`}
                           title="Stamp #1: Event Check-In"
                         >
@@ -580,8 +580,8 @@ export const GlobalProfilePage: React.FC = () => {
                               key={booth.id}
                               className={`flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border transition ${
                                 hasStamp
-                                  ? 'border-emerald-400/60 bg-slate-900 shadow-sm'
-                                  : 'border-slate-800 bg-slate-950/60 opacity-40 grayscale'
+                                  ? 'border-line-strong bg-surface'
+                                  : 'border-line bg-canvas opacity-40 grayscale'
                               }`}
                               title={`${booth.booth_number} ${booth.brand_name}${hasStamp ? ' (Stamped)' : ' (Locked)'}`}
                             >
@@ -592,7 +592,7 @@ export const GlobalProfilePage: React.FC = () => {
                                   className="h-full w-full object-cover"
                                 />
                               ) : (
-                                <span className="text-[10px] font-bold text-slate-300">
+                                <span className="text-[10px] font-semibold text-ink-muted">
                                   {booth.booth_number}
                                 </span>
                               )}
