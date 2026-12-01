@@ -192,13 +192,16 @@ export const EventHubPage: React.FC = () => {
     );
   }
 
+  // The POS needs every pixel of height on laptops: compact header on lg+.
+  const isPosView = activeTab === 'merchant_pos' && activeViewMode === 'merchant';
+
   return (
     <div className="pb-10">
       {/* Compact Event Header */}
       <section className="border-b border-slate-800/80 bg-gradient-to-b from-slate-900 to-slate-950">
-        <div className="mx-auto max-w-7xl px-4 py-3.5 sm:py-4">
+        <div className={`mx-auto max-w-7xl px-4 py-3.5 sm:py-4 ${isPosView ? 'lg:py-1.5' : ''}`}>
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0 flex-1">
+            <div className={`min-w-0 flex-1 ${isPosView ? 'lg:flex lg:items-center lg:gap-4' : ''}`}>
               <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                 <Link
                   to="/events"
@@ -230,7 +233,7 @@ export const EventHubPage: React.FC = () => {
                 </span>
               </div>
 
-              <h1 className="mt-1 truncate text-lg font-extrabold tracking-tight text-white sm:text-2xl">
+              <h1 className={`mt-1 truncate text-lg font-extrabold tracking-tight text-white sm:text-2xl ${isPosView ? 'lg:order-first lg:mt-0 lg:text-lg' : ''}`}>
                 {event.name}
               </h1>
             </div>
@@ -249,7 +252,7 @@ export const EventHubPage: React.FC = () => {
               )}
 
               {booth && activeViewMode === 'merchant' && (
-                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-right">
+                <div className={`rounded-xl border border-emerald-500/30 bg-emerald-500/10 px-3 py-1.5 text-right ${isPosView ? 'lg:flex lg:items-center lg:gap-2 lg:py-1' : ''}`}>
                   <p className="text-[10px] font-semibold text-emerald-300">
                     Booth {booth.booth_number}
                   </p>
@@ -381,7 +384,7 @@ export const EventHubPage: React.FC = () => {
       </div>
 
       {/* Active Workspace Tab Panels */}
-      <div className="mx-auto max-w-7xl px-4 pt-5">
+      <div className={`mx-auto max-w-7xl px-4 ${isPosView ? 'pt-5 lg:pt-2' : 'pt-5'}`}>
         {activeTab === 'buyer_dashboard' && activeViewMode === 'buyer' && (
           <BuyerDashboardPanel
             event={event}

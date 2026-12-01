@@ -64,7 +64,8 @@ const BUYER_TROPHY_BADGES: BadgeDefinition[] = [
 
 export const GlobalProfilePage: React.FC = () => {
   // userTenants = the user's global brands; userBooths = their per-event booths
-  const { currentUser, dataset, userParticipants, userTenants, userBooths } = useApp();
+  const { currentUser, activeViewMode, dataset, userParticipants, userTenants, userBooths } =
+    useApp();
   const [merchantModalOpen, setMerchantModalOpen] = useState(false);
 
   const profileStats = useMemo(() => {
@@ -212,6 +213,82 @@ export const GlobalProfilePage: React.FC = () => {
 
   if (!currentUser) return null;
 
+  // Lifetime Merchant Stats (merchant accounts only); shown first in Booth view.
+  const merchantFirst = activeViewMode === 'merchant';
+  const merchantStatsSection = isMerchant(currentUser) ? (
+        <section className="space-y-4 rounded-2xl border border-emerald-500/30 bg-emerald-950/15 p-6">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Store className="h-5 w-5 text-emerald-400" />
+              <h2 className="text-lg font-bold text-white">
+                Lifetime Merchant Stats
+              </h2>
+            </div>
+            <span className="text-xs font-medium text-emerald-300">
+              {userTenants[0]?.brand_name ?? currentUser.username}
+            </span>
+          </div>
+
+          <div className="grid gap-4 sm:grid-cols-3">
+            <div className="rounded-xl border border-emerald-500/25 bg-slate-950/70 p-4">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
+                <span>Cumulative Real Sales</span>
+              </div>
+              <p className="mt-2 text-2xl font-extrabold text-emerald-300">
+                {formatIdr(profileStats.lifetimeMerchantSalesIdr)}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                Exact unmultiplied IDR revenue across all events
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-emerald-500/25 bg-slate-950/70 p-4">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <Package className="h-3.5 w-3.5 text-sky-400" />
+                <span>Total Orders Fulfilled</span>
+              </div>
+              <p className="mt-2 text-2xl font-extrabold text-white">
+                {profileStats.totalMerchantOrders}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                {profileStats.totalBoothStampsIssued} unique rally stamps issued
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-emerald-500/25 bg-slate-950/70 p-4">
+              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+                <span>Lifetime Average Order Value</span>
+              </div>
+              <p className="mt-2 text-2xl font-extrabold text-amber-300">
+                {formatIdr(profileStats.merchantAvgOrderIdr)}
+              </p>
+              <p className="mt-1 text-xs text-slate-400">
+                Across {userBooths.length} booth event(s)
+              </p>
+            </div>
+          </div>
+
+          {profileStats.merchantBadges.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <span className="text-xs font-semibold text-slate-400">
+                Merchant Milestones:
+              </span>
+              {profileStats.merchantBadges.map((mBadge) => (
+                <span
+                  key={mBadge}
+                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-200"
+                >
+                  <CheckCircle2 className="h-3 w-3" />
+                  {mBadge}
+                </span>
+              ))}
+            </div>
+          )}
+        </section>
+  ) : null;
+
   return (
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-8">
       {/* Identity Header */}
@@ -271,6 +348,9 @@ export const GlobalProfilePage: React.FC = () => {
           </div>
         </div>
       </section>
+
+      {/* Booth view: merchant numbers first */}
+      {merchantFirst && merchantStatsSection}
 
       {/* Lifetime Buyer Stats (Private Financial Truth) */}
       <section className="space-y-4">
@@ -368,79 +448,7 @@ export const GlobalProfilePage: React.FC = () => {
       </section>
 
       {/* Lifetime Merchant Stats (Visible for Merchant Accounts) */}
-      {isMerchant(currentUser) && (
-        <section className="space-y-4 rounded-2xl border border-emerald-500/30 bg-emerald-950/15 p-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <Store className="h-5 w-5 text-emerald-400" />
-              <h2 className="text-lg font-bold text-white">
-                Lifetime Merchant Stats
-              </h2>
-            </div>
-            <span className="text-xs font-medium text-emerald-300">
-              {userTenants[0]?.brand_name ?? currentUser.username}
-            </span>
-          </div>
-
-          <div className="grid gap-4 sm:grid-cols-3">
-            <div className="rounded-xl border border-emerald-500/25 bg-slate-950/70 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                <TrendingUp className="h-3.5 w-3.5 text-emerald-400" />
-                <span>Cumulative Real Sales</span>
-              </div>
-              <p className="mt-2 text-2xl font-extrabold text-emerald-300">
-                {formatIdr(profileStats.lifetimeMerchantSalesIdr)}
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                Exact unmultiplied IDR revenue across all events
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-emerald-500/25 bg-slate-950/70 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                <Package className="h-3.5 w-3.5 text-sky-400" />
-                <span>Total Orders Fulfilled</span>
-              </div>
-              <p className="mt-2 text-2xl font-extrabold text-white">
-                {profileStats.totalMerchantOrders}
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                {profileStats.totalBoothStampsIssued} unique rally stamps issued
-              </p>
-            </div>
-
-            <div className="rounded-xl border border-emerald-500/25 bg-slate-950/70 p-4">
-              <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
-                <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-                <span>Lifetime Average Order Value</span>
-              </div>
-              <p className="mt-2 text-2xl font-extrabold text-amber-300">
-                {formatIdr(profileStats.merchantAvgOrderIdr)}
-              </p>
-              <p className="mt-1 text-xs text-slate-400">
-                Across {userBooths.length} booth event(s)
-              </p>
-            </div>
-          </div>
-
-          {profileStats.merchantBadges.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <span className="text-xs font-semibold text-slate-400">
-                Merchant Milestones:
-              </span>
-              {profileStats.merchantBadges.map((mBadge) => (
-                <span
-                  key={mBadge}
-                  className="inline-flex items-center gap-1 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-200"
-                >
-                  <CheckCircle2 className="h-3 w-3" />
-                  {mBadge}
-                </span>
-              ))}
-            </div>
-          )}
-        </section>
-      )}
+      {!merchantFirst && merchantStatsSection}
 
       {/* Historical Stamp Albums (Archived & Active Events) */}
       <section className="space-y-4">

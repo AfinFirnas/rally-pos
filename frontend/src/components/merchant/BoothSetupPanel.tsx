@@ -16,6 +16,7 @@ import { soundFeedback } from '../../lib/soundFeedback';
 import { apiClient } from '../../services/apiClient';
 import { upsertById } from '../../lib/booths';
 import { IdrInput } from '../IdrInput';
+import { QrisImageSettings } from './QrisImageSettings';
 import type { ClientDataset, Event, EventBooth, TenantItem } from '../../types/types';
 
 interface BoothSetupPanelProps {
@@ -423,6 +424,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
             <span>{savingProfile ? 'Saving...' : 'Save Booth Settings'}</span>
           </button>
         </form>
+
+        <QrisImageSettings tenantId={brandId} />
       </section>
 
       {/* Right: Quick-Tap Merchandise Items CRUD */}

@@ -35,7 +35,6 @@ import {
   countTotalBuyers,
   extractEventQrCode,
   formatIdr,
-  parseIdrInput,
   validateAntiFraudAndCooldown,
 } from '../../lib/ledgerEngine';
 import {
@@ -48,6 +47,7 @@ import {
   cartTotalIdr,
   cashPresets,
   changeLineQuantity,
+  checkoutConfirmationStep,
   computeChange,
   describeFlagReasons,
   HIGH_VALUE_CONFIRM_IDR,
@@ -60,6 +60,7 @@ import { EVENT_TIME_ZONE_LABEL, formatEventClock } from '../../lib/boothAnalytic
 import { upsertById } from '../../lib/booths';
 import { TransactionItemsList } from '../TransactionItemsList';
 import { IdrInput } from '../IdrInput';
+import { loadQrisImage } from '../../lib/qrisImage';
 import { generateClientTxId, offlineQueue } from '../../lib/offlineQueue';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { apiClient } from '../../services/apiClient';
@@ -82,6 +83,12 @@ interface MerchantPosTerminalProps {
 }
 
 type WorkspaceTab = 'catalog' | 'keypad';
+
+type CashSelection =
+  | { kind: 'none' }
+  | { kind: 'exact' }
+  | { kind: 'preset'; amountIdr: number }
+  | { kind: 'other'; amountIdr: number };
 
 const KEYPAD_QUICK_ADDS = [10_000, 25_000, 50_000, 100_000] as const;
 const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '000', '0'] as const;
@@ -152,10 +159,19 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const cartTotal = useMemo(() => cartTotalIdr(cart), [cart]);
   const cartItemCount = useMemo(() => cart.reduce((sum, l) => sum + l.quantity, 0), [cart]);
 
-  // Tender helper (UI only)
+  // Tender helper (UI only). "Uang Pas" follows the total; a round-up preset
+  // is dropped when the total changes (the presets themselves change).
   const [tenderMethod, setTenderMethod] = useState<TenderMethod>('qris');
-  const [cashTenderedIdr, setCashTenderedIdr] = useState<number | null>(null);
-  const [cashOtherRaw, setCashOtherRaw] = useState('');
+  const [cashSelection, setCashSelection] = useState<CashSelection>({ kind: 'none' });
+  useEffect(() => {
+    setCashSelection((prev) => (prev.kind === 'preset' ? { kind: 'none' } : prev));
+  }, [cartTotal]);
+  const cashTenderedIdr =
+    cashSelection.kind === 'none'
+      ? null
+      : cashSelection.kind === 'exact'
+        ? cartTotal
+        : cashSelection.amountIdr;
   const cashChange = useMemo(
     () => (cashTenderedIdr === null ? null : computeChange(cartTotal, cashTenderedIdr)),
     [cartTotal, cashTenderedIdr]
@@ -182,7 +198,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const [borderFlash, setBorderFlash] = useState<'emerald' | 'crimson' | null>(null);
   const [soundMuted, setSoundMuted] = useState<boolean>(() => soundFeedback.getMuted());
   const [checkoutBusy, setCheckoutBusy] = useState(false);
-  const [confirmHighValueOpen, setConfirmHighValueOpen] = useState(false);
+  // Confirmation step before a charge is committed (QRIS always, cash >= Rp 2 jt).
+  const [confirmStep, setConfirmStep] = useState<'qris' | 'high_value' | null>(null);
   const [lastReceiptBanner, setLastReceiptBanner] = useState<{
     type: 'success' | 'error' | 'offline';
     title: string;
@@ -212,6 +229,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const [voidPinInput, setVoidPinInput] = useState('');
   const [voidError, setVoidError] = useState<string | null>(null);
   const [voidBusy, setVoidBusy] = useState(false);
+
+  const qrisImageUrl = useMemo(
+    () => (confirmStep === 'qris' ? loadQrisImage(booth.tenant_id) : null),
+    [confirmStep, booth.tenant_id]
+  );
 
   const terminalRef = useRef<HTMLDivElement>(null);
   const terminalHeight = useViewportFillHeight(terminalRef, MIN_TERMINAL_HEIGHT_PX);
@@ -368,8 +390,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const clearCart = () => {
     void soundFeedback.playTapTick();
     setCart([]);
-    setCashTenderedIdr(null);
-    setCashOtherRaw('');
+    setCashSelection({ kind: 'none' });
   };
 
   // Handle Buyer Selection via QR Scan or Manual Lookup
@@ -525,7 +546,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
 
   // Complete Dual-IDR Checkout (Online RPC / Demo Engine + IndexedDB Offline Queue)
   const handleCompleteCheckout = useCallback(async () => {
-    setConfirmHighValueOpen(false);
+    setConfirmStep(null);
     if (!selectedParticipant || cartTotal <= 0 || checkoutBusy) return;
 
     // The receipt is exactly the cart: line subtotals always equal the charge.
@@ -690,8 +711,9 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       setCart([]);
       setKeypadDraftIdr(0);
       setSelectedParticipantId(null);
-      setCashTenderedIdr(null);
-      setCashOtherRaw('');
+      // Next sale starts clean: default tender, no cash amount picked.
+      setTenderMethod('qris');
+      setCashSelection({ kind: 'none' });
     }
 
     async function applyLocalTransactionState(
@@ -807,15 +829,19 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     onDatasetChange,
   ]);
 
-  /** Charge button / Enter: large amounts need an explicit confirmation first. */
+  /**
+   * Charge button / Enter. QRIS waits in "Awaiting QRIS Payment" until the
+   * cashier confirms it landed; cash is 1-click unless it is a high-value sale.
+   */
   const requestCheckout = useCallback(() => {
     if (!canCharge) return;
-    if (requiresHighValueConfirmation(cartTotal)) {
-      setConfirmHighValueOpen(true);
+    const step = checkoutConfirmationStep(tenderMethod, cartTotal);
+    if (step) {
+      setConfirmStep(step);
       return;
     }
     void handleCompleteCheckout();
-  }, [canCharge, cartTotal, handleCompleteCheckout]);
+  }, [canCharge, tenderMethod, cartTotal, handleCompleteCheckout]);
 
   // Physical keyboard: digits / Backspace / Esc edit the keypad draft only.
   // Enter adds a pending draft to the cart, otherwise it starts the charge.
@@ -830,7 +856,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       ) {
         return;
       }
-      if (voidTargetTx || hiddenBountyAlert || confirmHighValueOpen) return;
+      if (voidTargetTx || hiddenBountyAlert || confirmStep) return;
 
       if (/^[0-9]$/.test(e.key)) {
         e.preventDefault();
@@ -865,7 +891,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     canCharge,
     voidTargetTx,
     hiddenBountyAlert,
-    confirmHighValueOpen,
+    confirmStep,
   ]);
 
   // Organizer-PIN-Protected Transaction Void
@@ -959,7 +985,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       )}
 
       {/* POS Header Status Strip */}
-      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/90 px-4 py-2.5">
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/90 px-4 py-2.5 lg:mb-2 lg:rounded-xl lg:px-3 lg:py-1">
         <div className="flex flex-wrap items-center gap-2.5">
           <span className="rounded-lg bg-emerald-500/20 px-2.5 py-1 font-mono text-xs font-bold text-emerald-300">
             {booth.booth_number}
@@ -999,7 +1025,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           <button
             type="button"
             onClick={toggleSoundMute}
-            className="rounded-xl border border-slate-700 bg-slate-800 p-2 text-slate-300 hover:text-white"
+            className="rounded-xl border border-slate-700 bg-slate-800 p-2 text-slate-300 hover:text-white lg:p-1.5"
             title={soundMuted ? 'Unmute POS Chimes' : 'Mute POS Chimes'}
             aria-label={soundMuted ? 'Unmute POS Chimes' : 'Mute POS Chimes'}
           >
@@ -1012,10 +1038,10 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       <div
         ref={terminalRef}
         style={terminalHeight ? { height: terminalHeight } : undefined}
-        className="grid gap-4 lg:grid-cols-12"
+        className="grid gap-4 lg:grid-cols-12 lg:gap-3"
       >
         {/* LEFT: Catalog | Keypad workspace */}
-        <section className="flex min-h-0 flex-col rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-xl lg:col-span-7">
+        <section className="flex min-h-0 flex-col rounded-2xl border border-slate-800 bg-slate-900/90 p-3 shadow-xl lg:col-span-7">
           <div
             role="tablist"
             aria-label="POS input mode"
@@ -1026,7 +1052,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               role="tab"
               aria-selected={workspaceTab === 'catalog'}
               onClick={() => setWorkspaceTab('catalog')}
-              className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+              className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
                 workspaceTab === 'catalog'
                   ? 'bg-emerald-600 text-white shadow'
                   : 'text-slate-400 hover:text-white'
@@ -1040,7 +1066,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               role="tab"
               aria-selected={workspaceTab === 'keypad'}
               onClick={() => setWorkspaceTab('keypad')}
-              className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+              className={`flex min-h-[36px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
                 workspaceTab === 'keypad'
                   ? 'bg-indigo-600 text-white shadow'
                   : 'text-slate-400 hover:text-white'
@@ -1056,9 +1082,9 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             </button>
           </div>
 
-          <div className="mt-3 min-h-0 flex-1 overflow-y-auto pr-1">
-            {workspaceTab === 'catalog' ? (
-              activeCatalogItems.length === 0 ? (
+          {workspaceTab === 'catalog' ? (
+            <div className="mt-2 min-h-0 flex-1 overflow-y-auto pr-1">
+              {activeCatalogItems.length === 0 ? (
                 <div className="flex h-full min-h-[160px] flex-col items-center justify-center rounded-xl border border-dashed border-slate-800 p-6 text-center text-xs text-slate-400">
                   <p>No active menu items yet.</p>
                   <p className="mt-1">
@@ -1082,7 +1108,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         key={item.id}
                         type="button"
                         onClick={() => tapCatalogItem(item)}
-                        className={`relative flex min-h-[68px] flex-col items-start justify-between rounded-xl border p-2.5 text-left transition active:scale-95 ${
+                        className={`relative flex min-h-[64px] flex-col items-start justify-between rounded-xl border p-2.5 text-left transition active:scale-95 ${
                           inCart > 0
                             ? 'border-emerald-500/60 bg-emerald-500/10'
                             : 'border-slate-800 bg-slate-950/80 hover:border-emerald-500/50 hover:bg-slate-800'
@@ -1103,236 +1129,219 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                     );
                   })}
                 </div>
-              )
-            ) : (
-              <div className="flex flex-col gap-3">
-                <div className="rounded-xl border border-slate-800 bg-slate-950 px-4 py-3">
-                  <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                    <span>Custom Amount (draft)</span>
-                    <button
-                      type="button"
-                      onClick={clearKeypadDraft}
-                      disabled={keypadDraftIdr === 0}
-                      className="rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold normal-case tracking-normal text-slate-300 hover:bg-slate-700 disabled:opacity-40"
-                    >
-                      Clear (Esc)
-                    </button>
-                  </div>
-                  <p className="mt-1 font-mono text-3xl font-extrabold tracking-tight text-white">
-                    {formatIdr(keypadDraftIdr)}
-                  </p>
-                  <p className="mt-1 text-[11px] text-slate-500">
-                    Typed amounts join the cart as their own line and never change items
-                    already in it.
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-4 gap-2">
-                  {KEYPAD_QUICK_ADDS.map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => addQuickAmountToDraft(val)}
-                      className="rounded-xl border border-indigo-500/30 bg-indigo-500/10 py-2 text-[11px] font-bold text-indigo-200 transition hover:bg-indigo-500/20 active:scale-95"
-                    >
-                      +{formatIdr(val)}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="grid grid-cols-3 gap-2">
-                  {KEYPAD_KEYS.map((key) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => appendDigit(key)}
-                      className="rounded-xl border border-slate-800 bg-slate-950 py-3 font-mono text-lg font-bold text-white transition hover:bg-slate-800 active:scale-95"
-                    >
-                      {key}
-                    </button>
-                  ))}
+              )}
+            </div>
+          ) : (
+            // Keypad fills the column: the digit grid stretches to the space left,
+            // so nothing inside it needs to scroll on a laptop screen.
+            <div className="mt-2 flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
+              <div className="sticky top-0 z-10 shrink-0 rounded-xl border border-slate-800 bg-slate-950 px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span
+                    className="text-[11px] font-semibold uppercase tracking-wider text-slate-400"
+                    title="Typed amounts join the cart as their own line and never change items already in it."
+                  >
+                    Custom Amount (draft)
+                  </span>
                   <button
                     type="button"
-                    onClick={backspaceDigit}
-                    className="flex items-center justify-center rounded-xl border border-slate-800 bg-slate-950 py-3 text-slate-300 transition hover:bg-slate-800 active:scale-95"
-                    aria-label="Backspace digit"
+                    onClick={clearKeypadDraft}
+                    disabled={keypadDraftIdr === 0}
+                    className="rounded-md border border-slate-700 bg-slate-800 px-2 py-0.5 text-[11px] font-semibold text-slate-300 hover:bg-slate-700 disabled:opacity-40"
                   >
-                    <Delete className="h-5 w-5" />
+                    Clear (Esc)
                   </button>
                 </div>
+                <p className="font-mono text-2xl font-extrabold leading-tight tracking-tight text-white">
+                  {formatIdr(keypadDraftIdr)}
+                </p>
+              </div>
 
+              <div className="grid shrink-0 grid-cols-4 gap-1.5">
+                {KEYPAD_QUICK_ADDS.map((val) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => addQuickAmountToDraft(val)}
+                    className="rounded-lg border border-indigo-500/30 bg-indigo-500/10 py-1.5 text-[11px] font-bold text-indigo-200 transition hover:bg-indigo-500/20 active:scale-95"
+                  >
+                    +{formatIdr(val)}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid min-h-[168px] flex-1 grid-cols-3 grid-rows-4 gap-1.5">
+                {KEYPAD_KEYS.map((key) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => appendDigit(key)}
+                    className="flex min-h-[38px] items-center justify-center rounded-xl border border-slate-800 bg-slate-950 font-mono text-lg font-bold text-white transition hover:bg-slate-800 active:scale-95"
+                  >
+                    {key}
+                  </button>
+                ))}
                 <button
                   type="button"
-                  onClick={commitKeypadDraft}
-                  disabled={keypadDraftIdr <= 0}
-                  className="flex min-h-[48px] items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+                  onClick={backspaceDigit}
+                  className="flex min-h-[38px] items-center justify-center rounded-xl border border-slate-800 bg-slate-950 text-slate-300 transition hover:bg-slate-800 active:scale-95"
+                  aria-label="Backspace digit"
                 >
-                  <Plus className="h-4 w-4" />
-                  Add Custom {keypadDraftIdr > 0 ? formatIdr(keypadDraftIdr) : ''} (Enter)
+                  <Delete className="h-5 w-5" />
                 </button>
               </div>
-            )}
-          </div>
+
+              <button
+                type="button"
+                onClick={commitKeypadDraft}
+                disabled={keypadDraftIdr <= 0}
+                className="flex min-h-[42px] shrink-0 items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 text-sm font-bold text-white transition hover:bg-indigo-500 disabled:cursor-not-allowed disabled:opacity-40"
+              >
+                <Plus className="h-4 w-4" />
+                Add Custom {keypadDraftIdr > 0 ? formatIdr(keypadDraftIdr) : ''} (Enter)
+              </button>
+            </div>
+          )}
         </section>
 
         {/* RIGHT: Buyer, Cart Receipt, Tender & Charge */}
-        <section className="flex min-h-0 flex-col gap-3 lg:col-span-5 lg:overflow-y-auto lg:pr-1">
-          {/* Buyer QR Scanner & Manual Lookup */}
-          <div className="shrink-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-xl">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
-                <QrCode className="h-4 w-4 text-emerald-400" />
-                <h2 className="text-sm font-bold text-white">Buyer</h2>
-              </div>
+        <section className="flex min-h-0 flex-col gap-2.5 lg:col-span-5 lg:overflow-y-auto lg:pr-1">
+          {/* Buyer: one compact row (search or selected buyer) + Scan QR */}
+          <div className="shrink-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-2.5 shadow-xl">
+            <div className="flex items-center gap-2">
+              {selectedParticipant ? (
+                <div className="min-w-0 flex-1 rounded-xl border border-slate-800 bg-slate-950/80 px-2.5 py-1">
+                  <p className="truncate text-sm font-bold text-white">
+                    <QrCode className="mr-1 inline h-3.5 w-3.5 text-emerald-400" />
+                    {selectedParticipantUsername}{' '}
+                    <span className="font-mono text-xs text-indigo-300">
+                      ({selectedParticipant.qr_code})
+                    </span>
+                  </p>
+                  {selectedBuyerGuardrail?.cooldownBlocked ? (
+                    <p className="flex items-center gap-1 text-[11px] font-semibold text-rose-300">
+                      <Clock className="h-3 w-3" />
+                      Same-booth cooldown{' '}
+                      <span className="font-mono">
+                        {formatSecondsMmSs(selectedBuyerGuardrail.remainingCooldownSeconds)}
+                      </span>
+                    </p>
+                  ) : (
+                    <p className="flex flex-wrap items-center gap-1 text-[11px] text-emerald-300">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Ready
+                      {anomalyLabels.length > 0 && (
+                        <span
+                          className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 font-semibold text-amber-200"
+                          title={selectedBuyerGuardrail?.flagDescription ?? undefined}
+                        >
+                          <AlertTriangle className="h-3 w-3" />
+                          Will flag: {anomalyLabels.join(' · ')}
+                        </span>
+                      )}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="relative min-w-0 flex-1">
+                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                  <input
+                    type="text"
+                    value={manualQuery}
+                    onChange={(e) => {
+                      setManualQuery(e.target.value);
+                      setLookupError(null);
+                    }}
+                    aria-label="Find buyer"
+                    placeholder="Buyer: username or EV-XXXXXX..."
+                    className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                  />
+                  {/* Results overlay the cart instead of pushing it down */}
+                  {searchCandidates.length > 0 && (
+                    <div className="absolute left-0 right-0 top-full z-20 mt-1 divide-y divide-slate-800 rounded-xl border border-slate-700 bg-slate-950 shadow-2xl">
+                      {searchCandidates.map((cand: EventParticipant) => (
+                        <button
+                          key={cand.id}
+                          type="button"
+                          onClick={() => void selectBuyerByCodeOrId(cand.qr_code)}
+                          className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-slate-800"
+                        >
+                          <span className="font-semibold text-white">
+                            {userNameMap.get(cand.user_id) ?? 'Attendee'}
+                          </span>
+                          <span className="font-mono font-bold text-indigo-300">
+                            {cand.qr_code}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
-              <div className="flex items-center gap-2">
-                {scannerActive && (
-                  <button
-                    type="button"
-                    disabled={!torchSupported}
-                    onClick={() => void handleToggleTorch()}
-                    className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition ${
-                      torchOn
-                        ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                        : 'border-slate-700 bg-slate-800 text-slate-300 disabled:opacity-40'
-                    }`}
-                    title={
-                      torchSupported
-                        ? 'Toggle Flashlight / Torch'
-                        : 'Flashlight unavailable on this camera'
-                    }
-                  >
-                    <Flashlight className="h-3.5 w-3.5" />
-                    <span>{torchOn ? 'Torch On' : 'Torch'}</span>
-                  </button>
-                )}
-
+              {scannerActive && (
                 <button
                   type="button"
-                  onClick={() =>
-                    scannerActive ? void stopCameraScanner() : void startCameraScanner()
-                  }
-                  className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold text-white transition ${
-                    scannerActive
-                      ? 'bg-rose-600 hover:bg-rose-500'
-                      : 'bg-indigo-600 hover:bg-indigo-500'
+                  disabled={!torchSupported}
+                  onClick={() => void handleToggleTorch()}
+                  className={`inline-flex shrink-0 items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold transition ${
+                    torchOn
+                      ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                      : 'border-slate-700 bg-slate-800 text-slate-300 disabled:opacity-40'
                   }`}
+                  title={torchSupported ? 'Toggle Flashlight / Torch' : 'Flashlight unavailable on this camera'}
+                  aria-label="Toggle flashlight"
                 >
-                  {scannerActive ? (
-                    <>
-                      <CameraOff className="h-3.5 w-3.5" />
-                      Stop Camera
-                    </>
-                  ) : (
-                    <>
-                      <Camera className="h-3.5 w-3.5" />
-                      Scan QR
-                    </>
-                  )}
+                  <Flashlight className="h-3.5 w-3.5" />
                 </button>
-              </div>
+              )}
+              <button
+                type="button"
+                onClick={() => (scannerActive ? void stopCameraScanner() : void startCameraScanner())}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold text-white transition ${
+                  scannerActive ? 'bg-rose-600 hover:bg-rose-500' : 'bg-indigo-600 hover:bg-indigo-500'
+                }`}
+              >
+                {scannerActive ? (
+                  <>
+                    <CameraOff className="h-3.5 w-3.5" />
+                    Stop
+                  </>
+                ) : (
+                  <>
+                    <Camera className="h-3.5 w-3.5" />
+                    Scan QR
+                  </>
+                )}
+              </button>
+              {selectedParticipant && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedParticipantId(null)}
+                  className="shrink-0 rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                  aria-label="Clear selected buyer"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
             </div>
 
+            {lookupError && <p className="mt-1 text-xs font-medium text-rose-300">{lookupError}</p>}
             {cameraError && (
               <div className="mt-2 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs text-rose-200">
                 {cameraError}
               </div>
             )}
-
             {/* Live Camera Preview Mount */}
             {scannerActive && (
               <div className="mt-2 overflow-hidden rounded-xl border border-indigo-500/40 bg-black">
                 <div id={scannerMountId} className="w-full" />
               </div>
             )}
-
-            {selectedParticipant ? (
-              <div className="mt-2 rounded-xl border border-slate-800 bg-slate-950/80 px-3 py-2">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="min-w-0 truncate text-sm font-bold text-white">
-                    {selectedParticipantUsername}{' '}
-                    <span className="ml-1 font-mono text-xs text-indigo-300">
-                      ({selectedParticipant.qr_code})
-                    </span>
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => setSelectedParticipantId(null)}
-                    className="rounded-lg p-1 text-slate-400 hover:bg-slate-800 hover:text-white"
-                    aria-label="Clear selected buyer"
-                  >
-                    <X className="h-4 w-4" />
-                  </button>
-                </div>
-
-                {selectedBuyerGuardrail?.cooldownBlocked ? (
-                  <div className="mt-1.5 flex items-center justify-between rounded-lg border border-rose-500/40 bg-rose-500/15 px-2.5 py-1.5 text-xs text-rose-200">
-                    <div className="flex items-center gap-2 font-semibold">
-                      <Clock className="h-4 w-4 text-rose-400" />
-                      <span>Same-Booth 3-Min Cooldown</span>
-                    </div>
-                    <span className="font-mono text-sm font-extrabold text-rose-300">
-                      {formatSecondsMmSs(selectedBuyerGuardrail.remainingCooldownSeconds)}
-                    </span>
-                  </div>
-                ) : (
-                  <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] text-emerald-300">
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                    <span>Ready for checkout</span>
-                    {anomalyLabels.length > 0 && (
-                      <span
-                        className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-2 py-0.5 font-semibold text-amber-200"
-                        title={selectedBuyerGuardrail?.flagDescription ?? undefined}
-                      >
-                        <AlertTriangle className="h-3 w-3" />
-                        Will flag: {anomalyLabels.join(' · ')}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </div>
-            ) : (
-              <div className="relative mt-2">
-                <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-                <input
-                  type="text"
-                  value={manualQuery}
-                  onChange={(e) => {
-                    setManualQuery(e.target.value);
-                    setLookupError(null);
-                  }}
-                  placeholder="Search username or EV-XXXXXX..."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
-                />
-                {/* Results overlay the cart instead of pushing it down */}
-                {searchCandidates.length > 0 && (
-                  <div className="absolute left-0 right-0 top-full z-20 mt-1 divide-y divide-slate-800 rounded-xl border border-slate-700 bg-slate-950 shadow-2xl">
-                    {searchCandidates.map((cand: EventParticipant) => (
-                      <button
-                        key={cand.id}
-                        type="button"
-                        onClick={() => void selectBuyerByCodeOrId(cand.qr_code)}
-                        className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-slate-800"
-                      >
-                        <span className="font-semibold text-white">
-                          {userNameMap.get(cand.user_id) ?? 'Attendee'}
-                        </span>
-                        <span className="font-mono font-bold text-indigo-300">
-                          {cand.qr_code}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-                {lookupError && (
-                  <p className="mt-1 text-xs font-medium text-rose-300">{lookupError}</p>
-                )}
-              </div>
-            )}
           </div>
 
-          {/* Cart Receipt: lines scroll inside, totals stay put */}
-          <div className="flex min-h-[220px] flex-1 flex-col rounded-2xl border border-slate-800 bg-slate-900/90 p-4 shadow-xl lg:min-h-[180px]">
+          {/* Cart Receipt: gets the remaining height (>= ~4 lines), lines scroll inside */}
+          <div className="flex min-h-[260px] flex-1 flex-col rounded-2xl border border-slate-800 bg-slate-900/90 p-3 shadow-xl">
             <div className="flex shrink-0 items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 text-sm font-bold text-white">
                 <ShoppingCart className="h-4 w-4 text-emerald-400" />
@@ -1351,7 +1360,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               </button>
             </div>
 
-            <ul aria-label="Cart lines" className="mt-2 min-h-0 flex-1 space-y-1.5 overflow-y-auto pr-1">
+            <ul aria-label="Cart lines" className="mt-2 min-h-0 flex-1 space-y-1 overflow-y-auto pr-1">
               {cart.length === 0 ? (
                 <li className="flex h-full min-h-[80px] items-center justify-center rounded-xl border border-dashed border-slate-800 text-center text-xs text-slate-500">
                   Tap catalog items or add a custom amount.
@@ -1362,11 +1371,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   return (
                     <li
                       key={key}
-                      className="flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-950/70 px-2.5 py-1.5 text-xs"
+                      className="flex items-center gap-2 rounded-lg border border-slate-800 bg-slate-950/70 px-2 py-1 text-xs"
                     >
                       <div className="min-w-0 flex-1">
-                        <p className="truncate font-semibold text-white">{line.item_name}</p>
-                        <p className="font-mono text-[10px] text-slate-400">
+                        <p className="truncate font-semibold leading-tight text-white">{line.item_name}</p>
+                        <p className="font-mono text-[10px] leading-tight text-slate-400">
                           {formatIdr(line.unit_price_idr)}
                         </p>
                       </div>
@@ -1400,41 +1409,35 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               )}
             </ul>
 
-            <div className="mt-2 shrink-0 border-t border-slate-800 pt-2">
-              <div className="flex items-baseline justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Total
-                </span>
-                <span className="font-mono text-2xl font-extrabold text-white">
-                  {formatIdr(cartTotal)}
-                </span>
-              </div>
-              <p className="mt-0.5 text-right text-[11px]">
-                {cartTotal === 0 ? (
-                  <span className="text-slate-500">&nbsp;</span>
-                ) : cartTotal >= event.min_stamp_spend_idr ? (
-                  <span className="inline-flex items-center gap-1 font-semibold text-emerald-300">
+            <div className="mt-2 flex shrink-0 items-end justify-between gap-2 border-t border-slate-800 pt-2">
+              <div className="text-[11px]">
+                <p className="font-semibold uppercase tracking-wider text-slate-400">Total</p>
+                {cartTotal === 0 ? null : cartTotal >= event.min_stamp_spend_idr ? (
+                  <p className="inline-flex items-center gap-1 font-semibold text-emerald-300">
                     <CheckCircle2 className="h-3 w-3" />
-                    Qualifies for Booth Stamp
-                  </span>
+                    Booth stamp
+                  </p>
                 ) : (
-                  <span className="text-slate-400">
-                    Add {formatIdr(event.min_stamp_spend_idr - cartTotal)} more for a booth stamp
-                  </span>
+                  <p className="text-slate-400">
+                    +{formatIdr(event.min_stamp_spend_idr - cartTotal)} for a stamp
+                  </p>
                 )}
-              </p>
+              </div>
+              <span className="font-mono text-2xl font-extrabold text-white">
+                {formatIdr(cartTotal)}
+              </span>
             </div>
           </div>
 
-          {/* Tender helper (QRIS | Cash) */}
-          <div className="shrink-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-3 shadow-xl">
+          {/* Tender: QRIS | Cash, kembalian beside the toggle, bills in one row */}
+          <div className="shrink-0 rounded-2xl border border-slate-800 bg-slate-900/90 p-2 shadow-xl">
             <div className="flex items-center gap-2">
-              <div className="grid flex-1 grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
+              <div className="grid w-44 shrink-0 grid-cols-2 gap-1 rounded-xl border border-slate-800 bg-slate-950 p-1">
                 <button
                   type="button"
                   aria-pressed={tenderMethod === 'qris'}
                   onClick={() => setTenderMethod('qris')}
-                  className={`flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                  className={`flex min-h-[30px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
                     tenderMethod === 'qris' ? 'bg-sky-600 text-white' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -1445,7 +1448,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   type="button"
                   aria-pressed={tenderMethod === 'cash'}
                   onClick={() => setTenderMethod('cash')}
-                  className={`flex min-h-[34px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
+                  className={`flex min-h-[30px] items-center justify-center gap-1.5 rounded-lg text-xs font-bold transition ${
                     tenderMethod === 'cash' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
                   }`}
                 >
@@ -1453,64 +1456,70 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   Cash
                 </button>
               </div>
+              <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg bg-slate-950/70 px-2.5 py-1.5 text-xs">
+                {tenderMethod === 'qris' ? (
+                  <span className="truncate text-slate-400">Buyer scans QRIS, you confirm payment.</span>
+                ) : cashChange === null || cartTotal === 0 ? (
+                  <span className="truncate text-slate-500">Pick cash received</span>
+                ) : cashChange.shortIdr > 0 ? (
+                  <>
+                    <span className="font-semibold text-rose-300">Kurang</span>
+                    <span className="font-mono font-extrabold text-rose-300">
+                      {formatIdr(cashChange.shortIdr)}
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span className="font-semibold text-amber-200">Kembalian</span>
+                    <span className="font-mono text-sm font-extrabold text-amber-300">
+                      {formatIdr(cashChange.changeIdr)}
+                    </span>
+                  </>
+                )}
+              </div>
             </div>
 
-            {tenderMethod === 'cash' && (
-              <div className="mt-2 space-y-2">
-                <div className="grid grid-cols-4 gap-1.5">
-                  {cashPresets(cartTotal).map((preset) => {
-                    const active = cashTenderedIdr === preset.amountIdr && !cashOtherRaw;
-                    const tooSmall = preset.amountIdr < cartTotal;
-                    return (
-                      <button
-                        key={preset.label}
-                        type="button"
-                        disabled={cartTotal === 0 || tooSmall}
-                        onClick={() => {
-                          setCashOtherRaw('');
-                          setCashTenderedIdr(preset.amountIdr);
-                        }}
-                        className={`rounded-lg border px-1.5 py-1.5 text-[11px] font-bold transition disabled:opacity-35 ${
-                          active
-                            ? 'border-amber-400 bg-amber-500/20 text-amber-200'
-                            : 'border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800'
-                        }`}
-                      >
-                        {preset.label}
-                      </button>
-                    );
-                  })}
-                  <IdrInput
-                    aria-label="Other cash amount"
-                    placeholder="Other"
-                    value={cashOtherRaw ? parseIdrInput(cashOtherRaw) : null}
-                    onValueChange={(v) => {
-                      setCashOtherRaw(v && v > 0 ? String(v) : '');
-                      setCashTenderedIdr(v && v > 0 ? v : null);
-                    }}
-                    className="bg-slate-950"
-                    inputClassName="py-1.5 text-[11px]"
-                  />
-                </div>
-                <div className="flex items-center justify-between rounded-lg bg-slate-950/70 px-3 py-1.5 text-xs">
-                  {cashChange === null || cartTotal === 0 ? (
-                    <span className="text-slate-500">Pick the cash received to see kembalian.</span>
-                  ) : cashChange.shortIdr > 0 ? (
-                    <>
-                      <span className="font-semibold text-rose-300">Kurang (short)</span>
-                      <span className="font-mono font-extrabold text-rose-300">
-                        {formatIdr(cashChange.shortIdr)}
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <span className="font-semibold text-amber-200">Kembalian (change)</span>
-                      <span className="font-mono text-base font-extrabold text-amber-300">
-                        {formatIdr(cashChange.changeIdr)}
-                      </span>
-                    </>
-                  )}
-                </div>
+            {tenderMethod === 'cash' && cartTotal > 0 && (
+              <div className="mt-1.5 grid grid-cols-5 gap-1.5">
+                {cashPresets(cartTotal).map((preset, index) => {
+                  const active =
+                    index === 0
+                      ? cashSelection.kind === 'exact'
+                      : cashSelection.kind === 'preset' &&
+                        cashSelection.amountIdr === preset.amountIdr;
+                  return (
+                    <button
+                      key={preset.label}
+                      type="button"
+                      onClick={() =>
+                        setCashSelection(
+                          index === 0
+                            ? { kind: 'exact' }
+                            : { kind: 'preset', amountIdr: preset.amountIdr }
+                        )
+                      }
+                      className={`truncate rounded-lg border px-1 py-1.5 text-[11px] font-bold transition ${
+                        active
+                          ? 'border-amber-400 bg-amber-500/20 text-amber-200'
+                          : 'border-slate-700 bg-slate-950 text-slate-200 hover:bg-slate-800'
+                      }`}
+                    >
+                      {preset.label}
+                    </button>
+                  );
+                })}
+                <IdrInput
+                  aria-label="Other cash amount"
+                  placeholder="Other cash..."
+                  value={cashSelection.kind === 'other' ? cashSelection.amountIdr : null}
+                  onValueChange={(v) =>
+                    setCashSelection(v && v > 0 ? { kind: 'other', amountIdr: v } : { kind: 'none' })
+                  }
+                  className={`col-span-1 bg-slate-950 ${
+                    cashSelection.kind === 'other' ? 'border-amber-400' : ''
+                  }`}
+                  inputClassName="py-1.5 text-[11px]"
+                />
               </div>
             )}
           </div>
@@ -1520,7 +1529,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             type="button"
             disabled={!canCharge}
             onClick={requestCheckout}
-            className="sticky bottom-0 z-10 flex min-h-[52px] w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-indigo-600 px-4 py-3 text-sm font-extrabold text-white shadow-lg shadow-emerald-500/20 transition hover:from-emerald-500 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
+            className="sticky bottom-0 z-10 flex min-h-[48px] w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-emerald-600 to-indigo-600 px-4 py-2.5 text-sm font-extrabold text-white shadow-lg shadow-emerald-500/20 transition hover:from-emerald-500 hover:to-indigo-500 disabled:cursor-not-allowed disabled:opacity-45"
           >
             {checkoutBusy
               ? 'Processing...'
@@ -1646,26 +1655,69 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         </div>
       </div>
 
-      {/* High-Value Charge Confirmation */}
-      {confirmHighValueOpen && selectedParticipant && (
+      {/* Charge confirmation: "Awaiting QRIS Payment" or cash high-value check */}
+      {confirmStep && selectedParticipant && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/85 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
-          aria-labelledby="high-value-confirm-title"
+          aria-labelledby="charge-confirm-title"
         >
-          <div className="w-full max-w-sm rounded-2xl border border-amber-400/50 bg-slate-900 p-6 shadow-2xl">
-            <div className="flex items-center gap-2 text-amber-300">
-              <AlertTriangle className="h-5 w-5" />
-              <h3 id="high-value-confirm-title" className="text-base font-bold text-white">
-                Confirm Large Charge
+          <div
+            className={`w-full max-w-sm rounded-2xl border bg-slate-900 p-5 shadow-2xl ${
+              confirmStep === 'qris' ? 'border-sky-400/50' : 'border-amber-400/50'
+            }`}
+          >
+            <div
+              className={`flex items-center gap-2 ${
+                confirmStep === 'qris' ? 'text-sky-300' : 'text-amber-300'
+              }`}
+            >
+              {confirmStep === 'qris' ? (
+                <Smartphone className="h-5 w-5" />
+              ) : (
+                <AlertTriangle className="h-5 w-5" />
+              )}
+              <h3 id="charge-confirm-title" className="text-base font-bold text-white">
+                {confirmStep === 'qris' ? 'Awaiting QRIS Payment' : 'Confirm Large Charge'}
               </h3>
             </div>
-            <p className="mt-2 text-xs text-slate-300">
-              This sale is at or above {formatIdr(HIGH_VALUE_CONFIRM_IDR)}. Check the cart with{' '}
-              <strong>{selectedParticipantUsername}</strong> before charging.
+            <p className="mt-1.5 text-xs text-slate-300">
+              {confirmStep === 'qris' ? (
+                <>
+                  Ask <strong>{selectedParticipantUsername}</strong> to scan and pay the exact
+                  amount. Confirm only after the payment shows as received.
+                </>
+              ) : (
+                <>
+                  This sale is at or above {formatIdr(HIGH_VALUE_CONFIRM_IDR)}. Check the cart with{' '}
+                  <strong>{selectedParticipantUsername}</strong> before charging.
+                </>
+              )}
             </p>
-            <ul className="mt-3 max-h-48 space-y-0.5 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 text-[11px] text-slate-300">
+
+            <p
+              className={`mt-3 text-center font-mono text-3xl font-extrabold ${
+                confirmStep === 'qris' ? 'text-sky-200' : 'text-amber-300'
+              }`}
+            >
+              {formatIdr(cartTotal)}
+            </p>
+
+            {confirmStep === 'qris' &&
+              (qrisImageUrl ? (
+                <img
+                  src={qrisImageUrl}
+                  alt={`${booth.brand_name} QRIS code`}
+                  className="mx-auto mt-3 max-h-56 rounded-xl bg-white p-2"
+                />
+              ) : (
+                <p className="mt-2 text-center text-[11px] text-slate-500">
+                  Show your QRIS standee. Add a QRIS image in Booth Setup to display it here.
+                </p>
+              ))}
+
+            <ul className="mt-3 max-h-36 space-y-0.5 overflow-y-auto rounded-xl border border-slate-800 bg-slate-950/60 p-2.5 text-[11px] text-slate-300">
               {cart.map((line) => (
                 <li key={cartLineKey(line)} className="flex items-baseline justify-between gap-3">
                   <span className="min-w-0 truncate">
@@ -1677,39 +1729,46 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 </li>
               ))}
             </ul>
-            <p className="mt-3 flex items-baseline justify-between text-sm">
-              <span className="font-semibold text-slate-300">Total</span>
-              <span className="font-mono text-2xl font-extrabold text-amber-300">
-                {formatIdr(cartTotal)}
-              </span>
-            </p>
+
+            {confirmStep === 'qris' && requiresHighValueConfirmation(cartTotal) && (
+              <p className="mt-2 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200">
+                Large sale (≥ {formatIdr(HIGH_VALUE_CONFIRM_IDR)}): double-check the amount received.
+              </p>
+            )}
             {anomalyLabels.length > 0 && (
               <p className="mt-2 rounded-lg bg-amber-500/15 px-2.5 py-1.5 text-[11px] font-semibold text-amber-200">
                 Will be flagged for organizer review: {anomalyLabels.join(' · ')}
               </p>
             )}
-            <div className="mt-4 flex items-center justify-end gap-2">
+
+            <div className="mt-4 flex flex-wrap items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setConfirmHighValueOpen(false)}
+                onClick={() => {
+                  if (confirmStep === 'qris') setTenderMethod('cash');
+                  setConfirmStep(null);
+                }}
                 className="rounded-xl border border-slate-700 px-3.5 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800"
               >
-                Back to Cart
+                {confirmStep === 'qris' ? 'Cancel / Switch to Cash' : 'Back to Cart'}
               </button>
               <button
                 type="button"
                 autoFocus
                 disabled={checkoutBusy}
                 onClick={() => void handleCompleteCheckout()}
-                className="rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-amber-400 disabled:opacity-60"
+                className={`rounded-xl px-4 py-2 text-xs font-bold disabled:opacity-60 ${
+                  confirmStep === 'qris'
+                    ? 'bg-sky-500 text-slate-950 hover:bg-sky-400'
+                    : 'bg-amber-500 text-slate-950 hover:bg-amber-400'
+                }`}
               >
-                Charge {formatIdr(cartTotal)}
+                {confirmStep === 'qris' ? 'Confirm QRIS Paid' : `Charge ${formatIdr(cartTotal)}`}
               </button>
             </div>
           </div>
         </div>
       )}
-
 
       {/* Hourly Hidden Bounty Celebratory Alert Modal */}
       {hiddenBountyAlert && (

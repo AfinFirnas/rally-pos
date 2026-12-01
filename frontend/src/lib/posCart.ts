@@ -138,12 +138,42 @@ export interface CashPreset {
   amountIdr: number;
 }
 
-export function cashPresets(totalIdr: number): CashPreset[] {
+/** Rupiah note sizes a buyer typically rounds up to. */
+const ROUND_UP_STEPS_IDR = [5_000, 10_000, 20_000, 50_000, 100_000] as const;
+
+/**
+ * "Uang Pas" plus the next three sensible round-up amounts above the total,
+ * e.g. Rp 275.000 -> Uang Pas, Rp 280.000, Rp 300.000, Rp 350.000.
+ */
+export function cashPresets(totalIdr: number, count = 3): CashPreset[] {
+  if (!Number.isSafeInteger(totalIdr) || totalIdr <= 0) return [];
+  const ceilTo = (step: number) => Math.ceil(totalIdr / step) * step;
+  const candidates = new Set<number>();
+  for (const step of ROUND_UP_STEPS_IDR) candidates.add(ceilTo(step));
+  // One more note on top, for buyers paying with a bigger bill.
+  candidates.add(ceilTo(50_000) + 50_000);
+  candidates.add(ceilTo(100_000) + 100_000);
+  const roundUps = [...candidates]
+    .filter((amount) => amount > totalIdr)
+    .sort((a, b) => a - b)
+    .slice(0, count);
   return [
     { label: 'Uang Pas', amountIdr: totalIdr },
-    { label: formatIdr(50_000), amountIdr: 50_000 },
-    { label: formatIdr(100_000), amountIdr: 100_000 },
+    ...roundUps.map((amountIdr) => ({ label: formatIdr(amountIdr), amountIdr })),
   ];
+}
+
+/**
+ * Which confirmation step a charge needs before it is committed:
+ * QRIS always waits for the cashier to see the payment land; cash only for
+ * high-value sales (>= HIGH_VALUE_CONFIRM_IDR).
+ */
+export function checkoutConfirmationStep(
+  tender: TenderMethod,
+  totalIdr: number
+): 'qris' | 'high_value' | null {
+  if (tender === 'qris') return 'qris';
+  return requiresHighValueConfirmation(totalIdr) ? 'high_value' : null;
 }
 
 /** Kembalian (change) for cash tendered; shortIdr > 0 when the cash is not enough. */

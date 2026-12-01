@@ -10,6 +10,7 @@ import {
   cartLineKey,
   cartTotalIdr,
   changeLineQuantity,
+  checkoutConfirmationStep,
   computeChange,
   cashPresets,
   describeFlagReasons,
@@ -115,10 +116,31 @@ test('cash tender helper computes kembalian and shortfall', () => {
     cashPresets(65_000).map((p) => [p.label, p.amountIdr]),
     [
       ['Uang Pas', 65_000],
-      ['Rp 50.000', 50_000],
+      ['Rp 70.000', 70_000],
+      ['Rp 80.000', 80_000],
       ['Rp 100.000', 100_000],
     ]
   );
+});
+
+test('cash presets round up to real bills above the total', () => {
+  const amounts = (total: number) => cashPresets(total).map((p) => p.amountIdr);
+  assert.deepEqual(amounts(275_000), [275_000, 280_000, 300_000, 350_000]);
+  assert.deepEqual(amounts(15_000), [15_000, 20_000, 50_000, 100_000]);
+  assert.deepEqual(amounts(98_000), [98_000, 100_000, 150_000, 200_000]);
+  assert.deepEqual(amounts(100_000), [100_000, 150_000, 200_000]);
+  assert.deepEqual(cashPresets(0), []);
+  // Never a dead preset: every round-up covers the total.
+  for (const total of [1_000, 37_500, 249_000, 1_999_000]) {
+    assert.ok(cashPresets(total).every((p) => p.amountIdr >= total));
+  }
+});
+
+test('QRIS always waits for payment; cash only confirms high-value sales', () => {
+  assert.equal(checkoutConfirmationStep('qris', 25_000), 'qris');
+  assert.equal(checkoutConfirmationStep('qris', 5_000_000), 'qris');
+  assert.equal(checkoutConfirmationStep('cash', 25_000), null);
+  assert.equal(checkoutConfirmationStep('cash', 2_000_000), 'high_value');
 });
 
 test('anomaly preview names the actual trigger', () => {
@@ -310,4 +332,15 @@ test('Demo Mode excludes organizer-owned booths from bounties', async () => {
     apiClient.activateColdBounty(EVENT_IDS.ACTIVE_COMIFURO, { tenant_event_ids: [hqBooth], multiplier: 1.5 }),
     /No matching booths/
   );
+});
+
+test('QRIS image accepts only https links or inline images', async () => {
+  const { isAcceptableQrisImage, loadQrisImage, saveQrisImage } = await import('./qrisImage');
+  assert.equal(isAcceptableQrisImage('https://example.com/qris.png'), true);
+  assert.equal(isAcceptableQrisImage('data:image/png;base64,iVBORw0KGgo='), true);
+  assert.equal(isAcceptableQrisImage('javascript:alert(1)'), false);
+  assert.equal(isAcceptableQrisImage('data:text/html;base64,PHNjcmlwdD4='), false);
+  // No storage (node / private mode): the POS just shows no image.
+  assert.equal(loadQrisImage('brand-1'), null);
+  assert.equal(saveQrisImage('brand-1', 'https://example.com/q.png'), false);
 });
