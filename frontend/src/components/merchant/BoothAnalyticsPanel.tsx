@@ -65,65 +65,65 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
         </span>
       </div>
 
-      {/* 4 Core KPI Cards */}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <div className="rounded-2xl border border-line bg-surface p-5">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-ink-muted">
+      {/* 4 Core KPI Cards: compact 2x2 below sm */}
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+        <div className="min-w-0 rounded-2xl border border-line bg-surface p-3 sm:p-5">
+          <div className="flex items-start justify-between gap-1.5 text-[11px] font-semibold uppercase leading-tight tracking-wider text-ink-muted sm:items-center sm:text-xs">
             <span>Total Event Sales</span>
-            <TrendingUp className="h-4 w-4 text-ink-dim" />
+            <TrendingUp className="h-4 w-4 shrink-0 text-ink-dim" />
           </div>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-money">
+          <p className="mt-2 whitespace-nowrap text-lg font-semibold tabular-nums text-money sm:text-2xl">
             {formatIdr(analytics.totalSalesIdr)}
           </p>
-          <p className="mt-1 text-xs tabular-nums text-ink-dim">
+          <p className="mt-1 text-[11px] leading-snug tabular-nums text-ink-dim sm:text-xs">
             Exact unmultiplied IDR earned at this booth
           </p>
         </div>
 
-        <div className="rounded-2xl border border-line bg-surface p-5">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-ink-muted">
+        <div className="min-w-0 rounded-2xl border border-line bg-surface p-3 sm:p-5">
+          <div className="flex items-start justify-between gap-1.5 text-[11px] font-semibold uppercase leading-tight tracking-wider text-ink-muted sm:items-center sm:text-xs">
             <span>Total Orders</span>
-            <ShoppingBag className="h-4 w-4 text-ink-dim" />
+            <ShoppingBag className="h-4 w-4 shrink-0 text-ink-dim" />
           </div>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+          <p className="mt-2 whitespace-nowrap text-lg font-semibold tabular-nums text-ink sm:text-2xl">
             {analytics.totalOrders}
           </p>
-          <p className="mt-1 text-xs tabular-nums text-ink-dim">
+          <p className="mt-1 text-[11px] leading-snug tabular-nums text-ink-dim sm:text-xs">
             {analytics.voidedCount > 0
               ? `Completed only · ${analytics.voidedCount} voided excluded`
               : 'No voided orders'}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-line bg-surface p-5">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-ink-muted">
+        <div className="min-w-0 rounded-2xl border border-line bg-surface p-3 sm:p-5">
+          <div className="flex items-start justify-between gap-1.5 text-[11px] font-semibold uppercase leading-tight tracking-wider text-ink-muted sm:items-center sm:text-xs">
             <span>Avg Transaction Size</span>
-            <Award className="h-4 w-4 text-ink-dim" />
+            <Award className="h-4 w-4 shrink-0 text-ink-dim" />
           </div>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+          <p className="mt-2 whitespace-nowrap text-lg font-semibold tabular-nums text-ink sm:text-2xl">
             {formatIdr(analytics.avgOrderIdr)}
           </p>
-          <p className="mt-1 text-xs tabular-nums text-ink-dim">
+          <p className="mt-1 text-[11px] leading-snug tabular-nums text-ink-dim sm:text-xs">
             Across {analytics.totalBuyers} total {analytics.totalBuyers === 1 ? 'visitor' : 'visitors'}
           </p>
         </div>
 
-        <div className="rounded-2xl border border-line bg-surface p-5">
-          <div className="flex items-center justify-between text-xs font-semibold uppercase tracking-wider text-ink-muted">
+        <div className="min-w-0 rounded-2xl border border-line bg-surface p-3 sm:p-5">
+          <div className="flex items-start justify-between gap-1.5 text-[11px] font-semibold uppercase leading-tight tracking-wider text-ink-muted sm:items-center sm:text-xs">
             <span>Repeat-Visitor Rate</span>
-            <Repeat className="h-4 w-4 text-ink-dim" />
+            <Repeat className="h-4 w-4 shrink-0 text-ink-dim" />
           </div>
-          <p className="mt-2 text-2xl font-semibold tabular-nums text-ink">
+          <p className="mt-2 whitespace-nowrap text-lg font-semibold tabular-nums text-ink sm:text-2xl">
             {analytics.repeatBuyerRatePct}%
           </p>
-          <p className="mt-1 text-xs tabular-nums text-ink-dim">
+          <p className="mt-1 text-[11px] leading-snug tabular-nums text-ink-dim sm:text-xs">
             {analytics.repeatBuyers} of {analytics.totalBuyers} visitors returned
           </p>
         </div>
       </div>
 
       {/* Hourly Peak Traffic Recharts Bar Chart */}
-      <div className="rounded-2xl border border-line bg-surface p-6">
+      <div className="rounded-2xl border border-line bg-surface p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <BarChart3 className="h-5 w-5 text-ink-muted" />
@@ -235,8 +235,8 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
         </p>
       </div>
 
-      {/* Top-Selling Items (transaction_items of completed sales) */}
-      <div className="rounded-2xl border border-line bg-surface p-6">
+      {/* Top-Selling Items (transaction_items of completed sales). Orders column is sm+. */}
+      <div className="rounded-2xl border border-line bg-surface p-4 sm:p-6">
         <div className="flex items-center gap-2">
           <Crown className="h-5 w-5 text-ink-muted" />
           <div>
@@ -259,7 +259,7 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                   <th className="py-2 pr-3">#</th>
                   <th className="py-2 pr-3">Item</th>
                   <th className="py-2 pr-3 text-right">Qty Sold</th>
-                  <th className="py-2 pr-3 text-right">Orders</th>
+                  <th className="hidden py-2 pr-3 text-right sm:table-cell">Orders</th>
                   <th className="py-2 pr-3 text-right">Revenue</th>
                   <th className="py-2 text-right">Share</th>
                 </tr>
@@ -269,7 +269,9 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                   <tr key={item.key}>
                     <td className="py-2 pr-3 text-ink-dim">{index + 1}</td>
                     <td className="py-2 pr-3">
-                      <span className="font-semibold text-ink">{item.name}</span>
+                      <span className="break-words font-semibold text-ink">{item.name}</span>
+                      {/* Lets the keypad pill wrap under the name on narrow screens */}
+                      <wbr />
                       {item.isCustom && (
                         <span className="ml-1.5 rounded border border-line bg-raised px-1.5 py-0.5 text-[10px] text-ink-muted">
                           keypad
@@ -279,12 +281,12 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                     <td className="py-2 pr-3 text-right font-semibold text-ink">
                       {item.quantity}
                     </td>
-                    <td className="py-2 pr-3 text-right text-ink-muted">{item.orders}</td>
-                    <td className="py-2 pr-3 text-right font-semibold text-ink">
+                    <td className="hidden py-2 pr-3 text-right text-ink-muted sm:table-cell">{item.orders}</td>
+                    <td className="whitespace-nowrap py-2 pr-3 text-right font-semibold tabular-nums text-ink">
                       {formatIdr(item.revenueIdr)}
                     </td>
                     <td className="py-2 text-right">
-                      <div className="ml-auto flex w-24 items-center justify-end gap-2">
+                      <div className="ml-auto flex w-16 items-center justify-end gap-1.5 sm:w-24 sm:gap-2">
                         <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-recess">
                           <div
                             className="h-full rounded-full bg-brand"

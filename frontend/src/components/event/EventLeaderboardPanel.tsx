@@ -168,7 +168,8 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
   const top3 = standing.top10.slice(0, 3);
   const restTop10 = standing.top10.slice(3);
 
-  // Olympic Podium visual order: #2 (left) | #1 (center, tallest) | #3 (right)
+  // Olympic Podium visual order on sm+: #2 (left) | #1 (center, tallest) | #3 (right).
+  // Below sm it is a 1 + 2 pyramid: #1 full width on top, #2 and #3 side by side.
   const podiumOrder = useMemo(() => {
     const r1 = top3.find((e) => e.rank_position === 1);
     const r2 = top3.find((e) => e.rank_position === 2);
@@ -179,14 +180,14 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
   const getPodiumStyles = (rank: number) => {
     if (rank === 1) {
       return {
-        card: 'order-2 min-h-[168px] sm:min-h-[188px] border-gold/60 bg-gold/[0.07] shadow-[0_0_24px_rgba(245,158,11,0.12)]',
+        card: 'order-1 col-span-2 min-h-[140px] sm:order-2 sm:col-span-1 sm:min-h-[188px] border-gold/60 bg-gold/[0.07] shadow-[0_0_24px_rgba(245,158,11,0.12)]',
         medal: 'bg-gold text-canvas',
         amount: 'text-gold',
       };
     }
     if (rank === 2) {
       return {
-        card: 'order-1 min-h-[144px] sm:min-h-[160px] border-slate-300/40 bg-slate-300/[0.05]',
+        card: 'order-2 min-h-[132px] sm:order-1 sm:min-h-[160px] border-slate-300/40 bg-slate-300/[0.05]',
         medal: 'bg-slate-300 text-canvas',
         amount: 'text-ink',
       };
@@ -263,9 +264,9 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
         </div>
       </div>
 
-      {/* 3-Column Olympic Podium (#2 | #1 | #3) */}
+      {/* Podium: 1 + 2 pyramid below sm, 3-column Olympic podium (#2 | #1 | #3) on sm+ */}
       {podiumOrder.length > 0 && (
-        <div className="grid grid-cols-3 items-end gap-2 sm:gap-4">
+        <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-3 sm:gap-4">
           {podiumOrder.map((entry) => {
             const style = getPodiumStyles(entry.rank_position);
             const displayName = privacyMask
@@ -279,7 +280,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
             return (
               <div
                 key={entry.participant_id}
-                className={`flex flex-col justify-between rounded-2xl border p-2.5 sm:p-4 text-center transition-all duration-500 ${
+                className={`flex min-w-0 flex-col justify-between rounded-2xl border p-3 sm:p-4 text-center transition-all duration-500 ${
                   style.card
                 } ${isYou ? 'ring-2 ring-brand' : ''}`}
               >
@@ -305,7 +306,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
                   />
                   <p
                     className={`mt-1.5 w-full truncate font-semibold text-ink ${
-                      tvMode ? 'text-lg sm:text-xl' : 'text-xs sm:text-base'
+                      tvMode ? 'text-lg sm:text-xl' : 'text-sm sm:text-base'
                     }`}
                   >
                     {displayName}
@@ -317,8 +318,8 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
 
                 <div className="mt-2.5 space-y-1">
                   <p
-                    className={`truncate font-semibold tabular-nums ${style.amount} ${
-                      tvMode ? 'text-lg sm:text-2xl' : 'text-xs sm:text-lg'
+                    className={`truncate whitespace-nowrap font-semibold tabular-nums ${style.amount} ${
+                      tvMode ? 'text-lg sm:text-2xl' : 'text-sm sm:text-lg'
                     }`}
                   >
                     {formatIdr(entry.leaderboard_idr)}
@@ -380,19 +381,19 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span
-                          className={`truncate font-semibold text-ink ${
+                          className={`min-w-0 truncate font-semibold text-ink ${
                             tvMode ? 'text-lg' : 'text-sm'
                           }`}
                         >
                           {displayName}
                         </span>
                         {isYou && (
-                          <span className="text-[11px] font-semibold text-brand-hover">
+                          <span className="shrink-0 text-[11px] font-semibold text-brand-hover">
                             &middot; You
                           </span>
                         )}
                         {hasActiveStreak && (
-                          <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold tabular-nums text-gold">
+                          <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-semibold tabular-nums text-gold">
                             <Flame className="h-3 w-3" />
                             1.25x
                           </span>
@@ -405,7 +406,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
                   </div>
 
                   <span
-                    className={`shrink-0 font-semibold text-ink tabular-nums ${
+                    className={`shrink-0 whitespace-nowrap font-semibold text-ink tabular-nums ${
                       tvMode ? 'text-xl' : 'text-sm sm:text-base'
                     }`}
                   >

@@ -3,6 +3,7 @@ import { Html5Qrcode } from 'html5-qrcode';
 import {
   AlertOctagon,
   AlertTriangle,
+  ArrowDown,
   Award,
   Banknote,
   Camera,
@@ -240,6 +241,25 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const terminalRef = useRef<HTMLDivElement>(null);
   const terminalHeight = useViewportFillHeight(terminalRef, MIN_TERMINAL_HEIGHT_PX);
 
+  // Mobile sticky cart bar (<lg): shown while the Cart Receipt is scrolled out of view.
+  const cartReceiptRef = useRef<HTMLDivElement>(null);
+  const [cartReceiptInView, setCartReceiptInView] = useState(true);
+  useEffect(() => {
+    const el = cartReceiptRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    // The margins treat the receipt as "out of view" while it only peeks out
+    // from behind the sticky event sub-nav (top) or the fixed mobile bars (bottom).
+    const observer = new IntersectionObserver(
+      ([entry]) => setCartReceiptInView(entry.isIntersecting),
+      { rootMargin: '-64px 0px -128px 0px' }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  const scrollToCartReceipt = () => {
+    cartReceiptRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
   const userNameMap = useMemo(
     () => new Map(dataset.users.map((u) => [u.id, u.username])),
     [dataset.users]
@@ -381,6 +401,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const stepCartLine = (key: string, delta: number) => {
     void soundFeedback.playTapTick();
     setCart((prev) => changeLineQuantity(prev, key, delta));
+  };
+
+  const removeCartLine = (key: string) => {
+    void soundFeedback.playTapTick();
+    setCart((prev) => prev.filter((line) => cartLineKey(line) !== key));
   };
 
   const clearCart = () => {
@@ -1211,7 +1236,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         <section className="flex min-h-0 flex-col gap-2.5 lg:col-span-5 lg:overflow-y-auto lg:pr-1">
           {/* Buyer: one compact row (search or selected buyer) + Scan QR */}
           <div className="shrink-0 rounded-2xl border border-line bg-surface p-2.5">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               {selectedParticipant ? (
                 <div className="min-w-0 flex-1 rounded-xl border border-line bg-recess px-2.5 py-1">
                   <p className="truncate text-sm font-bold text-white">
@@ -1257,7 +1282,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                     }}
                     aria-label="Find visitor"
                     placeholder="Visitor: username or EV-XXXXXX..."
-                    className="tm-input w-full bg-recess py-2 pl-9 pr-3 text-xs"
+                    className="tm-input min-h-[40px] w-full bg-recess py-2 pl-9 pr-3 text-xs sm:min-h-0"
                   />
                   {/* Results overlay the cart instead of pushing it down */}
                   {searchCandidates.length > 0 && (
@@ -1282,6 +1307,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 </div>
               )}
 
+              <div className="flex items-center gap-2 sm:contents">
               {scannerActive && (
                 <button
                   type="button"
@@ -1301,7 +1327,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               <button
                 type="button"
                 onClick={() => (scannerActive ? void stopCameraScanner() : void startCameraScanner())}
-                className="tm-btn-secondary shrink-0 px-3 py-2 text-xs"
+                className="tm-btn-secondary min-h-[40px] flex-1 shrink-0 px-3 py-2 text-xs sm:min-h-0 sm:flex-none"
               >
                 {scannerActive ? (
                   <>
@@ -1325,6 +1351,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   <X className="h-4 w-4" />
                 </button>
               )}
+              </div>
             </div>
 
             {lookupError && <p className="mt-1 text-xs font-medium text-danger">{lookupError}</p>}
@@ -1342,7 +1369,10 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           </div>
 
           {/* Cart Receipt: gets the remaining height (>= ~4 lines), lines scroll inside */}
-          <div className="flex min-h-[260px] flex-1 flex-col rounded-2xl border border-line bg-surface p-3">
+          <div
+            ref={cartReceiptRef}
+            className="flex min-h-[260px] flex-1 scroll-mt-16 flex-col rounded-2xl border border-line bg-surface p-3 md:scroll-mt-28 lg:scroll-mt-0"
+          >
             <div className="flex shrink-0 items-center justify-between gap-2">
               <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
                 <ShoppingCart className="h-4 w-4 text-ink-muted" />
@@ -1374,15 +1404,27 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   return (
                     <li
                       key={key}
-                      className="flex items-center gap-2 rounded-lg border border-line bg-recess px-2 py-1 text-xs"
+                      className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1.5 rounded-lg border border-line bg-recess px-2 py-1.5 text-xs sm:flex sm:gap-2 sm:py-1"
                     >
+                      {/* Row 1 (<sm): name + remove */}
                       <div className="min-w-0 flex-1">
-                        <p className="truncate font-semibold leading-tight text-ink">{line.item_name}</p>
-                        <p className="text-[10px] leading-tight tabular-nums text-ink-dim">
+                        <p className="line-clamp-2 font-semibold leading-tight text-ink sm:line-clamp-none sm:truncate">
+                          {line.item_name}
+                        </p>
+                        <p className="hidden text-[10px] leading-tight tabular-nums text-ink-dim sm:block">
                           {formatIdr(line.unit_price_idr)}
                         </p>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => removeCartLine(key)}
+                        className="flex h-7 w-7 items-center justify-center justify-self-end rounded-lg text-ink-dim hover:bg-raised hover:text-ink sm:hidden"
+                        aria-label={`Remove ${line.item_name} from cart`}
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                      {/* Row 2 (<sm): stepper + line subtotal */}
+                      <div className="flex min-w-0 shrink-0 items-center gap-1">
                         <button
                           type="button"
                           onClick={() => stepCartLine(key, -1)}
@@ -1402,8 +1444,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
+                        <span className="ml-1 truncate text-[10px] tabular-nums text-ink-dim sm:hidden">
+                          @ {formatIdr(line.unit_price_idr)}
+                        </span>
                       </div>
-                      <span className="w-24 shrink-0 text-right font-semibold tabular-nums text-ink">
+                      <span className="shrink-0 whitespace-nowrap text-right font-semibold tabular-nums text-ink sm:w-24">
                         {formatIdr(line.unit_price_idr * line.quantity)}
                       </span>
                     </li>
@@ -1432,15 +1477,16 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             </div>
           </div>
 
-          {/* Tender: QRIS | Cash, kembalian beside the toggle, bills in one row */}
+          {/* Tender: QRIS | Cash. lg+: kembalian beside the toggle, bills in one row.
+              Below lg: toggle row, status row, then wrapping bill chips. */}
           <div className="shrink-0 rounded-2xl border border-line bg-surface p-2">
-            <div className="flex items-center gap-2">
-              <div className="tm-seg grid w-44 shrink-0 grid-cols-2">
+            <div className="flex flex-col gap-1.5 lg:flex-row lg:items-center lg:gap-2">
+              <div className="tm-seg grid w-full shrink-0 grid-cols-2 lg:w-44">
                 <button
                   type="button"
                   aria-pressed={tenderMethod === 'qris'}
                   onClick={() => setTenderMethod('qris')}
-                  className={`tm-seg-btn min-h-[30px] ${tenderMethod === 'qris' ? 'tm-seg-btn-active' : ''}`}
+                  className={`tm-seg-btn min-h-[36px] lg:min-h-[30px] ${tenderMethod === 'qris' ? 'tm-seg-btn-active' : ''}`}
                 >
                   <Smartphone className="h-3.5 w-3.5" />
                   QRIS
@@ -1449,13 +1495,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   type="button"
                   aria-pressed={tenderMethod === 'cash'}
                   onClick={() => setTenderMethod('cash')}
-                  className={`tm-seg-btn min-h-[30px] ${tenderMethod === 'cash' ? 'tm-seg-btn-active' : ''}`}
+                  className={`tm-seg-btn min-h-[36px] lg:min-h-[30px] ${tenderMethod === 'cash' ? 'tm-seg-btn-active' : ''}`}
                 >
                   <Banknote className="h-3.5 w-3.5" />
                   Cash
                 </button>
               </div>
-              <div className="flex min-w-0 flex-1 items-center justify-between gap-2 rounded-lg bg-recess px-2.5 py-1.5 text-xs">
+              <div className="flex min-h-[34px] min-w-0 flex-1 items-center justify-between gap-2 rounded-lg bg-recess px-2.5 py-1.5 text-xs lg:min-h-0">
                 {tenderMethod === 'qris' ? (
                   <span className="truncate text-ink-muted">Visitor scans QRIS, you confirm payment.</span>
                 ) : cartTotal === 0 ? (
@@ -1468,14 +1514,14 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 ) : cashChange.shortIdr > 0 ? (
                   <>
                     <span className="font-semibold text-danger">Kurang</span>
-                    <span className="font-semibold tabular-nums text-danger">
+                    <span className="whitespace-nowrap font-semibold tabular-nums text-danger">
                       {formatIdr(cashChange.shortIdr)}
                     </span>
                   </>
                 ) : (
                   <>
                     <span className="font-semibold text-ink-muted">Kembalian</span>
-                    <span className="text-sm font-semibold tabular-nums text-ink">
+                    <span className="whitespace-nowrap text-sm font-semibold tabular-nums text-ink">
                       {formatIdr(cashChange.changeIdr)}
                     </span>
                   </>
@@ -1486,7 +1532,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             {tenderMethod === 'cash' && cartTotal > 0 && (
               // Uang Pas + 2 round-ups on laptops (3 on wide screens), and an
               // "Other" field wide enough for "Rp 1.000.000".
-              <div className="mt-1.5 grid grid-cols-[repeat(3,minmax(0,1fr))_minmax(8rem,1.35fr)] gap-1.5 2xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(8rem,1.35fr)]">
+              // Below lg: 3 chips per row with "Other cash" on its own full-width row.
+              <div className="mt-1.5 grid grid-cols-3 gap-1.5 lg:grid-cols-[repeat(3,minmax(0,1fr))_minmax(8rem,1.35fr)] 2xl:grid-cols-[repeat(4,minmax(0,1fr))_minmax(8rem,1.35fr)]">
                 {cashPresets(cartTotal).map((preset, index) => {
                   const active =
                     index === 0
@@ -1504,7 +1551,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                             : { kind: 'preset', amountIdr: preset.amountIdr }
                         )
                       }
-                      className={`truncate rounded-lg border px-1 py-1.5 text-[11px] font-semibold tabular-nums transition ${
+                      className={`min-h-[36px] truncate rounded-lg border px-1 py-1.5 text-[11px] font-semibold tabular-nums transition lg:min-h-0 ${
                         index === 3 ? 'hidden 2xl:block' : ''
                       } ${
                         active
@@ -1523,21 +1570,21 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   onValueChange={(v) =>
                     setCashSelection(v && v > 0 ? { kind: 'other', amountIdr: v } : { kind: 'exact' })
                   }
-                  className={`min-w-0 bg-recess ${
+                  className={`col-span-3 min-w-0 bg-recess lg:col-span-1 ${
                     cashSelection.kind === 'other' ? 'border-line-strong' : ''
                   }`}
-                  inputClassName="py-1.5 text-[11px]"
+                  inputClassName="py-2 text-xs lg:py-1.5 lg:text-[11px]"
                 />
               </div>
             )}
           </div>
 
-          {/* Primary Charge Button */}
+          {/* Primary Charge Button. Below md it sticks above the fixed bottom tab bar. */}
           <button
             type="button"
             disabled={!canCharge}
             onClick={requestCheckout}
-            className={`sticky bottom-0 z-10 flex min-h-[48px] w-full shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold tabular-nums transition ${
+            className={`sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom)+0.5rem)] z-10 md:bottom-0 flex min-h-[48px] w-full shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold tabular-nums transition ${
               canCharge
                 ? 'bg-brand text-white shadow-lg shadow-brand/25 hover:bg-brand-hover'
                 : 'cursor-not-allowed border border-line bg-idle text-ink-dim'
@@ -1557,8 +1604,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       </div>
 
       {/* Live Booth Order Feed (with PIN-Protected Voids) - below the terminal */}
-      <div className="mt-6 rounded-2xl border border-line bg-surface p-5">
-        <div className="flex items-center justify-between gap-2">
+      <div className="mt-6 rounded-2xl border border-line bg-surface p-4 sm:p-5">
+        <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
           <h3 className="text-sm font-semibold uppercase tracking-wider text-ink-muted tabular-nums">
             Booth Live Order Feed ({boothTransactions.length - boothVoidedCount} orders
             {boothVoidedCount > 0 ? ` · ${boothVoidedCount} voided` : ''})
@@ -1582,26 +1629,32 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 : 'Visitor';
               const isVoided = tx.status === 'voided';
 
+              // Below sm the card is a 2x2 grid (the wrappers use `contents`):
+              //   identity · total  /  items + time · Void.
+              // From sm it is the original row: details left, total + Void right.
+              const itemsSummary = tx.items
+                .map((line) => `${line.quantity}\u00d7 ${line.item_name_snapshot}`)
+                .join(', ');
               return (
                 <div
                   key={tx.id}
-                  className={`flex items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+                  className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2.5 text-xs sm:flex sm:justify-between sm:px-3.5 ${
                     isVoided
                       ? 'border-line/60 bg-recess/50 opacity-55'
                       : 'border-line bg-recess'
                   }`}
                 >
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="contents sm:block sm:min-w-0">
+                    <div className="col-start-1 row-start-1 flex min-w-0 flex-wrap items-center gap-1.5">
                       <span
-                        className={`font-bold ${
+                        className={`min-w-0 max-w-full truncate font-bold ${
                           isVoided ? 'line-through text-ink-muted' : 'text-ink'
                         }`}
                       >
                         {buyerLabel}
                       </span>
                       {part && (
-                        <span className="font-mono text-[10px] text-ink-dim">
+                        <span className="max-w-full truncate rounded border border-line bg-raised px-1 font-mono text-[10px] text-ink-dim sm:border-0 sm:bg-transparent sm:px-0">
                           {part.qr_code}
                         </span>
                       )}
@@ -1625,20 +1678,30 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         </span>
                       )}
                     </div>
-                    <p className="mt-0.5 text-[11px] tabular-nums text-ink-dim">
+                    <p className="mt-0.5 hidden text-[11px] tabular-nums text-ink-dim sm:block">
                       {formatEventClock(tx.created_at)} {EVENT_TIME_ZONE_LABEL}
                       {isVoided && ' • VOIDED'}
                     </p>
                     <TransactionItemsList
                       items={tx.items}
                       voided={isVoided}
-                      className="mt-1"
+                      className="mt-1 hidden sm:block"
                     />
+                    {/* Row 2 (<sm): compact items summary + time */}
+                    <p className="col-start-1 row-start-2 min-w-0 text-[11px] text-ink-dim sm:hidden">
+                      <span className={`line-clamp-1 ${isVoided ? 'line-through' : 'text-ink-muted'}`}>
+                        {itemsSummary || 'Custom sale'}
+                      </span>
+                      <span className="tabular-nums">
+                        {formatEventClock(tx.created_at)} {EVENT_TIME_ZONE_LABEL}
+                        {isVoided && ' • VOIDED'}
+                      </span>
+                    </p>
                   </div>
 
-                  <div className="flex items-center gap-2.5 shrink-0">
+                  <div className="contents sm:flex sm:shrink-0 sm:items-center sm:gap-2.5">
                     <span
-                      className={`text-sm font-semibold tabular-nums ${
+                      className={`col-start-2 row-start-1 whitespace-nowrap text-right text-sm font-semibold tabular-nums ${
                         isVoided ? 'line-through text-ink-dim' : 'text-ink'
                       }`}
                     >
@@ -1653,7 +1716,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                           setVoidPinInput('');
                           setVoidError(null);
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-danger/35 bg-transparent px-2 py-1 text-[11px] font-semibold text-danger hover:bg-danger/10"
+                        className="col-start-2 row-start-2 inline-flex items-center gap-1 justify-self-end rounded-lg border border-danger/35 bg-transparent px-2 py-1 text-[11px] font-semibold text-danger hover:bg-danger/10"
                       >
                         <RotateCcw className="h-3 w-3" />
                         Void
@@ -1666,6 +1729,33 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           )}
         </div>
       </div>
+
+      {/* Mobile sticky cart summary (<lg): pinned above the Event Hub bottom tab bar
+          (<md) and near the bottom edge on tablets, while the receipt is off screen. */}
+      {cartItemCount > 0 && (
+        <>
+          <div className="h-16 lg:hidden" aria-hidden="true" />
+          {!cartReceiptInView && (
+            <div className="fixed inset-x-0 bottom-[calc(3.5rem+env(safe-area-inset-bottom)+0.5rem)] z-30 px-3 md:bottom-4 lg:hidden">
+              <div className="mx-auto flex max-w-lg items-center justify-between gap-3 rounded-xl border border-line-strong bg-overlay py-2 pl-3.5 pr-2 shadow-2xl shadow-black/40">
+                <p className="min-w-0 truncate text-sm font-semibold tabular-nums text-ink">
+                  {cartItemCount} {cartItemCount === 1 ? 'item' : 'items'}
+                  <span className="text-ink-dim"> · </span>
+                  <span className="whitespace-nowrap">{formatIdr(cartTotal)}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={scrollToCartReceipt}
+                  className="tm-btn-primary min-h-[40px] shrink-0 gap-1.5 px-3.5 text-xs"
+                >
+                  View Cart
+                  <ArrowDown className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+        </>
+      )}
 
       {/* Charge confirmation: "Awaiting QRIS Payment" or cash high-value check */}
       {confirmStep && selectedParticipant && (

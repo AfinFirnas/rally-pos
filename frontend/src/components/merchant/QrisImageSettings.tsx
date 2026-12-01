@@ -84,7 +84,7 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({ tenantId }
         </div>
       ) : (
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-[11px] font-semibold text-ink hover:border-line-strong">
+          <label className="inline-flex min-h-[36px] flex-1 cursor-pointer items-center justify-center gap-1 rounded-lg border border-line bg-raised px-2.5 py-1.5 text-[11px] font-semibold text-ink hover:border-line-strong sm:min-h-0 sm:flex-none">
             <Upload className="h-3 w-3" />
             Upload image
             <input type="file" accept="image/*" onChange={handleUpload} className="hidden" />
@@ -95,13 +95,13 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({ tenantId }
             onChange={(e) => setLinkInput(e.target.value)}
             placeholder="or paste https:// link"
             aria-label="QRIS image link"
-            className="tm-input min-w-0 flex-1 rounded-lg px-2.5 py-1.5 text-[11px]"
+            className="tm-input order-first w-full min-w-0 flex-none rounded-lg px-2.5 py-2 text-xs sm:order-none sm:w-auto sm:flex-1 sm:py-1.5 sm:text-[11px]"
           />
           <button
             type="button"
             disabled={!linkInput.trim()}
             onClick={() => store(linkInput)}
-            className="rounded-lg bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-hover disabled:opacity-40"
+            className="min-h-[36px] flex-1 rounded-lg bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-hover disabled:opacity-40 sm:min-h-0 sm:flex-none"
           >
             Save
           </button>

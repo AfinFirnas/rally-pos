@@ -56,6 +56,22 @@ const MeetupsTabLabel: React.FC<{ messages: EventChatMessage[]; eventId: string 
   return <>Meetups ({countActiveMeetups(messages, eventId, nowMs)})</>;
 };
 
+/** Compact live-count badge for the mobile bottom tab bar (hidden at zero). */
+const MeetupsCountBadge: React.FC<{ messages: EventChatMessage[]; eventId: string }> = ({
+  messages,
+  eventId,
+}) => {
+  const nowMs = useNow();
+  const count = countActiveMeetups(messages, eventId, nowMs);
+  if (count === 0) return null;
+  return (
+    <span className="absolute -right-2.5 -top-1.5 min-w-[16px] rounded-full bg-brand px-1 text-center text-[10px] font-semibold leading-4 text-white tabular-nums">
+      {count > 99 ? '99+' : count}
+      <span className="sr-only"> active meetups</span>
+    </span>
+  );
+};
+
 export const EventHubPage: React.FC = () => {
   const { eventId } = useParams<{ eventId: string }>();
   const [searchParams] = useSearchParams();
@@ -216,26 +232,34 @@ export const EventHubPage: React.FC = () => {
 
   const isPosView = activeTab === 'merchant_pos' && activeViewMode === 'merchant';
   const isMerchantView = activeViewMode === 'merchant';
-  const hubTabs: Array<{ id: HubTab; label: React.ReactNode; icon: React.ReactNode }> = isMerchantView
+  // label: desktop/tablet top tabs (md+). shortLabel: mobile bottom tab bar (<md).
+  const hubTabs: Array<{
+    id: HubTab;
+    label: React.ReactNode;
+    shortLabel: string;
+    Icon: typeof CreditCard;
+  }> = isMerchantView
     ? [
-        { id: 'merchant_pos', label: 'POS', icon: <CreditCard className="h-3.5 w-3.5" /> },
-        { id: 'merchant_analytics', label: 'Analytics', icon: <BarChart3 className="h-3.5 w-3.5" /> },
-        { id: 'merchant_setup', label: 'Booth Setup', icon: <Settings2 className="h-3.5 w-3.5" /> },
-        { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-3.5 w-3.5" /> },
-        { id: 'chat', label: meetupsLabel, icon: <MessageSquare className="h-3.5 w-3.5" /> },
+        { id: 'merchant_pos', label: 'POS', shortLabel: 'POS', Icon: CreditCard },
+        { id: 'merchant_analytics', label: 'Analytics', shortLabel: 'Analytics', Icon: BarChart3 },
+        { id: 'merchant_setup', label: 'Booth Setup', shortLabel: 'Setup', Icon: Settings2 },
+        { id: 'leaderboard', label: 'Leaderboard', shortLabel: 'Ranks', Icon: Trophy },
+        { id: 'chat', label: meetupsLabel, shortLabel: 'Meetups', Icon: MessageSquare },
       ]
     : [
-        { id: 'buyer_dashboard', label: 'My Pass', icon: <QrCode className="h-3.5 w-3.5" /> },
-        { id: 'leaderboard', label: 'Leaderboard', icon: <Trophy className="h-3.5 w-3.5" /> },
-        { id: 'chat', label: meetupsLabel, icon: <MessageSquare className="h-3.5 w-3.5" /> },
+        { id: 'buyer_dashboard', label: 'My Pass', shortLabel: 'My Pass', Icon: QrCode },
+        { id: 'leaderboard', label: 'Leaderboard', shortLabel: 'Ranks', Icon: Trophy },
+        { id: 'chat', label: meetupsLabel, shortLabel: 'Meetups', Icon: MessageSquare },
       ];
+  const hubNavLabel = isMerchantView ? 'Booth workspace sections' : 'Event hub sections';
   const showBoothBadge = Boolean(booth && isMerchantView);
   const toggleSoundMute = () => {
     setSoundMuted(!soundMuted);
   };
 
   return (
-    <div className="pb-10">
+    // pb-24 below md clears the fixed bottom tab bar (56px + safe area).
+    <div className="pb-24 md:pb-10">
       {/* Bar 2: unified event sub-nav (~48px) */}
       <div className="sticky top-0 md:top-[52px] z-30 border-b border-line bg-canvas/95 backdrop-blur-md">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 px-4 lg:flex-nowrap">
@@ -273,10 +297,11 @@ export const EventHubPage: React.FC = () => {
             )}
           </div>
 
-          {/* Center: underline tabs (one neutral style, indigo underline when active) */}
+          {/* Center: underline tabs (one neutral style, indigo underline when active).
+              Below md these move to the fixed bottom tab bar. */}
           <nav
-            className="no-scrollbar order-3 -mx-4 flex w-[calc(100%+2rem)] items-center overflow-x-auto border-t border-line px-2 lg:order-2 lg:mx-0 lg:w-auto lg:flex-1 lg:justify-center lg:border-t-0 lg:px-0"
-            aria-label={isMerchantView ? 'Booth workspace sections' : 'Event hub sections'}
+            className="no-scrollbar order-3 -mx-4 hidden w-[calc(100%+2rem)] items-center overflow-x-auto border-t border-line px-2 md:flex lg:order-2 lg:mx-0 lg:w-auto lg:flex-1 lg:justify-center lg:border-t-0 lg:px-0"
+            aria-label={hubNavLabel}
           >
             {hubTabs.map((tab) => (
               <button
@@ -286,7 +311,7 @@ export const EventHubPage: React.FC = () => {
                 onClick={() => setActiveTab(tab.id)}
                 className={`tm-tab ${activeTab === tab.id ? 'tm-tab-active' : ''}`}
               >
-                {tab.icon}
+                <tab.Icon className="h-3.5 w-3.5" />
                 <span>{tab.label}</span>
               </button>
             ))}
@@ -395,6 +420,49 @@ export const EventHubPage: React.FC = () => {
           />
         )}
       </div>
+
+      {/* Mobile bottom tab bar (<md). Modals (z-50+) render above it. */}
+      <nav
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
+        aria-label={hubNavLabel}
+      >
+        <div
+          className="mx-auto grid h-14 max-w-lg"
+          style={{ gridTemplateColumns: `repeat(${hubTabs.length}, minmax(0, 1fr))` }}
+        >
+          {hubTabs.map((tab) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                aria-current={active ? 'page' : undefined}
+                onClick={() => setActiveTab(tab.id)}
+                className={`relative flex min-w-0 flex-col items-center justify-center gap-1 px-1 text-[11px] font-semibold transition ${
+                  active ? 'text-ink' : 'text-ink-dim hover:text-ink-muted'
+                }`}
+              >
+                {active && (
+                  <span
+                    className="absolute inset-x-4 top-0 h-0.5 rounded-full bg-brand"
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="relative">
+                  <tab.Icon className={`h-5 w-5 ${active ? 'text-brand-hover' : ''}`} />
+                  {tab.id === 'chat' && (
+                    <MeetupsCountBadge
+                      messages={liveDataset.event_chat_messages}
+                      eventId={event.id}
+                    />
+                  )}
+                </span>
+                <span className="max-w-full truncate leading-none">{tab.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </div>
   );
 };

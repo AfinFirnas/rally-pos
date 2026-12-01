@@ -3,6 +3,7 @@ import { Navigate, useNavigate } from 'react-router-dom';
 import {
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
   Eye,
   EyeOff,
   QrCode,
@@ -32,6 +33,8 @@ export const AuthPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [demoPreset, setDemoPreset] = useState<DemoPresetRole>('fresh_buyer');
+  // Below lg the demo preview sits behind a toggle so sign-in stays above the fold.
+  const [demoOpen, setDemoOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -95,10 +98,10 @@ export const AuthPage: React.FC = () => {
   };
 
   return (
-    <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-6xl items-center px-4 py-8 sm:py-10">
+    <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-6xl items-start px-4 py-5 sm:py-10 lg:items-center">
       <div className="grid w-full gap-8 lg:grid-cols-12 lg:items-center">
-        {/* Left Hero Column */}
-        <div className="space-y-5 lg:col-span-6">
+        {/* Left Hero Column. Below lg it follows the auth card so sign-in is above the fold. */}
+        <div className="order-2 space-y-5 lg:order-1 lg:col-span-6">
           <div className="inline-flex items-center gap-2 text-xs font-semibold text-ink-muted">
             <Sparkles className="h-3.5 w-3.5" />
             <span>Convention Pass &amp; Digital Stamp Rally</span>
@@ -140,74 +143,92 @@ export const AuthPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Interactive Demo Preview Panel */}
-          <div className="rounded-2xl border border-line bg-surface p-5">
-            <div className="flex items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-sm font-semibold text-ink">
-                <Zap className="h-4 w-4 text-ink-muted" />
-                <span>Interactive Demo Preview</span>
-              </div>
-              <span className="text-[11px] font-medium text-ink-dim">
-                {isDemoMode ? 'Offline-Ready' : 'Quick Preview'}
-              </span>
-            </div>
-
-            <p className="mt-1.5 text-xs text-ink-muted">
-              Explore Comifuro Demo with sample booths, visitors, and Event Ticket Codes{' '}
-              <code className="rounded border border-line bg-raised px-1.5 py-0.5 text-ink">
-                TKT-DEMO-BYR
-              </code>{' '}
-              &amp;{' '}
-              <code className="rounded border border-line bg-raised px-1.5 py-0.5 text-ink">
-                TKT-DEMO-SLR
-              </code>
-              .
-            </p>
-
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {(
-                [
-                  { id: 'fresh_buyer', label: 'New Visitor (Code)', icon: QrCode },
-                  { id: 'active_buyer', label: 'Rizky (#1 Patron)', icon: ShoppingBag },
-                  { id: 'merchant', label: 'KitsuneInk (Tenant)', icon: Store },
-                  { id: 'admin', label: 'Event Organizer', icon: Shield },
-                ] as const
-              ).map((item) => {
-                const Icon = item.icon;
-                const selected = demoPreset === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setDemoPreset(item.id)}
-                    className={`flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium transition ${
-                      selected
-                        ? 'border-line-strong bg-raised text-ink'
-                        : 'border-line bg-recess text-ink-muted hover:border-line-strong hover:text-ink'
-                    }`}
-                  >
-                    <Icon className="h-3.5 w-3.5 shrink-0" />
-                    <span className="truncate">{item.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
+          {/* Interactive Demo Preview Panel (collapsible below lg) */}
+          <div className="rounded-2xl border border-line bg-surface p-4 lg:p-5">
             <button
               type="button"
-              disabled={submitting}
-              onClick={() => void handleDemoContinue(demoPreset)}
-              className="tm-btn-ghost mt-3 min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm disabled:opacity-60"
+              onClick={() => setDemoOpen((open) => !open)}
+              aria-expanded={demoOpen}
+              aria-controls="auth-demo-preview"
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left lg:hidden"
             >
-              <span>Launch Demo Preview</span>
-              <ArrowRight className="h-4 w-4" />
+              <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <Zap className="h-4 w-4 text-ink-muted" />
+                Try Interactive Demo
+              </span>
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 text-ink-muted transition ${demoOpen ? 'rotate-180' : ''}`}
+              />
             </button>
+
+            <div id="auth-demo-preview" className={demoOpen ? 'mt-2 lg:mt-0' : 'hidden lg:block'}>
+              <div className="hidden items-center justify-between gap-2 lg:flex">
+                <div className="flex items-center gap-2 text-sm font-semibold text-ink">
+                  <Zap className="h-4 w-4 text-ink-muted" />
+                  <span>Interactive Demo Preview</span>
+                </div>
+                <span className="text-[11px] font-medium text-ink-dim">
+                  {isDemoMode ? 'Offline-Ready' : 'Quick Preview'}
+                </span>
+              </div>
+
+              <p className="mt-1.5 text-xs text-ink-muted">
+                Explore Comifuro Demo with sample booths, visitors, and Event Ticket Codes{' '}
+                <code className="rounded border border-line bg-raised px-1.5 py-0.5 text-ink">
+                  TKT-DEMO-BYR
+                </code>{' '}
+                &amp;{' '}
+                <code className="rounded border border-line bg-raised px-1.5 py-0.5 text-ink">
+                  TKT-DEMO-SLR
+                </code>
+                .
+              </p>
+
+              <div className="mt-3 grid grid-cols-2 gap-2">
+                {(
+                  [
+                    { id: 'fresh_buyer', label: 'New Visitor (Code)', icon: QrCode },
+                    { id: 'active_buyer', label: 'Rizky (#1 Patron)', icon: ShoppingBag },
+                    { id: 'merchant', label: 'KitsuneInk (Tenant)', icon: Store },
+                    { id: 'admin', label: 'Event Organizer', icon: Shield },
+                  ] as const
+                ).map((item) => {
+                  const Icon = item.icon;
+                  const selected = demoPreset === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setDemoPreset(item.id)}
+                      className={`flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium transition ${
+                        selected
+                          ? 'border-line-strong bg-raised text-ink'
+                          : 'border-line bg-recess text-ink-muted hover:border-line-strong hover:text-ink'
+                      }`}
+                    >
+                      <Icon className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                disabled={submitting}
+                onClick={() => void handleDemoContinue(demoPreset)}
+                className="tm-btn-ghost mt-3 min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm disabled:opacity-60"
+              >
+                <span>Launch Demo Preview</span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
           </div>
         </div>
 
-        {/* Right Auth Form Column */}
-        <div className="lg:col-span-6">
-          <div className="rounded-2xl border border-line bg-surface p-6 shadow-2xl shadow-black/20 sm:p-8">
+        {/* Right Auth Form Column. First on mobile. */}
+        <div className="order-1 lg:order-2 lg:col-span-6">
+          <div className="rounded-2xl border border-line bg-surface p-5 shadow-2xl shadow-black/20 sm:p-8">
             <div className="tm-seg grid w-full grid-cols-2">
               <button
                 type="button"
