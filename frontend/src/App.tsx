@@ -6,6 +6,7 @@ import {
   Navigate,
   Route,
   Routes,
+  useLocation,
   useNavigate,
   useParams,
 } from 'react-router-dom';
@@ -14,7 +15,6 @@ import {
   AlertTriangle,
   ArrowRight,
   Calendar,
-  CheckCircle2,
   LogOut,
   QrCode,
   RefreshCw,
@@ -43,7 +43,7 @@ const OfflineSyncBadge: React.FC = () => {
 
   if (offlineStatus.badgeState === 'syncing') {
     return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-sky-300 whitespace-nowrap shrink-0">
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted whitespace-nowrap shrink-0">
         <RefreshCw className="h-3.5 w-3.5 animate-spin" />
         <span className="hidden sm:inline">Syncing</span>
       </span>
@@ -55,11 +55,11 @@ const OfflineSyncBadge: React.FC = () => {
       <button
         type="button"
         onClick={() => void triggerManualSync()}
-        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-rose-500/15 px-2.5 py-1 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25 whitespace-nowrap shrink-0"
+        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-danger/20 whitespace-nowrap shrink-0"
         title="Tap to retry offline sync"
       >
-        <AlertTriangle className="h-3.5 w-3.5" />
-        <span>{offlineStatus.failedCount} Sync Error</span>
+        <AlertTriangle className="h-3.5 w-3.5 text-danger" />
+        <span className="tabular-nums">{offlineStatus.failedCount} Sync Error</span>
       </button>
     );
   }
@@ -69,18 +69,24 @@ const OfflineSyncBadge: React.FC = () => {
       <button
         type="button"
         onClick={() => void triggerManualSync()}
-        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg bg-amber-500/15 px-2.5 py-1 text-xs font-medium text-amber-200 transition hover:bg-amber-500/25 whitespace-nowrap shrink-0"
+        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-line-strong bg-raised px-2.5 py-1 text-xs font-medium text-ink transition hover:border-ink-dim whitespace-nowrap shrink-0"
         title="Saved offline and waiting to sync"
       >
-        <WifiOff className="h-3.5 w-3.5" />
-        <span>Offline · {offlineStatus.pendingCount}</span>
+        <WifiOff className="h-3.5 w-3.5 text-ink-muted" />
+        <span className="tabular-nums">Offline · {offlineStatus.pendingCount} queued</span>
       </button>
     );
   }
 
   return (
-    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-300/90 whitespace-nowrap shrink-0">
-      <CheckCircle2 className="h-3.5 w-3.5" />
+    <span
+      className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted whitespace-nowrap shrink-0"
+      title="All sales are synced"
+    >
+      <span className="relative flex h-2 w-2" aria-hidden="true">
+        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-money/50 [animation-duration:2.5s]" />
+        <span className="relative inline-flex h-2 w-2 rounded-full bg-money" />
+      </span>
       <span className="hidden sm:inline">Synced</span>
     </span>
   );
@@ -100,6 +106,7 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     isDemoMode,
   } = useApp();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const handleModeToggle = async (targetMode: 'buyer' | 'merchant') => {
     try {
@@ -114,84 +121,63 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     navigate('/auth');
   };
 
+  const isOnAuthPage = location.pathname.startsWith('/auth');
+
+  const navLinkClass = ({ isActive }: { isActive: boolean }) =>
+    `relative inline-flex h-[52px] items-center gap-1.5 px-3 text-sm font-medium transition whitespace-nowrap shrink-0 ${
+      isActive
+        ? "text-ink after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-brand after:content-['']"
+        : 'text-ink-muted hover:text-ink'
+    }`;
+
+  const mobileNavLinkClass = ({ isActive }: { isActive: boolean }) =>
+    `relative flex-1 min-h-[40px] flex items-center justify-center text-xs font-semibold transition whitespace-nowrap ${
+      isActive
+        ? "text-ink after:absolute after:inset-x-3 after:bottom-0 after:h-0.5 after:rounded-full after:bg-brand after:content-['']"
+        : 'text-ink-muted hover:text-ink'
+    }`;
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col">
+    <div className="min-h-screen bg-canvas text-ink flex flex-col">
       <InstallPwaBanner />
 
-      <header className="relative md:sticky md:top-0 z-40 border-b border-slate-800/80 bg-slate-950/95 backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-3 px-4">
-          {/* Zone 1: Brand Title */}
+      {/* Bar 1: global nav (~52px) */}
+      <header className="relative md:sticky md:top-0 z-40 border-b border-line bg-canvas/95 backdrop-blur-md">
+        <div className="mx-auto flex h-[52px] max-w-7xl items-center justify-between gap-3 px-4">
           <div className="flex items-center gap-4 min-w-0">
             <Link
               to={currentUser ? '/events' : '/auth'}
-              className="flex items-center gap-2.5 font-bold tracking-tight text-white whitespace-nowrap shrink-0"
+              className="flex items-center gap-2 text-ink whitespace-nowrap shrink-0"
             >
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-indigo-500 to-emerald-500 shadow-md shadow-indigo-500/20">
+              <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand">
                 <QrCode className="h-4 w-4 text-white" />
               </div>
-              <span className="text-base font-extrabold tracking-tight">RallyPOS</span>
+              <span className="text-base font-semibold tracking-tight">RallyPOS</span>
               {isDemoMode && (
-                <span className="text-[11px] font-medium text-indigo-300/90">
-                  · Demo
+                <span className="rounded-md border border-line bg-raised px-1.5 py-0.5 text-[10px] font-medium text-ink-muted">
+                  Demo
                 </span>
               )}
             </Link>
 
-            {/* Zone 2: Desktop Nav Links (No duplicate Top 10 link) */}
             {currentUser && (
-              <nav className="hidden md:flex items-center gap-1">
-                <NavLink
-                  to="/events"
-                  className={({ isActive }) =>
-                    `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition whitespace-nowrap shrink-0 ${
-                      isActive
-                        ? 'bg-slate-800 text-white'
-                        : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
-                    }`
-                  }
-                >
+              <nav className="hidden md:flex items-center" aria-label="Main">
+                <NavLink to="/events" className={navLinkClass}>
                   <Calendar className="h-4 w-4" />
                   Events
                 </NavLink>
                 {activeEventId && (
-                  <NavLink
-                    to={`/event/${activeEventId}`}
-                    className={({ isActive }) =>
-                      `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition whitespace-nowrap shrink-0 ${
-                        isActive
-                          ? 'bg-indigo-500/20 text-indigo-200'
-                          : 'text-indigo-300/80 hover:bg-indigo-500/10 hover:text-indigo-200'
-                      }`
-                    }
-                  >
+                  <NavLink to={`/event/${activeEventId}`} className={navLinkClass}>
                     <QrCode className="h-4 w-4" />
                     Event Hub
                   </NavLink>
                 )}
-                <NavLink
-                  to="/profile"
-                  className={({ isActive }) =>
-                    `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition whitespace-nowrap shrink-0 ${
-                      isActive
-                        ? 'bg-slate-800 text-white'
-                        : 'text-slate-400 hover:bg-slate-900 hover:text-slate-200'
-                    }`
-                  }
-                >
+                <NavLink to="/profile" className={navLinkClass}>
                   <UserIcon className="h-4 w-4" />
                   Profile
                 </NavLink>
                 {isOrganizer(currentUser) && (
-                  <NavLink
-                    to="/admin"
-                    className={({ isActive }) =>
-                      `inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-sm font-medium transition whitespace-nowrap shrink-0 ${
-                        isActive
-                          ? 'bg-amber-500/20 text-amber-200'
-                          : 'text-amber-300/80 hover:bg-amber-500/10 hover:text-amber-200'
-                      }`
-                    }
-                  >
+                  <NavLink to="/admin" className={navLinkClass}>
                     <Shield className="h-4 w-4" />
                     Organizer
                   </NavLink>
@@ -200,8 +186,7 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
             )}
           </div>
 
-          {/* Zone 3: Right Actions */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             <OfflineSyncBadge />
             <InstallAppButton />
 
@@ -209,18 +194,13 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               <>
                 {/* Only show Buyer | Booth switcher after user has unlocked a booth */}
                 {isMerchant(currentUser) && (
-                  <div
-                    className="inline-flex items-center rounded-xl border border-slate-700/80 bg-slate-900 p-0.5"
-                    role="group"
-                    aria-label="Pass or Booth mode"
-                  >
+                  <div className="tm-seg" role="group" aria-label="Pass or Booth mode">
                     <button
                       type="button"
+                      aria-pressed={activeViewMode === 'buyer'}
                       onClick={() => void handleModeToggle('buyer')}
-                      className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
-                        activeViewMode === 'buyer'
-                          ? 'bg-indigo-600 text-white shadow'
-                          : 'text-slate-400 hover:text-slate-200'
+                      className={`tm-seg-btn min-h-[30px] ${
+                        activeViewMode === 'buyer' ? 'tm-seg-btn-active' : ''
                       }`}
                     >
                       <ShoppingBag className="h-3.5 w-3.5" />
@@ -228,11 +208,10 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                     </button>
                     <button
                       type="button"
+                      aria-pressed={activeViewMode === 'merchant'}
                       onClick={() => void handleModeToggle('merchant')}
-                      className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-semibold transition whitespace-nowrap shrink-0 ${
-                        activeViewMode === 'merchant'
-                          ? 'bg-emerald-600 text-white shadow'
-                          : 'text-slate-400 hover:text-slate-200'
+                      className={`tm-seg-btn min-h-[30px] ${
+                        activeViewMode === 'merchant' ? 'tm-seg-btn-active' : ''
                       }`}
                     >
                       <Store className="h-3.5 w-3.5" />
@@ -243,18 +222,17 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
 
                 <Link
                   to="/profile"
-                  className="hidden sm:inline-flex items-center gap-2 rounded-xl border border-slate-800 bg-slate-900/90 px-2.5 py-1.5 text-xs font-medium text-slate-200 hover:border-slate-700 whitespace-nowrap shrink-0"
+                  className="hidden sm:flex h-8 w-8 items-center justify-center rounded-full border border-line bg-raised text-xs font-semibold text-ink transition hover:border-line-strong"
+                  title={currentUser.username}
+                  aria-label={`Profile: ${currentUser.username}`}
                 >
-                  <span className="flex h-5 w-5 items-center justify-center rounded-full bg-indigo-500/25 text-[11px] font-bold text-indigo-200">
-                    {currentUser.username.slice(0, 1).toUpperCase()}
-                  </span>
-                  <span className="max-w-[110px] truncate">{currentUser.username}</span>
+                  {currentUser.username.slice(0, 1).toUpperCase()}
                 </Link>
 
                 <button
                   type="button"
                   onClick={() => void handleSignOut()}
-                  className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800 hover:text-white"
+                  className="flex min-h-[36px] min-w-[36px] items-center justify-center rounded-lg text-ink-dim transition hover:bg-raised hover:text-ink"
                   title="Sign Out"
                   aria-label="Sign Out"
                 >
@@ -262,66 +240,38 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                 </button>
               </>
             ) : (
-              <Link
-                to="/auth"
-                className="inline-flex min-h-[38px] items-center rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-indigo-500 whitespace-nowrap shrink-0"
-              >
-                Sign In
-              </Link>
+              !isOnAuthPage && (
+                <Link
+                  to="/auth"
+                  className="tm-btn-primary min-h-[34px] px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0"
+                >
+                  Sign In
+                </Link>
+              )
             )}
           </div>
         </div>
 
-        {/* Clean Mobile Navigation Strip (No duplicate Top 10 link) */}
+        {/* Mobile navigation strip */}
         {currentUser && (
-          <div className="flex items-center gap-1 border-t border-slate-800/70 px-3 py-1.5 md:hidden">
-            <NavLink
-              to="/events"
-              className={({ isActive }) =>
-                `flex-1 min-h-[36px] flex items-center justify-center rounded-lg text-xs font-semibold transition whitespace-nowrap ${
-                  isActive ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`
-              }
-            >
+          <nav className="flex items-center border-t border-line px-3 md:hidden" aria-label="Main">
+            <NavLink to="/events" className={mobileNavLinkClass}>
               Events
             </NavLink>
             {activeEventId && (
-              <NavLink
-                to={`/event/${activeEventId}`}
-                className={({ isActive }) =>
-                  `flex-1 min-h-[36px] flex items-center justify-center rounded-lg text-xs font-semibold transition whitespace-nowrap ${
-                    isActive
-                      ? 'bg-indigo-500/20 text-indigo-200'
-                      : 'text-indigo-300/80 hover:text-indigo-200'
-                  }`
-                }
-              >
+              <NavLink to={`/event/${activeEventId}`} className={mobileNavLinkClass}>
                 Event Hub
               </NavLink>
             )}
-            <NavLink
-              to="/profile"
-              className={({ isActive }) =>
-                `flex-1 min-h-[36px] flex items-center justify-center rounded-lg text-xs font-semibold transition whitespace-nowrap ${
-                  isActive ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-slate-200'
-                }`
-              }
-            >
+            <NavLink to="/profile" className={mobileNavLinkClass}>
               Profile
             </NavLink>
             {isOrganizer(currentUser) && (
-              <NavLink
-                to="/admin"
-                className={({ isActive }) =>
-                  `flex-1 min-h-[36px] flex items-center justify-center rounded-lg text-xs font-semibold transition whitespace-nowrap ${
-                    isActive ? 'bg-amber-500/20 text-amber-200' : 'text-amber-300/80'
-                  }`
-                }
-              >
+              <NavLink to="/admin" className={mobileNavLinkClass}>
                 Organizer
               </NavLink>
             )}
-          </div>
+          </nav>
         )}
       </header>
 
