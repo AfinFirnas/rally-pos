@@ -105,11 +105,23 @@ CREATE TABLE IF NOT EXISTS public.events (
         'Food Court'
     ]::TEXT[],
     event_date TIMESTAMPTZ,
+    -- Migration 008: public schedule & venue shown on /events and /admin.
+    -- end_date is only set for multi-day conventions ("14–15 Nov 2026").
+    start_date DATE,
+    end_date DATE,
+    event_time TEXT
+        CONSTRAINT chk_events_event_time
+        CHECK (event_time IS NULL OR char_length(btrim(event_time)) BETWEEN 1 AND 60),
+    venue_location TEXT
+        CONSTRAINT chk_events_venue_location
+        CHECK (venue_location IS NULL OR char_length(btrim(venue_location)) BETWEEN 1 AND 160),
     started_at TIMESTAMPTZ,
     ended_at TIMESTAMPTZ,
     created_by UUID REFERENCES public.users (id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_events_date_range
+        CHECK (end_date IS NULL OR (start_date IS NOT NULL AND end_date >= start_date))
 );
 
 ALTER TABLE public.events
@@ -216,6 +228,12 @@ CREATE TABLE IF NOT EXISTS public.tenants (
         CONSTRAINT chk_tenants_qris_payload CHECK (
             qris_payload IS NULL
             OR (char_length(qris_payload) BETWEEN 12 AND 512 AND qris_payload LIKE '000201%')
+        ),
+    -- Phase 11 (migration 007): optional Instagram / X handle or portfolio link.
+    social_handle TEXT
+        CONSTRAINT chk_tenants_social_handle CHECK (
+            social_handle IS NULL
+            OR char_length(btrim(social_handle)) BETWEEN 1 AND 120
         ),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()

@@ -4,6 +4,7 @@ import {
   Megaphone,
   MessageSquare,
   Pin,
+  Plus,
   Search,
   Send,
   Timer,
@@ -27,8 +28,10 @@ import {
 } from '../../lib/meetupTimers';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { useNow } from '../../lib/useNow';
+import { LG_MEDIA_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { apiClient } from '../../services/apiClient';
 import { isOrganizer } from '../../lib/roles';
+import { ModalShell } from '../ModalShell';
 import { UserAvatar } from '../UserAvatar';
 import { useToast } from '../Toast';
 import type {
@@ -119,6 +122,9 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   // The viewer's own just-posted meetup slides into the feed once.
   const [freshMeetupId, setFreshMeetupId] = useState<string | null>(null);
   const { showToast, toast } = useToast();
+  // Below lg the composer lives in a slide-up sheet so the live feed comes first.
+  const isDesktop = useMediaQuery(LG_MEDIA_QUERY);
+  const [composerOpen, setComposerOpen] = useState(false);
 
   // A pending "Confirm close?" reverts after a few seconds.
   useEffect(() => {
@@ -308,6 +314,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
         event_chat_messages: [newMsg, ...prev.event_chat_messages],
       }));
       setAnnouncementText('');
+      setComposerOpen(false);
       await soundFeedback.playTapTick();
     } catch (err) {
       setPostingError(
@@ -356,6 +363,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
       }));
       setFreshMeetupId(newMsg.id);
       setTargetCharacter('');
+      setComposerOpen(false);
       showToast('Meetup posted');
       await soundFeedback.playTapTick();
     } catch (err) {
@@ -566,25 +574,10 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     setActivityFilter('ALL');
   };
 
-  return (
-    <div className="grid gap-5 lg:grid-cols-12">
-      {toast}
-      {/* Left 5 Cols: Cosplay & Meetup Finder. Sticky on desktop and sized to fit
-          a laptop screen; the max-height guard only scrolls on very short screens. */}
-      <div className="min-w-0 lg:col-span-5">
-        <div className="rounded-2xl border border-line bg-surface p-4 sm:p-5 lg:sticky lg:top-[116px] lg:max-h-[calc(100vh-132px)] lg:overflow-y-auto">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <MessageSquare className="h-5 w-5 text-ink-muted" />
-              <h2 className="text-base font-semibold text-ink">
-                Cosplay &amp; Meetup Finder
-              </h2>
-            </div>
-            <span className="text-xs font-medium text-ink-dim">
-              Verified Board
-            </span>
-          </div>
-
+  // Rendered once: in the desktop left column, or in the mobile sheet (never
+  // both, so the form's element ids stay unique).
+  const composerBody = (
+    <>
           {viewerIsOrganizer && (
             <div className="tm-seg mt-3 grid w-full grid-cols-2">
               <button
@@ -842,11 +835,68 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
               </button>
             </form>
           )}
+    </>
+  );
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-12">
+      {toast}
+      {/* Left 5 Cols (lg+): Cosplay & Meetup Finder. Sticky on desktop and sized to fit
+          a laptop screen; the max-height guard only scrolls on very short screens. */}
+      {isDesktop && (
+      <div className="min-w-0 lg:col-span-5">
+        <div className="rounded-2xl border border-line bg-surface p-4 sm:p-5 lg:sticky lg:top-[116px] lg:max-h-[calc(100vh-132px)] lg:overflow-y-auto">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <MessageSquare className="h-5 w-5 text-ink-muted" />
+              <h2 className="text-base font-semibold text-ink">
+                Cosplay &amp; Meetup Finder
+              </h2>
+            </div>
+            <span className="text-xs font-medium text-ink-dim">
+              Verified Board
+            </span>
+          </div>
+
+          {composerBody}
         </div>
       </div>
+      )}
+
+      {/* Below lg: the composer opens as a slide-up sheet from "+ Post Meetup". */}
+      <ModalShell
+        isOpen={!isDesktop && composerOpen}
+        onClose={() => setComposerOpen(false)}
+        title="Cosplay & Meetup Finder"
+        subtitle="Verified Board"
+        icon={<MessageSquare className="h-4 w-4" />}
+        widthClass="max-w-lg"
+      >
+        <div className="-mt-3">{composerBody}</div>
+      </ModalShell>
 
       {/* Right 7 Cols: Filterable Live Meetup Board */}
       <div className="min-w-0 space-y-3 lg:col-span-7">
+        {!isDesktop && (
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex min-w-0 items-center gap-2">
+              <MessageSquare className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
+              <h2 className="truncate text-base font-semibold text-ink">Live Meetups</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setPostingError(null);
+                setComposerOpen(true);
+              }}
+              aria-haspopup="dialog"
+              className="tm-btn-primary min-h-[44px] shrink-0 gap-1.5 px-4 py-2 text-xs"
+            >
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              <span>Post Meetup</span>
+            </button>
+          </div>
+        )}
         {/* One slim toolbar: search | location | activity | N Pinned. Sticky on
             desktop; the ::before strip fills the gap up to the event sub-nav. */}
         {showToolbar && (

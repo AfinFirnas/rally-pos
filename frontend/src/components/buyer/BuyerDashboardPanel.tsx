@@ -13,6 +13,7 @@ import {
   Lock,
   Maximize2,
   QrCode,
+  ScanLine,
   Sparkles,
   Store,
   TrendingUp,
@@ -28,6 +29,7 @@ import {
 import { leaderboardHandle } from '../../lib/accountSettings';
 import { buildEventBooths } from '../../lib/booths';
 import { TransactionItemsList } from '../TransactionItemsList';
+import { ScanReceiptModal } from './ScanReceiptModal';
 import type {
   ClientDataset,
   Event,
@@ -70,6 +72,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
   const [albumFilter, setAlbumFilter] = useState<AlbumFilter>('all');
   const [copiedQr, setCopiedQr] = useState(false);
   const [enlargedQrOpen, setEnlargedQrOpen] = useState(false);
+  const [scanReceiptOpen, setScanReceiptOpen] = useState(false);
   const [selectedBooth, setSelectedBooth] = useState<EventBooth | null>(null);
 
   useEffect(() => {
@@ -308,6 +311,15 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
               >
                 <Maximize2 className="h-3.5 w-3.5" />
                 <span>Full Brightness QR</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setScanReceiptOpen(true)}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-line-strong bg-recess/90 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-accent-400 hover:bg-raised"
+              >
+                <ScanLine className="h-3.5 w-3.5 text-brand-highlight" aria-hidden="true" />
+                <span>Scan QR</span>
               </button>
             </div>
           </div>
@@ -854,6 +866,8 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
           </div>
         </div>
       )}
+
+      <ScanReceiptModal isOpen={scanReceiptOpen} onClose={() => setScanReceiptOpen(false)} />
     </div>
   );
 };

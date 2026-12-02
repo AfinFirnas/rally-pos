@@ -10,21 +10,24 @@ from psycopg import Connection, errors as pg_errors
 from ..database import get_db
 from ..media import MIGRATION_004_MISSING
 from ..qris import QrisError, clean_qris_payload
-from ..roles import is_organizer
+from ..roles import BUYER, MERCHANT, attach_roles_one, grant_role, is_organizer
 from ..schemas import (
     BoothAnalyticsResponse,
     BoothEnvelope,
     BoothItemEnvelope,
     CreateBoothItemRequest,
+    CreateTenantProfileRequest,
     DeleteBoothItemResponse,
     TenantEventOut,
     TenantItemOut,
     TenantOut,
+    TenantProfileResponse,
     TransactionOut,
     UpdateBoothItemRequest,
     UpdateBoothProfileRequest,
+    UserOut,
 )
-from ..security import require_booth
+from ..security import get_current_user, require_booth
 from ..tenant_stats import (
     attach_total_buyers_one,
     attach_transaction_items,
@@ -41,8 +44,25 @@ router = APIRouter(prefix="/api/booths", tags=["booths"])
 tenants_router = APIRouter(prefix="/api/tenants", tags=["tenants"])
 
 
+MIGRATION_007_MISSING = (
+    "Tenant social handles are not available yet: "
+    "apply sql/migrations/007_phase11_reusable_tenant.sql."
+)
+
+
 def _migration_004_missing(exc: pg_errors.UndefinedColumn) -> HTTPException:
     return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_004_MISSING)
+
+
+def _missing_column_error(exc: pg_errors.UndefinedColumn) -> HTTPException:
+    """503 naming the migration that adds the missing column."""
+    if "social_handle" in str(exc):
+        return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_007_MISSING)
+    return migration_006_missing()
+
+
+def _brand_name_taken(exc: pg_errors.UniqueViolation) -> bool:
+    return exc.diag.constraint_name == "uq_tenants_owner_brand_ci"
 
 
 def _assert_owner(owner_user_id: Any, current_user: dict[str, Any], message: str) -> None:
@@ -151,6 +171,12 @@ def update_booth_profile(
         except QrisError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
         qris_assignment = "qris_payload = %s,"
+    # Same for social_handle (migration 007).
+    social_assignment = ""
+    social_params: tuple[Any, ...] = ()
+    if "social_handle" in sent:
+        social_assignment = "social_handle = %s,"
+        social_params = (payload.social_handle,)
 
     try:
         with conn.transaction():
@@ -163,6 +189,7 @@ def update_booth_profile(
                         description = COALESCE(%s, description),
                         default_stamp_image_url = CASE WHEN %s THEN %s ELSE default_stamp_image_url END,
                         {qris_assignment}
+                        {social_assignment}
                         updated_at = %s
                     WHERE id = %s
                     RETURNING *
@@ -173,6 +200,7 @@ def update_booth_profile(
                         "default_stamp_image_url" in sent,
                         (payload.default_stamp_image_url or "").strip() or None,
                         *qris_params,
+                        *social_params,
                         now,
                         booth["tenant_id"],
                     ),
@@ -199,11 +227,11 @@ def update_booth_profile(
                 )
                 updated = attach_total_buyers_one(cur, cur.fetchone())
     except pg_errors.UndefinedColumn as exc:
-        raise migration_006_missing() from exc
+        raise _missing_column_error(exc) from exc
     except pg_errors.UniqueViolation as exc:
         if is_booth_number_violation(exc) and clean_booth_number:
             raise booth_number_taken(clean_booth_number) from exc
-        if exc.diag.constraint_name == "uq_tenants_owner_brand_ci":
+        if _brand_name_taken(exc):
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail="You already have another brand with this name.",
@@ -213,6 +241,85 @@ def update_booth_profile(
     return BoothEnvelope(
         tenant=TenantOut.model_validate(brand),
         tenant_event=TenantEventOut.model_validate(updated),
+    )
+
+
+# ----------------------------------------------------------------------------
+# Phase 11: reusable account-level Tenant profile (no event / booth / ticket)
+# ----------------------------------------------------------------------------
+@tenants_router.post("", response_model=TenantProfileResponse, status_code=status.HTTP_201_CREATED)
+def create_tenant_profile(
+    payload: CreateTenantProfileRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
+) -> TenantProfileResponse:
+    """Create the caller's Tenant brand once, before joining any event.
+
+    Grants the global merchant role (unlocking the Visitor / Tenant switcher)
+    and switches the caller to Tenant mode. Booths are added per event later
+    via POST /api/events/{event_id}/link-booth, reusing this brand's menu and
+    QRIS. Optional columns are only written when sent, so a database without
+    migration 006 / 007 still accepts a name-only profile.
+    """
+    user_id = str(current_user["id"])
+    now = datetime.now(timezone.utc)
+
+    columns = ["id", "owner_user_id", "brand_name", "description", "default_stamp_image_url"]
+    values: list[Any] = [
+        str(uuid.uuid4()),
+        user_id,
+        payload.brand_name,
+        (payload.description or "").strip() or "Independent creator booth.",
+        None,
+    ]
+    try:
+        qris_payload = clean_qris_payload(payload.qris_payload)
+    except QrisError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    if qris_payload is not None:
+        columns.append("qris_payload")
+        values.append(qris_payload)
+    if payload.social_handle is not None:
+        columns.append("social_handle")
+        values.append(payload.social_handle)
+    columns += ["created_at", "updated_at"]
+    values += [now, now]
+    insert_sql = (
+        f"INSERT INTO public.tenants ({', '.join(columns)}) "
+        f"VALUES ({', '.join(['%s'] * len(values))}) RETURNING *"
+    )
+
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute(insert_sql, tuple(values))
+                brand = cur.fetchone()
+
+                grant_role(cur, user_id=user_id, role=BUYER)
+                grant_role(cur, user_id=user_id, role=MERCHANT)
+                cur.execute(
+                    """
+                    UPDATE public.users
+                    SET active_view_mode = 'merchant', updated_at = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (now, user_id),
+                )
+                updated_user = attach_roles_one(cur, cur.fetchone())
+    except pg_errors.UndefinedColumn as exc:
+        raise _missing_column_error(exc) from exc
+    except pg_errors.UniqueViolation as exc:
+        if _brand_name_taken(exc):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="You already have a Tenant brand with this name.",
+            ) from exc
+        raise
+
+    return TenantProfileResponse(
+        user=UserOut.model_validate(updated_user),
+        tenant=TenantOut.model_validate(brand),
     )
 
 

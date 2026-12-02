@@ -81,3 +81,62 @@ export function safeRedirectPath(raw: string | null | undefined): string | null 
 export function authPathFor(redirectPath: string): string {
   return `/auth?redirect=${encodeURIComponent(redirectPath)}`;
 }
+
+// ----------------------------------------------------------------------------
+// In-app "Scan Receipt QR" (Phase 11)
+// ----------------------------------------------------------------------------
+
+/** Claim tokens are URL-safe base64 (32 chars server-side); allow some slack. */
+const CLAIM_TOKEN_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
+const CLAIM_PATH_PATTERN = /^\/?claim\/([^/?#]+)\/?$/;
+
+export const NOT_A_CLAIM_QR_MESSAGE =
+  "That doesn't look like a Claim Receipt QR — scan the receipt QR shown after payment.";
+
+function asClaimToken(candidate: string): string | null {
+  let value = candidate;
+  try {
+    value = decodeURIComponent(candidate);
+  } catch {
+    return null;
+  }
+  return CLAIM_TOKEN_PATTERN.test(value) ? value : null;
+}
+
+/**
+ * Claim token from whatever the scanner (or a paste) produced, or null when
+ * it is not a Claim Receipt QR. Accepts:
+ *   - full URLs with a /claim/<token> path, from any origin (http/https)
+ *   - relative paths "/claim/<token>"
+ *   - the raw token itself
+ * Visitor passes (EV-XXXXXX), ticket codes and EMVCo QRIS payment strings are
+ * rejected, so a mis-scan never navigates anywhere.
+ */
+export function parseClaimTokenFromScan(raw: string | null | undefined): string | null {
+  const value = (raw ?? '').trim();
+  if (!value || value.length > 2048) return null;
+  // EMVCo payment QR (QRIS): starts with Tag 00 = "01".
+  if (value.startsWith('000201')) return null;
+
+  if (/^[a-z][a-z0-9+.-]*:/i.test(value)) {
+    let url: URL;
+    try {
+      url = new URL(value);
+    } catch {
+      return null;
+    }
+    if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+    const match = CLAIM_PATH_PATTERN.exec(url.pathname);
+    return match ? asClaimToken(match[1]) : null;
+  }
+
+  const pathOnly = value.split(/[?#]/, 1)[0];
+  const pathMatch = CLAIM_PATH_PATTERN.exec(pathOnly);
+  if (pathMatch) return asClaimToken(pathMatch[1]);
+  if (value.includes('/')) return null;
+
+  // Raw token. EV-XXXXXX passes and TKT-... codes are far shorter than 16 chars,
+  // but reject their shapes explicitly in case either format ever grows.
+  if (/^EV-[A-Z0-9]+$/i.test(value) || /^TKT-/i.test(value)) return null;
+  return asClaimToken(value);
+}

@@ -319,8 +319,33 @@ Legacy request keys `booth_name` and `booth_bio` are still accepted as aliases o
 }
 ```
 
+### `POST /api/tenants`
+**Phase 11 (migration 007).** Create the caller's reusable, account-level Tenant brand once. No event, booth number or ticket code: booths are added per event with `link-booth` below, reusing this brand's menu (`tenant_items`) and QRIS. Grants the global `merchant` role (unlocking the Visitor / Tenant switcher) and sets `active_view_mode: "merchant"`.
+
+**Request Body:**
+```json
+{
+  "brand_name": "Tsukimi Doujin Circle",
+  "description": "Artbooks and acrylic standees (optional)",
+  "qris_payload": "000201010211...6304XXXX (optional; validated TLV + CRC-16)",
+  "social_handle": "@tsukimi.circle (optional, max 120 chars)"
+}
+```
+
+**Response (`201 Created`):**
+```json
+{
+  "user": { "...User (roles includes 'merchant', active_view_mode: 'merchant')" },
+  "tenant": { "...Tenant (qris_payload, social_handle)" }
+}
+```
+
+Errors: `422` (name under 2 characters, invalid QRIS, handle too long), `409` (the caller already has a brand with this name, case-insensitive), `503` (`social_handle` sent before migration 007 is applied).
+
 ### `POST /api/events/:eventId/link-booth`
-Upgrade the signed-in attendee to Merchant / Booth mode by claiming a Booth Event Ticket Code (`role_type: "merchant"`). Same brand-reuse rules, request body and `409 Conflict` as check-in (legacy `booth_name` / `bio` keys accepted). An existing brand is **not** renamed here; use `PATCH /api/booths/:tenantEventId`.
+"Join as Booth": check the caller's existing Tenant brand into one event by claiming a Booth Event Ticket Code (`role_type: "merchant"`) with a Booth No. Pass `tenant_id` to pick one of several brands (defaults to the most recently updated). Same request body and booth-number `409 Conflict` as check-in (legacy `booth_name` / `bio` keys accepted and only used when the caller has no brand yet). An existing brand is **not** renamed here; use `PATCH /api/booths/:tenantEventId`.
+
+Errors: `404` unknown code, `400` Visitor (attendee) code, `409` code claimed by another user, `409` booth number taken, `409` the brand already has a booth at this event (the extra code stays unclaimed). Re-sending the code you already claimed returns your existing booth.
 
 **Response (`200 OK`):**
 ```json
@@ -355,7 +380,7 @@ Event detail for one event: its booths, their brands and menus, and the caller's
 ### `PATCH /api/booths/:tenantEventId`
 Partial update of a booth and its brand (booth owner or organizer). Omitted fields are unchanged.
 
-- Brand-level (shared by **every** event): `brand_name` (min 2; legacy alias `booth_name`), `description`, `default_stamp_image_url`.
+- Brand-level (shared by **every** event): `brand_name` (min 2; legacy alias `booth_name`), `description`, `default_stamp_image_url`, `qris_payload`, `social_handle` (`""` / `null` clears it; migration 007).
 - Booth-level (this event only): `booth_number`, `stamp_image_url` (per-event artwork override; send `null` to clear it and fall back to the brand default).
 
 Returns `409 Conflict` if `booth_number` is already used by another booth in the same event (case-insensitive), or if the owner already has another brand with that `brand_name`.
@@ -620,10 +645,16 @@ Create a new draft convention event.
   "description": "Live Dual-IDR POS & Stamp Rally event.",
   "min_stamp_spend_idr": 20000,
   "admin_void_pin": "123456",
-  "meetup_locations": ["Main Stage", "West Atrium", "Food Court"]
+  "meetup_locations": ["Main Stage", "West Atrium", "Food Court"],
+  "start_date": "2026-11-14",
+  "end_date": "2026-11-15",
+  "event_time": "10:00 – 18:00 WIB",
+  "venue_location": "ICE BSD City, Hall 5–7"
 }
 ```
 `meetup_locations` is optional (defaults listed under *Shared Model Fields*). When provided it is validated like the PATCH below.
+
+**Schedule & venue (migration 008), all optional:** `start_date` / `end_date` are ISO dates (`YYYY-MM-DD`); `end_date` is only for multi-day events, needs a `start_date` on or before it, and is stored as `null` when equal to it. `event_time` (max 60 chars) and `venue_location` (max 160 chars) are free text, whitespace-collapsed; blank means "not set". Violations return `422`. Every `Event` response carries the four fields (`null` when unset). Sending them before migration 008 is applied returns `503`.
 
 **Response (`201 Created` / `200 OK`):**
 ```json
@@ -633,7 +664,7 @@ Create a new draft convention event.
 ```
 
 ### `PATCH /api/organizer/events/:eventId`
-Partially update an event's configuration. Organizer only. Currently supports `meetup_locations`.
+Partially update an event's configuration. Organizer only. Supports `meetup_locations` and the schedule fields `start_date`, `end_date`, `event_time`, `venue_location` (written only when sent; `null` / `""` clears; the date range is checked against the stored values).
 
 **Request Body:**
 ```json

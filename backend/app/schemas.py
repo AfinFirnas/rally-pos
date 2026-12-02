@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 from uuid import UUID
 
@@ -168,11 +168,21 @@ class EventOut(ApiBaseModel):
     venue_zones: list[str] = Field(default_factory=list)
     meetup_locations: list[str] = Field(default_factory=lambda: list(DEFAULT_MEETUP_LOCATIONS))
     event_date: str | None = None
+    # Migration 008: public schedule & venue (ISO dates "YYYY-MM-DD").
+    start_date: str | None = None
+    end_date: str | None = None
+    event_time: str | None = None
+    venue_location: str | None = None
     started_at: str | None = None
     ended_at: str | None = None
     created_by: str | None = None
     created_at: str
     updated_at: str
+
+    @field_validator("start_date", "end_date", mode="before")
+    @classmethod
+    def _coerce_plain_dates(cls, v: Any) -> Any:
+        return v.isoformat() if isinstance(v, date) else v
 
     @field_validator("id", "created_by", mode="before")
     @classmethod
@@ -242,6 +252,8 @@ class TenantOut(ApiBaseModel):
     default_stamp_image_url: str | None = None
     # Phase 10: static EMVCo QRIS string (None until set / before migration 006).
     qris_payload: str | None = None
+    # Phase 11: optional Instagram / X handle or portfolio link (migration 007).
+    social_handle: str | None = None
     created_at: str
     updated_at: str
 
@@ -606,6 +618,56 @@ class LinkBoothRequest(BaseModel):
     )
 
 
+SOCIAL_HANDLE_MAX_LENGTH = 120
+
+
+def normalize_social_handle(raw: str | None) -> str | None:
+    """Trim a social / portfolio handle; blank means "not set"."""
+    value = " ".join((raw or "").split())
+    if not value:
+        return None
+    if len(value) > SOCIAL_HANDLE_MAX_LENGTH:
+        raise ValueError(f"Social / portfolio handle must be at most {SOCIAL_HANDLE_MAX_LENGTH} characters.")
+    return value
+
+
+class CreateTenantProfileRequest(BaseModel):
+    """Phase 11: one-time, account-level Tenant brand. No event, booth or ticket.
+
+    Booths are added per event later with POST /api/events/{event_id}/link-booth,
+    which reuses this brand's menu and QRIS.
+    """
+
+    brand_name: str = Field(
+        min_length=2,
+        max_length=100,
+        validation_alias=AliasChoices("brand_name", "booth_name"),
+    )
+    description: str | None = Field(
+        default=None,
+        max_length=500,
+        validation_alias=AliasChoices("description", "brand_description", "bio"),
+    )
+    # Static EMVCo QRIS string; validated (TLV + CRC + Tag 59) before it is stored.
+    qris_payload: str | None = Field(default=None, max_length=600)
+    social_handle: str | None = Field(default=None, max_length=200)
+
+    @field_validator("brand_name", mode="before")
+    @classmethod
+    def _clean_brand_name(cls, v: Any) -> Any:
+        return " ".join(v.split()) if isinstance(v, str) else v
+
+    @field_validator("social_handle", mode="after")
+    @classmethod
+    def _clean_social_handle(cls, v: str | None) -> str | None:
+        return normalize_social_handle(v)
+
+
+class TenantProfileResponse(BaseModel):
+    user: UserOut
+    tenant: TenantOut
+
+
 class LinkBoothResponse(BaseModel):
     user: UserOut
     tenant: TenantOut
@@ -642,6 +704,13 @@ class UpdateBoothProfileRequest(BaseModel):
     # Brand-level static EMVCo QRIS string; "" or null removes it. Validated
     # (TLV + Tag 63 CRC-16 + Tag 59) before it is stored.
     qris_payload: str | None = Field(default=None, max_length=600)
+    # Brand-level social / portfolio handle; "" or null removes it (migration 007).
+    social_handle: str | None = Field(default=None, max_length=200)
+
+    @field_validator("social_handle", mode="after")
+    @classmethod
+    def _clean_social_handle(cls, v: str | None) -> str | None:
+        return normalize_social_handle(v)
 
 
 class TenantEnvelope(BaseModel):
@@ -873,7 +942,55 @@ class ToggleMeetupInterestResponse(BaseModel):
 # ============================================================================
 
 
-class CreateEventRequest(BaseModel):
+EVENT_TIME_MAX_LENGTH = 60
+VENUE_LOCATION_MAX_LENGTH = 160
+
+
+def _clean_optional_text(value: str | None, max_length: int, label: str) -> str | None:
+    text = " ".join((value or "").split())
+    if not text:
+        return None
+    if len(text) > max_length:
+        raise ValueError(f"{label} must be at most {max_length} characters.")
+    return text
+
+
+class EventScheduleFields(BaseModel):
+    """Migration 008 schedule & venue. Blank text means "not set".
+
+    end_date is optional (single-day events) but needs a start_date on or
+    before it.
+    """
+
+    start_date: date | None = None
+    end_date: date | None = None
+    event_time: str | None = Field(default=None, max_length=200)
+    venue_location: str | None = Field(default=None, max_length=400)
+
+    @field_validator("start_date", "end_date", mode="before")
+    @classmethod
+    def _blank_date_is_none(cls, v: Any) -> Any:
+        return None if isinstance(v, str) and not v.strip() else v
+
+    @field_validator("event_time", mode="after")
+    @classmethod
+    def _clean_event_time(cls, v: str | None) -> str | None:
+        return _clean_optional_text(v, EVENT_TIME_MAX_LENGTH, "Event time")
+
+    @field_validator("venue_location", mode="after")
+    @classmethod
+    def _clean_venue_location(cls, v: str | None) -> str | None:
+        return _clean_optional_text(v, VENUE_LOCATION_MAX_LENGTH, "Location / venue")
+
+
+def check_event_date_range(start: date | None, end: date | None) -> None:
+    if end is not None and start is None:
+        raise ValueError("Add a start date before the end date.")
+    if start is not None and end is not None and end < start:
+        raise ValueError("End date cannot be before the start date.")
+
+
+class CreateEventRequest(EventScheduleFields):
     name: str = Field(min_length=2, max_length=120)
     description: str = ""
     min_stamp_spend_idr: int = Field(ge=0)
@@ -888,9 +1005,21 @@ class CreateEventRequest(BaseModel):
     def _clean_meetup_locations(cls, v: list[str]) -> list[str]:
         return normalize_meetup_locations(v)
 
+    @model_validator(mode="after")
+    def _check_dates(self) -> "CreateEventRequest":
+        # Single-day: an end date equal to the start date is stored as NULL.
+        check_event_date_range(self.start_date, self.end_date)
+        if self.end_date is not None and self.end_date == self.start_date:
+            self.end_date = None
+        return self
 
-class UpdateEventRequest(BaseModel):
-    """Partial update: omitted (or null) fields leave the stored value unchanged."""
+
+class UpdateEventRequest(EventScheduleFields):
+    """Partial update: omitted fields leave the stored value unchanged.
+
+    meetup_locations: null is ignored. Schedule fields (start_date, end_date,
+    event_time, venue_location) are written only when sent; null / "" clears.
+    """
 
     meetup_locations: list[str] | None = None
 

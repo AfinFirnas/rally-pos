@@ -365,8 +365,8 @@ export const AuthPage: React.FC = () => {
                 <div className="flex items-center gap-2 rounded-xl border border-line bg-raised px-3 py-2 text-xs text-ink-muted">
                   <CheckCircle2 className="h-4 w-4 shrink-0 text-ink-muted" />
                   <span>
-                    Starts as a <strong>Visitor Pass</strong>. Register as a tenant anytime with a booth
-                    ticket code.
+                    Starts as a <strong>Visitor Pass</strong>. Register as a Tenant anytime from your account
+                    menu, then join events as a booth.
                   </span>
                 </div>
               )}

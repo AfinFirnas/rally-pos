@@ -37,6 +37,11 @@ import {
   getMeetupStatus,
 } from '../lib/meetupTimers';
 import { isAcceptableSquareImageUrl } from '../lib/squareImage';
+import {
+  normalizeEventSchedule,
+  type EventSchedule,
+  type EventScheduleInput,
+} from '../lib/eventSchedule';
 import { isServerSetupMessage, toUserFacingMessage } from '../lib/userFacingError';
 import { SseParser, toLiveEvent, type LiveEvent } from '../lib/liveEvents';
 import {
@@ -136,9 +141,30 @@ export interface EventsBootstrapResponse {
   users: User[];
 }
 
+const SCHEDULE_KEYS = ['start_date', 'end_date', 'event_time', 'venue_location'] as const;
+
+/**
+ * Demo stores saved before migration 008 lack schedule fields: seeded events
+ * get the seed's values (like the migration's backfill), others stay unset.
+ */
+function backfillDemoEventSchedule(event: Event): Event {
+  const seedEvent = DEMO_SEED_DATA.events.find((e) => e.id === event.id);
+  if (!seedEvent) return event;
+  const next = { ...event };
+  for (const key of SCHEDULE_KEYS) {
+    if (next[key] === undefined) next[key] = seedEvent[key] ?? null;
+  }
+  return next;
+}
+
 function normalizeEventMeetupLocations(event: Event): Event {
+  // Servers before migration 008 omit the schedule fields: treat as unset.
+  const schedule = Object.fromEntries(
+    SCHEDULE_KEYS.map((key) => [key, event[key] ?? null])
+  ) as Pick<Event, (typeof SCHEDULE_KEYS)[number]>;
   return {
     ...event,
+    ...schedule,
     meetup_locations: Array.isArray(event.meetup_locations)
       ? event.meetup_locations
       : [...DEFAULT_MEETUP_LOCATIONS],
@@ -247,6 +273,43 @@ export interface CheckInResponse {
 
 export type LinkBoothRequest = CheckInRequest;
 
+/**
+ * Phase 11: one-time, account-level Tenant brand (POST /api/tenants). No event,
+ * booth number or ticket code: booths are added per event with linkBooth().
+ */
+export interface CreateTenantProfileRequest {
+  brand_name: string;
+  description?: string;
+  /** Static EMVCo QRIS string (validated CRC-16); omit to add it later in Booth Setup. */
+  qris_payload?: string;
+  /** Instagram / X handle or portfolio link. */
+  social_handle?: string;
+}
+
+export interface TenantProfileResponse {
+  user: User;
+  tenant: Tenant;
+}
+
+export const SOCIAL_HANDLE_MAX_LENGTH = 120;
+
+/** Collapse whitespace; blank = not set. Mirrors backend normalize_social_handle. */
+export function normalizeSocialHandle(raw: string | null | undefined): string | null {
+  const value = (raw ?? '').split(/\s+/).filter(Boolean).join(' ');
+  if (!value) return null;
+  if (value.length > SOCIAL_HANDLE_MAX_LENGTH) {
+    throw new ApiHttpError(
+      `Social / portfolio handle must be at most ${SOCIAL_HANDLE_MAX_LENGTH} characters.`,
+      422
+    );
+  }
+  return value;
+}
+
+export function alreadyHasBoothMessage(boothNumber: string, eventName: string): string {
+  return `You already have booth ${boothNumber} at ${eventName}. Open the Event Hub to manage it.`;
+}
+
 export interface LinkBoothResponse {
   user: User;
   tenant: Tenant;
@@ -265,6 +328,8 @@ export interface UpdateBoothProfileRequest {
   stamp_image_url?: string | null;
   /** Brand-level static EMVCo QRIS string; "" / null removes it. */
   qris_payload?: string | null;
+  /** Brand-level social / portfolio handle; "" / null removes it. */
+  social_handle?: string | null;
 }
 
 export interface BoothEnvelope {
@@ -489,7 +554,7 @@ export function loadLocalDataset(): DemoSeedDataset {
     const transactions = (parsed.transactions ?? []).map(normalizeTransaction);
     const normalized: DemoSeedDataset = {
       ...parsed,
-      events: parsed.events.map(normalizeEventMeetupLocations),
+      events: parsed.events.map((e) => normalizeEventMeetupLocations(backfillDemoEventSchedule(e))),
       transactions,
       // total_buyers is derived; always recompute it from local transactions.
       tenant_events: withTotalBuyers(parsed.tenant_events, transactions),
@@ -1612,6 +1677,94 @@ export const apiClient = {
     );
   },
 
+  /**
+   * Phase 11: create the caller's reusable Tenant brand without joining an
+   * event. Grants the merchant role (Visitor / Tenant switcher) and switches
+   * the user to Tenant mode, exactly like POST /api/tenants.
+   */
+  async createTenantProfile(
+    payload: CreateTenantProfileRequest,
+    userId?: string
+  ): Promise<TenantProfileResponse> {
+    const body: CreateTenantProfileRequest = {
+      brand_name: payload.brand_name.split(/\s+/).filter(Boolean).join(' '),
+      description: payload.description?.trim() || undefined,
+      qris_payload: payload.qris_payload ? normalizeQrisInput(payload.qris_payload) || undefined : undefined,
+      social_handle: payload.social_handle?.trim() || undefined,
+    };
+
+    return requestWithFallback<TenantProfileResponse>(
+      '/api/tenants',
+      {
+        method: 'POST',
+        body: JSON.stringify(body),
+      },
+      () =>
+        mutateLocalDataset((prev) => {
+          const currentUser = prev.users.find((u) => u.id === resolveCurrentLocalUserId(userId));
+          if (!currentUser) throw new ApiHttpError('Please sign in first.', 401);
+
+          const brandName = body.brand_name;
+          if (brandName.length < 2) {
+            throw new ApiHttpError('Brand / Booth name must be at least 2 characters.', 422);
+          }
+          if (brandName.length > 100) {
+            throw new ApiHttpError('Brand / Booth name must be at most 100 characters.', 422);
+          }
+          let qrisPayload: string | null = null;
+          if (body.qris_payload) {
+            const parsed = parseQris(body.qris_payload);
+            if (!parsed.ok) throw new ApiHttpError(parsed.error, 422);
+            qrisPayload = body.qris_payload;
+          }
+          const socialHandle = normalizeSocialHandle(body.social_handle);
+          if (
+            prev.tenants.some(
+              (t) =>
+                t.owner_user_id === currentUser.id &&
+                t.brand_name.trim().toLowerCase() === brandName.toLowerCase()
+            )
+          ) {
+            throw new ApiHttpError('You already have a Tenant brand with this name.', 409);
+          }
+
+          const nowIso = new Date().toISOString();
+          const brand: Tenant = {
+            id: createUuid(),
+            owner_user_id: currentUser.id,
+            brand_name: brandName,
+            description: body.description || 'Independent creator booth.',
+            default_stamp_image_url: null,
+            qris_payload: qrisPayload,
+            social_handle: socialHandle,
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          const grant = (assignments: DemoSeedDataset['user_role_assignments'], role: UserTypeCode) =>
+            grantRole(assignments, {
+              userId: currentUser.id,
+              role,
+              eventId: null,
+              createdAt: nowIso,
+              createId: createUuid,
+            });
+          const nextAssignments = grant(grant(prev.user_role_assignments, BUYER), MERCHANT);
+          const updatedUser: UserRecord = {
+            ...toUserRecord(currentUser),
+            active_view_mode: 'merchant',
+            updated_at: nowIso,
+          };
+          const next: DemoSeedDataset = {
+            ...prev,
+            tenants: [...prev.tenants, brand],
+            users: prev.users.map((u) => (u.id === currentUser.id ? updatedUser : u)),
+            user_role_assignments: nextAssignments,
+          };
+          return { next, result: { user: hydrateUser(next, updatedUser), tenant: brand } };
+        })
+    );
+  },
+
   async linkBooth(
     eventId: string,
     payload: LinkBoothRequest,
@@ -1645,6 +1798,24 @@ export const apiClient = {
           throw new Error(
             'This Event Ticket Code is an Attendee ticket. Please enter a Booth Event Ticket Code.'
           );
+        }
+        // Same order and status codes as the backend's link-booth.
+        const linkUserId = resolveCurrentLocalUserId(userId);
+        if (ticket.claimed_by_user_id && ticket.claimed_by_user_id !== linkUserId) {
+          throw new ApiHttpError(
+            'This Event Ticket Code has already been claimed by another attendee.',
+            409
+          );
+        }
+        const ownedBrandIds = new Set(
+          findUserBrands(dataset, linkUserId).map((b) => b.id)
+        );
+        const existingBooth = dataset.tenant_events.find(
+          (te) => te.event_id === eventId && ownedBrandIds.has(te.tenant_id)
+        );
+        if (existingBooth && ticket.claimed_by_user_id !== linkUserId) {
+          const eventName = dataset.events.find((e) => e.id === eventId)?.name ?? 'this event';
+          throw new ApiHttpError(alreadyHasBoothMessage(existingBooth.booth_number, eventName), 409);
         }
 
         // Same flow as check-in: reuse the user's brand, or create one if they have none.
@@ -1722,9 +1893,15 @@ export const apiClient = {
             qrisPayload = raw || null;
           }
 
+          const socialHandle =
+            payload.social_handle !== undefined
+              ? normalizeSocialHandle(payload.social_handle)
+              : brand.social_handle ?? null;
+
           const updatedBrand: Tenant = {
             ...brand,
             qris_payload: qrisPayload,
+            social_handle: socialHandle,
             brand_name: brandName ?? brand.brand_name,
             description: payload.description?.trim() ?? brand.description,
             default_stamp_image_url:
@@ -2798,14 +2975,22 @@ export const apiClient = {
       hidden_bounty_bonus_idr?: number;
       venue_zones?: string[];
       meetup_locations?: string[];
-    },
+    } & EventScheduleInput,
     createdByUserId?: string
   ): Promise<{ event: Event }> {
+    let schedule: EventSchedule;
+    try {
+      schedule = normalizeEventSchedule(payload);
+    } catch (err) {
+      // Same 422 the backend returns for a bad date range / overlong text.
+      throw new ApiHttpError(err instanceof Error ? err.message : 'Invalid event schedule.', 422);
+    }
+    const body = { ...payload, ...schedule };
     const response = await requestWithFallback<{ event: Event }>(
       '/api/organizer/events',
       {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       },
       () =>
         mutateLocalDataset((prev) => {
@@ -2828,6 +3013,7 @@ export const apiClient = {
             meetup_locations:
               payload.meetup_locations ?? [...DEFAULT_MEETUP_LOCATIONS],
             event_date: nowIso,
+            ...schedule,
             started_at: null,
             ended_at: null,
             created_by: createdByUserId ?? getLocalSessionUserId(),
