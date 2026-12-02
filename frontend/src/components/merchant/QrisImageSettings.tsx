@@ -101,7 +101,7 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({ tenantId }
             type="button"
             disabled={!linkInput.trim()}
             onClick={() => store(linkInput)}
-            className="min-h-[36px] flex-1 rounded-lg bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-white hover:bg-brand-hover disabled:opacity-40 sm:min-h-0 sm:flex-none"
+            className="min-h-[36px] flex-1 rounded-lg bg-brand px-2.5 py-1.5 text-[11px] font-semibold text-on-brand hover:bg-brand-hover disabled:opacity-40 sm:min-h-0 sm:flex-none"
           >
             Save
           </button>

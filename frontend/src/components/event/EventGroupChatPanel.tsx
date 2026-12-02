@@ -413,7 +413,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     return (
       <span
         className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
-          urgent ? 'border-gold/40 bg-gold/10 text-gold' : 'border-line bg-recess text-ink-muted'
+          urgent ? 'border-gold/40 bg-gold/10 text-gold-ink' : 'border-line bg-recess text-ink-muted'
         }`}
         title={`Ends at ${formatClock(msg.expires_at ?? '')}`}
       >
@@ -533,7 +533,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   const renderAnnouncement = (msg: EventChatMessage) => (
     <>
       <div className="flex items-center gap-2 text-xs">
-        <Megaphone className="h-3.5 w-3.5 shrink-0 text-gold" aria-hidden="true" />
+        <Megaphone className="h-3.5 w-3.5 shrink-0 text-gold-ink" aria-hidden="true" />
         <span className="font-semibold text-ink">Official Announcement</span>
         {msg.is_pinned && (
           <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-ink-dim">
@@ -644,7 +644,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                   type="checkbox"
                   checked={pinAnnouncement}
                   onChange={(e) => setPinAnnouncement(e.target.checked)}
-                  className="h-4 w-4 rounded border-line bg-canvas accent-brand"
+                  className="h-4 w-4 rounded border-line bg-recess accent-brand"
                 />
                 <span>Pin announcement to top of board</span>
               </label>
@@ -842,7 +842,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
         {/* One slim toolbar: search | location | activity | N Pinned. Sticky on
             desktop; the ::before strip fills the gap up to the event sub-nav. */}
         {showToolbar && (
-          <div className="relative z-20 border-b border-line bg-canvas pb-2 lg:sticky lg:top-[116px] lg:before:absolute lg:before:inset-x-0 lg:before:bottom-full lg:before:h-4 lg:before:bg-canvas lg:before:content-['']">
+          <div className="relative z-20 border-b border-line bg-chrome pb-2 backdrop-blur-md lg:sticky lg:top-[116px] lg:before:absolute lg:before:inset-x-0 lg:before:bottom-full lg:before:h-4 lg:before:bg-chrome lg:before:backdrop-blur-md lg:before:content-['']">
             <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
               {showMeetupFilters && (
                 <>
@@ -919,7 +919,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                     onClick={() => setPinnedOpen((prev) => !prev)}
                     aria-expanded={pinnedOpen}
                     aria-controls="pinned-announcements"
-                    className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold tabular-nums text-gold transition ${
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold tabular-nums text-gold-ink transition ${
                       pinnedOpen
                         ? 'border-gold/60 bg-gold/15'
                         : 'border-gold/35 bg-gold/10 hover:border-gold/60'

@@ -193,7 +193,7 @@ export const EventsDirectoryPage: React.FC = () => {
     <div className="mx-auto max-w-6xl space-y-8 px-4 py-6 sm:py-8">
       {/* Header */}
       <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
+        <div className="sky-glass min-w-0 px-4 py-3">
           <p className="text-xs font-semibold text-ink-muted">Convention Directory</p>
           <h1 className="mt-1 text-2xl font-semibold text-ink sm:text-3xl">
             Events &amp; Stamp Rallies
@@ -226,7 +226,7 @@ export const EventsDirectoryPage: React.FC = () => {
 
       {/* Live Active Events */}
       <section className="space-y-4">
-        <div className="flex items-center gap-2">
+        <div className="sky-heading">
           <Sparkles className="h-5 w-5 text-ink-muted" />
           <h2 className="text-lg font-semibold text-ink">Live Events</h2>
         </div>
@@ -238,7 +238,7 @@ export const EventsDirectoryPage: React.FC = () => {
       {/* Past Events */}
       {archivedEvents.length > 0 && (
         <section className="space-y-4">
-          <div className="flex items-center gap-2">
+          <div className="sky-heading">
             <Calendar className="h-5 w-5 text-ink-dim" />
             <h2 className="text-lg font-semibold text-ink-muted">Past Events</h2>
           </div>

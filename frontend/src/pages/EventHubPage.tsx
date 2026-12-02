@@ -65,7 +65,7 @@ const MeetupsCountBadge: React.FC<{ messages: EventChatMessage[]; eventId: strin
   const count = countActiveMeetups(messages, eventId, nowMs);
   if (count === 0) return null;
   return (
-    <span className="absolute -right-2.5 -top-1.5 min-w-[16px] rounded-full bg-brand px-1 text-center text-[10px] font-semibold leading-4 text-white tabular-nums">
+    <span className="absolute -right-2.5 -top-1.5 min-w-[16px] rounded-full bg-brand px-1 text-center text-[10px] font-semibold leading-4 text-on-brand tabular-nums">
       {count > 99 ? '99+' : count}
       <span className="sr-only"> active meetups</span>
     </span>
@@ -171,7 +171,7 @@ export const EventHubPage: React.FC = () => {
   if (!event) {
     return (
       <div className="mx-auto max-w-2xl px-4 py-12 text-center">
-        <h1 className="text-xl font-bold text-white">Event Not Found</h1>
+        <h1 className="text-xl font-bold text-ink">Event Not Found</h1>
         <p className="mt-2 text-sm text-ink-muted">
           This event may have ended or the link is no longer valid.
         </p>
@@ -261,13 +261,13 @@ export const EventHubPage: React.FC = () => {
     // pb-24 below md clears the fixed bottom tab bar (56px + safe area).
     <div className="pb-24 md:pb-10">
       {/* Bar 2: unified event sub-nav (~48px) */}
-      <div className="sticky top-0 md:top-[52px] z-30 border-b border-line bg-canvas/95 backdrop-blur-md">
+      <div className="sticky top-0 md:top-[52px] z-30 border-b border-line sky-chrome">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 px-4 lg:flex-nowrap">
           {/* Left: back + event name + booth badge */}
           <div className="order-1 flex h-12 min-w-0 flex-1 items-center gap-2 lg:flex-none">
             <Link
               to="/events"
-              className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-ink transition hover:text-brand-hover"
+              className="inline-flex min-w-0 items-center gap-1.5 text-sm font-semibold text-ink transition hover:text-brand-highlight"
               title="Back to Events"
             >
               <ArrowLeft className="h-4 w-4 shrink-0 text-ink-muted" />
@@ -320,13 +320,13 @@ export const EventHubPage: React.FC = () => {
           {/* Right: gamified booth signals + sound toggle */}
           <div className="order-2 flex h-12 shrink-0 items-center gap-2 lg:order-3">
             {showBoothBadge && booth?.is_cold_bounty && (
-              <span className="hidden items-center gap-1 rounded-full border border-gold/40 bg-gold/10 px-2 py-0.5 text-[11px] font-semibold text-gold sm:inline-flex">
+              <span className="hidden items-center gap-1 rounded-full border border-gold/40 bg-gold/10 px-2 py-0.5 text-[11px] font-semibold text-gold-ink sm:inline-flex">
                 <Sparkles className="h-3 w-3" />
                 Gold Boost {booth.cold_bounty_multiplier ?? event.cold_bounty_multiplier}x
               </span>
             )}
             {showBoothBadge && booth?.is_hidden_bounty && (
-              <span className="inline-flex items-center gap-1 rounded-full border border-gold/40 bg-gold/10 px-2 py-0.5 text-[11px] font-semibold text-gold">
+              <span className="inline-flex items-center gap-1 rounded-full border border-gold/40 bg-gold/10 px-2 py-0.5 text-[11px] font-semibold text-gold-ink">
                 <Gift className="h-3 w-3" />
                 <span className="hidden sm:inline">Hidden Bounty</span>
               </span>
@@ -423,7 +423,7 @@ export const EventHubPage: React.FC = () => {
 
       {/* Mobile bottom tab bar (<md). Modals (z-50+) render above it. */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface pb-[env(safe-area-inset-bottom)] md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-line sky-chrome pb-[env(safe-area-inset-bottom)] md:hidden"
         aria-label={hubNavLabel}
       >
         <div
@@ -449,7 +449,7 @@ export const EventHubPage: React.FC = () => {
                   />
                 )}
                 <span className="relative">
-                  <tab.Icon className={`h-5 w-5 ${active ? 'text-brand-hover' : ''}`} />
+                  <tab.Icon className={`h-5 w-5 ${active ? 'text-brand-highlight' : ''}`} />
                   {tab.id === 'chat' && (
                     <MeetupsCountBadge
                       messages={liveDataset.event_chat_messages}
@@ -514,7 +514,7 @@ const MissingEventBoothNotice: React.FC<{
     <div className="mx-auto max-w-lg rounded-2xl border border-line bg-surface p-6">
       <div className="flex items-center gap-2 text-ink-muted">
         <Store className="h-5 w-5" />
-        <h2 className="text-lg font-bold text-white">Link Booth for {eventName}</h2>
+        <h2 className="text-lg font-bold text-ink">Link Booth for {eventName}</h2>
       </div>
       <p className="mt-1 text-xs text-ink-muted">
         You haven&apos;t registered a booth in this event yet. Enter the Booth Event Ticket

@@ -138,18 +138,18 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/85 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="unified-checkin-title"
     >
-      <div className="w-full max-w-md rounded-t-3xl border border-slate-800 bg-slate-900 p-6 shadow-2xl sm:rounded-2xl">
+      <div className="w-full max-w-md rounded-t-3xl border border-line bg-surface p-6 shadow-2xl sm:rounded-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <p className="text-xs font-semibold text-indigo-300">Event Check-In</p>
+            <p className="text-xs font-semibold text-brand-highlight">Event Check-In</p>
             <h2
               id="unified-checkin-title"
-              className="mt-0.5 text-lg font-bold text-white"
+              className="mt-0.5 text-lg font-bold text-ink"
             >
               {event.name}
             </h2>
@@ -158,7 +158,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-400 transition hover:bg-slate-800 hover:text-white"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-ink-muted transition hover:bg-raised hover:text-ink"
               aria-label="Close check-in dialog"
             >
               <X className="h-5 w-5" />
@@ -168,23 +168,23 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
 
         {checkInResult ? (
           <div className="mt-5 space-y-4">
-            <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 p-4 text-center">
-              <CheckCircle2 className="mx-auto h-10 w-10 text-emerald-400" />
-              <h3 className="mt-2 text-base font-bold text-white">
+            <div className="rounded-2xl border border-success-500/35 bg-success-500/10 p-4 text-center">
+              <CheckCircle2 className="mx-auto h-10 w-10 text-success-400" />
+              <h3 className="mt-2 text-base font-bold text-ink">
                 Checked In &amp; Stamp #1 Unlocked
               </h3>
-              <p className="mt-1 text-xs text-emerald-200">
+              <p className="mt-1 text-xs text-success-200">
                 Your event passport is ready ({1}/{totalStampSlots} stamps collected).
               </p>
             </div>
 
-            <div className="rounded-xl border border-slate-800 bg-slate-950 p-4 text-center">
-              <p className="text-xs font-medium text-slate-400">Your Event Pass ID</p>
-              <p className="mt-1 font-mono text-2xl font-extrabold tracking-widest text-indigo-300 tabular-nums">
+            <div className="rounded-xl border border-line bg-recess p-4 text-center">
+              <p className="text-xs font-medium text-ink-muted">Your Event Pass ID</p>
+              <p className="mt-1 font-mono text-2xl font-extrabold tracking-widest text-brand-highlight tabular-nums">
                 {checkInResult.participant.qr_code}
               </p>
               {checkInResult.tenant && checkInResult.tenantEvent && (
-                <p className="mt-2 text-xs text-emerald-300">
+                <p className="mt-2 text-xs text-success-300">
                   Booth Activated: <strong>{checkInResult.tenant.brand_name}</strong> (
                   {checkInResult.tenantEvent.booth_number})
                   {!checkInResult.isNewBrand && ' · your saved menu is ready'}
@@ -195,7 +195,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
             <button
               type="button"
               onClick={() => onSuccessEnter?.(event.id, checkInResult)}
-              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-indigo-500"
+              className="flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-sm font-bold text-on-brand transition hover:bg-brand-hover"
             >
               <span>Open My Pass</span>
               <ArrowRight className="h-4 w-4" />
@@ -206,7 +206,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
             {inlineError && (
               <div
                 role="alert"
-                className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-3.5 py-2.5 text-xs font-medium text-rose-200"
+                className="rounded-xl border border-danger-500/40 bg-danger-500/15 px-3.5 py-2.5 text-xs font-medium text-danger-200"
               >
                 {inlineError}
               </div>
@@ -215,12 +215,12 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
             <div>
               <label
                 htmlFor="unified-ticket-code-input"
-                className="mb-1.5 block text-xs font-semibold text-slate-200"
+                className="mb-1.5 block text-xs font-semibold text-ink"
               >
                 Event Ticket Code
               </label>
               <div className="relative">
-                <Ticket className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                <Ticket className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-dim" />
                 <input
                   id="unified-ticket-code-input"
                   type="text"
@@ -230,13 +230,13 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
                     if (inlineError) setInlineError(null);
                   }}
                   placeholder="Enter your Event Ticket Code"
-                  className="min-h-[44px] w-full rounded-xl border border-slate-700 bg-slate-950 py-2.5 pl-10 pr-10 font-mono text-sm uppercase text-white placeholder-slate-500 focus:border-indigo-500 focus:outline-none"
+                  className="min-h-[44px] w-full rounded-xl border border-line-strong bg-recess py-2.5 pl-10 pr-10 font-mono text-sm uppercase text-ink placeholder-ink-dim focus:border-accent-500 focus:outline-none"
                 />
                 {ticketCodeInput && (
                   <button
                     type="button"
                     onClick={() => setTicketCodeInput('')}
-                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-slate-400 hover:bg-slate-800 hover:text-white"
+                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-ink-muted hover:bg-raised hover:text-ink"
                     aria-label="Clear ticket code"
                   >
                     <X className="h-4 w-4" />
@@ -255,12 +255,12 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
             </div>
 
             {needsMerchantBoothSetup && (
-              <div className="space-y-2.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5">
-                <p className="text-xs font-semibold text-emerald-200">
+              <div className="space-y-2.5 rounded-xl border border-success-500/30 bg-success-500/10 p-3.5">
+                <p className="text-xs font-semibold text-success-200">
                   {existingBrand ? 'New Booth for Your Brand' : 'New Tenant Booth'}
                 </p>
                 {existingBrand && (
-                  <p className="text-[11px] text-emerald-100/80">
+                  <p className="text-[11px] text-success-100/80">
                     This booth will use <strong>{existingBrand.brand_name}</strong> and its saved
                     menu. Just pick a booth number for {event.name}.
                   </p>
@@ -278,7 +278,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
                         onChange={(e) => setBoothNameInput(e.target.value)}
                         placeholder="Brand Name"
                         required
-                        className="min-h-[44px] sm:col-span-2 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-500 focus:outline-none"
+                        className="min-h-[44px] sm:col-span-2 rounded-lg border border-line-strong bg-recess px-3 py-2 text-xs text-ink placeholder-ink-dim focus:border-success-500 focus:outline-none"
                       />
                     </>
                   )}
@@ -297,10 +297,10 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
                     required
                     aria-invalid={boothNumberError ? true : undefined}
                     aria-describedby={boothNumberError ? 'check-in-booth-number-error' : undefined}
-                    className={`min-h-[44px] rounded-lg border bg-slate-950 px-3 py-2 text-xs uppercase text-white placeholder-slate-500 focus:outline-none ${
+                    className={`min-h-[44px] rounded-lg border bg-recess px-3 py-2 text-xs uppercase text-ink placeholder-ink-dim focus:outline-none ${
                       boothNumberError
-                        ? 'border-rose-500 focus:border-rose-400'
-                        : 'border-slate-700 focus:border-emerald-500'
+                        ? 'border-danger-500 focus:border-danger-400'
+                        : 'border-line-strong focus:border-success-500'
                     }`}
                   />
                 </div>
@@ -308,7 +308,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
                   <p
                     id="check-in-booth-number-error"
                     role="alert"
-                    className="text-xs font-medium text-rose-300"
+                    className="text-xs font-medium text-danger-300"
                   >
                     {boothNumberError}
                   </p>
@@ -316,8 +316,8 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
               </div>
             )}
 
-            <p className="text-xs leading-relaxed text-slate-400">
-              Checking in generates your <span className="font-mono text-indigo-300">EV-XXXXXX</span>{' '}
+            <p className="text-xs leading-relaxed text-ink-muted">
+              Checking in generates your <span className="font-mono text-brand-highlight">EV-XXXXXX</span>{' '}
               Visitor Checkout QR, unlocks Stamp #1, and opens the Meetup board &amp; Leaderboard.
             </p>
 
@@ -326,7 +326,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
                 <button
                   type="button"
                   onClick={onClose}
-                  className="min-h-[44px] rounded-xl border border-slate-700 px-4 py-2 text-xs font-semibold text-slate-300 transition hover:bg-slate-800"
+                  className="min-h-[44px] rounded-xl border border-line-strong px-4 py-2 text-xs font-semibold text-ink-soft transition hover:bg-raised"
                 >
                   {closeLabel}
                 </button>
@@ -334,7 +334,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2 text-xs font-bold text-white transition hover:bg-indigo-500 disabled:opacity-60"
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-brand px-5 py-2 text-xs font-bold text-on-brand transition hover:bg-brand-hover disabled:opacity-60"
               >
                 <span>{submitting ? 'Checking In...' : 'Complete Check-In'}</span>
                 <ArrowRight className="h-4 w-4" />

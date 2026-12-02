@@ -128,27 +128,27 @@ export const InstallAppButton: React.FC<InstallAppButtonProps> = ({ className = 
       <button
         type="button"
         onClick={handleClick}
-        className={`inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/15 px-3 py-1.5 text-xs font-semibold text-indigo-200 transition hover:bg-indigo-500/25 ${className}`}
+        className={`inline-flex items-center gap-1.5 rounded-lg border border-accent-500/40 bg-accent-500/15 px-3 py-1.5 text-xs font-semibold text-accent-200 transition hover:bg-accent-500/25 ${className}`}
       >
         <Download className="h-3.5 w-3.5" />
         <span>Install App</span>
       </button>
 
       {showIosTip && (
-        <div className="absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-slate-700 bg-slate-900 p-3 text-xs text-slate-200 shadow-2xl">
-          <div className="mb-1 flex items-center justify-between font-semibold text-white">
+        <div className="absolute right-0 top-full z-50 mt-2 w-64 rounded-xl border border-line-strong bg-surface p-3 text-xs text-ink shadow-2xl">
+          <div className="mb-1 flex items-center justify-between font-semibold text-ink">
             <span>Install on iPhone / iPad</span>
             <button
               type="button"
               onClick={() => setShowIosTip(false)}
-              className="rounded p-0.5 text-slate-400 hover:text-white"
+              className="rounded p-0.5 text-ink-muted hover:text-ink"
               aria-label="Close iOS install instructions"
             >
               <X className="h-3.5 w-3.5" />
             </button>
           </div>
-          <p className="text-slate-300">
-            Tap the Safari <Share className="mx-0.5 inline h-3.5 w-3.5 text-indigo-400" />{' '}
+          <p className="text-ink-soft">
+            Tap the Safari <Share className="mx-0.5 inline h-3.5 w-3.5 text-brand-highlight" />{' '}
             <strong>Share</strong> button, then select{' '}
             <strong>Add to Home Screen</strong>.
           </p>
@@ -179,23 +179,23 @@ export const InstallPwaBanner: React.FC = () => {
   };
 
   return (
-    <div className="border-b border-indigo-500/30 bg-gradient-to-r from-indigo-950/90 via-slate-900/95 to-emerald-950/80 px-4 py-2.5 text-slate-100">
+    <div className="border-b border-accent-500/30 bg-surface bg-gradient-to-r from-accent-950/90 via-surface/95 to-success-950/80 px-4 py-2.5 text-ink">
       <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-indigo-500/20 text-indigo-300 ring-1 ring-indigo-400/30">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-accent-500/20 text-brand-highlight ring-1 ring-accent-400/30">
             <Smartphone className="h-4 w-4" />
           </div>
           <div className="text-xs sm:text-sm">
-            <p className="font-semibold text-white">
+            <p className="font-semibold text-ink">
               Install RallyPOS as an App for Offline POS &amp; Fast QR Scanning
             </p>
             {isIosSafari ? (
-              <p className="text-slate-300">
-                In Safari, tap <Share className="mx-0.5 inline h-3.5 w-3.5 text-indigo-300" />{' '}
+              <p className="text-ink-soft">
+                In Safari, tap <Share className="mx-0.5 inline h-3.5 w-3.5 text-brand-highlight" />{' '}
                 <strong>Share</strong> &rarr; <strong>Add to Home Screen</strong>.
               </p>
             ) : (
-              <p className="text-slate-300">
+              <p className="text-ink-soft">
                 Save your Event Pass to your home screen for quick QR scanning even in low-signal halls.
               </p>
             )}
@@ -207,7 +207,7 @@ export const InstallPwaBanner: React.FC = () => {
             <button
               type="button"
               onClick={handleInstall}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-500"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-on-brand shadow-sm transition hover:bg-brand-hover"
             >
               <Download className="h-3.5 w-3.5" />
               Install App
@@ -216,7 +216,7 @@ export const InstallPwaBanner: React.FC = () => {
           <button
             type="button"
             onClick={handleDismiss}
-            className="rounded-lg p-1.5 text-slate-400 transition hover:bg-slate-800 hover:text-white"
+            className="rounded-lg p-1.5 text-ink-muted transition hover:bg-raised hover:text-ink"
             aria-label="Dismiss install banner"
           >
             <X className="h-4 w-4" />

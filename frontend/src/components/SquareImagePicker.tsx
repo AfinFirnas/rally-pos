@@ -99,7 +99,7 @@ export const SquareImagePicker: React.FC<SquareImagePickerProps> = ({
         className={`group relative flex items-center justify-center overflow-hidden rounded-lg border transition disabled:cursor-not-allowed disabled:opacity-60 ${sizeClassName} ${
           value
             ? 'border-line bg-surface hover:border-line-strong'
-            : 'border-dashed border-line-strong bg-canvas text-ink-dim hover:border-ink-dim hover:text-ink-muted'
+            : 'border-dashed border-line-strong bg-recess text-ink-dim hover:border-ink-dim hover:text-ink-muted'
         }`}
       >
         {processing ? (
@@ -107,8 +107,8 @@ export const SquareImagePicker: React.FC<SquareImagePickerProps> = ({
         ) : value ? (
           <>
             <img src={value} alt="" className="h-full w-full object-cover" draggable={false} />
-            <span className="absolute inset-0 hidden items-center justify-center bg-canvas/70 group-hover:flex group-focus-visible:flex">
-              <RefreshCw className="h-3.5 w-3.5 text-ink" />
+            <span className="absolute inset-0 hidden items-center justify-center bg-scrim/60 group-hover:flex group-focus-visible:flex">
+              <RefreshCw className="h-3.5 w-3.5 text-on-brand" />
             </span>
           </>
         ) : (

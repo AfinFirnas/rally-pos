@@ -215,10 +215,10 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
 
   if (!participant) {
     return (
-      <div className="rounded-2xl border border-slate-800 bg-slate-900/70 p-8 text-center">
-        <QrCode className="mx-auto h-10 w-10 text-slate-500" />
-        <h2 className="mt-3 text-lg font-bold text-white">Event Pass Inactive</h2>
-        <p className="mt-1 text-xs text-slate-400">
+      <div className="rounded-2xl border border-line bg-surface/95 p-8 text-center">
+        <QrCode className="mx-auto h-10 w-10 text-ink-dim" />
+        <h2 className="mt-3 text-lg font-bold text-ink">Event Pass Inactive</h2>
+        <p className="mt-1 text-xs text-ink-muted">
           Complete Event Check-In with your Event Ticket Code to receive your Visitor Checkout QR
           and Stamp #1.
         </p>
@@ -235,7 +235,8 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
   return (
     <div className="space-y-5">
       {/* ABOVE THE FOLD: Compact Horizontal Visitor Checkout QR Card */}
-      <section className="rounded-2xl border border-indigo-500/40 bg-gradient-to-r from-indigo-950/75 via-slate-900 to-slate-900 p-3.5 sm:p-5 shadow-xl">
+      <section className="relative overflow-hidden rounded-2xl border border-accent-500/40 bg-surface bg-gradient-to-r from-accent-950/75 via-surface to-surface p-3.5 sm:p-5 shadow-xl">
+        <span className="sky-strip" aria-hidden="true" />
         <div className="flex items-center gap-3.5 sm:gap-5">
           {/* Left: Tap-to-Enlarge QR Thumbnail */}
           <button
@@ -251,7 +252,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
               bgColor="#ffffff"
               fgColor="#0f172a"
             />
-            <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-bold text-slate-600 group-hover:text-indigo-600">
+            <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-bold text-ink-dim group-hover:text-accent-600">
               <Maximize2 className="h-2.5 w-2.5" />
               Enlarge
             </span>
@@ -260,15 +261,15 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
           {/* Right: Pass ID + 1-Tap Copy + Enlarge CTA */}
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs">
-              <span className="font-semibold text-indigo-300">Visitor Checkout QR</span>
-              <span className="hidden sm:inline text-slate-500" aria-hidden="true">
+              <span className="font-semibold text-brand-highlight">Visitor Checkout QR</span>
+              <span className="hidden sm:inline text-ink-dim" aria-hidden="true">
                 &middot;
               </span>
-              <span className="hidden sm:inline text-slate-400">Show at booths</span>
+              <span className="hidden sm:inline text-ink-muted">Show at booths</span>
             </div>
 
-            <p className="mt-1 text-[11px] font-medium text-slate-400">Your Event Pass ID</p>
-            <p className="truncate font-mono text-xl font-extrabold tracking-widest text-white sm:text-2xl tabular-nums">
+            <p className="mt-1 text-[11px] font-medium text-ink-muted">Your Event Pass ID</p>
+            <p className="truncate font-mono text-xl font-extrabold tracking-widest text-ink sm:text-2xl tabular-nums">
               {participant.qr_code}
             </p>
 
@@ -276,16 +277,16 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
               <button
                 type="button"
                 onClick={() => void handleCopyQr()}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950/90 px-3 py-1.5 text-xs font-semibold text-slate-100 transition hover:border-indigo-400 hover:bg-slate-800"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-line-strong bg-recess/90 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-accent-400 hover:bg-raised"
               >
                 {copiedQr ? (
                   <>
-                    <Check className="h-3.5 w-3.5 text-emerald-400" />
-                    <span className="text-emerald-300">Copied</span>
+                    <Check className="h-3.5 w-3.5 text-success-400" />
+                    <span className="text-success-300">Copied</span>
                   </>
                 ) : (
                   <>
-                    <Copy className="h-3.5 w-3.5 text-indigo-300" />
+                    <Copy className="h-3.5 w-3.5 text-brand-highlight" />
                     <span>Copy ID</span>
                   </>
                 )}
@@ -294,7 +295,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setEnlargedQrOpen(true)}
-                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white transition hover:bg-indigo-500"
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl bg-brand px-3 py-1.5 text-xs font-bold text-on-brand transition hover:bg-brand-hover"
               >
                 <Maximize2 className="h-3.5 w-3.5" />
                 <span>Full Brightness QR</span>
@@ -306,39 +307,39 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
 
       {/* Personal Spend Summary · Private & Core Metrics (Above the Fold on Mobile) */}
       <section className="space-y-2.5">
-        <div className="flex items-center justify-between gap-2 px-0.5 text-xs text-slate-400">
-          <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
-            <Lock className="h-3.5 w-3.5 text-emerald-400" />
+        <div className="sky-glass flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs text-ink-muted">
+          <span className="inline-flex items-center gap-1.5 font-medium text-ink-soft">
+            <Lock className="h-3.5 w-3.5 text-success-400" />
             Personal Spend Summary &middot; Private
           </span>
-          <span className="hidden sm:inline text-slate-400">
+          <span className="hidden sm:inline text-ink-muted">
             Live standings &amp; stamp progress
           </span>
         </div>
 
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
           {/* Total Spent (Private) */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-4">
-            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-400">
+          <div className="rounded-2xl border border-line bg-surface/95 p-3.5 sm:p-4">
+            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-ink-muted">
               <span>Total Spent (Private)</span>
-              <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <Lock className="h-3.5 w-3.5 shrink-0 text-success-400" />
             </div>
-            <p className="mt-1.5 truncate font-mono text-lg font-extrabold text-white sm:text-xl tabular-nums">
+            <p className="mt-1.5 truncate font-mono text-lg font-extrabold text-ink sm:text-xl tabular-nums">
               {formatIdr(participant.actual_spent_idr)}
             </p>
-            <p className="mt-1 text-[11px] text-slate-400 truncate">Only visible to you</p>
+            <p className="mt-1 text-[11px] text-ink-muted truncate">Only visible to you</p>
           </div>
 
           {/* Leaderboard Score (IDR) */}
-          <div className="rounded-2xl border border-amber-500/30 bg-gradient-to-br from-slate-900 to-amber-950/20 p-3.5 sm:p-4">
-            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-amber-300">
+          <div className="rounded-2xl border border-warning-500/30 bg-surface bg-gradient-to-br from-surface to-warning-950/20 p-3.5 sm:p-4">
+            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-warning-300">
               <span className="truncate">Leaderboard Score (IDR)</span>
-              <TrendingUp className="h-3.5 w-3.5 shrink-0 text-amber-400" />
+              <TrendingUp className="h-3.5 w-3.5 shrink-0 text-warning-400" />
             </div>
-            <p className="mt-1.5 truncate font-mono text-lg font-extrabold text-amber-300 sm:text-xl tabular-nums">
+            <p className="mt-1.5 truncate font-mono text-lg font-extrabold text-warning-300 sm:text-xl tabular-nums">
               {formatIdr(participant.leaderboard_idr)}
             </p>
-            <p className="mt-1 truncate text-[11px] text-slate-300 tabular-nums">
+            <p className="mt-1 truncate text-[11px] text-ink-soft tabular-nums">
               {boostDeltaIdr > 0
                 ? `+${formatIdr(boostDeltaIdr)} boost bonus`
                 : 'Public rally ranking'}
@@ -346,18 +347,18 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
           </div>
 
           {/* Event Rank */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-4">
-            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-400">
+          <div className="rounded-2xl border border-line bg-surface/95 p-3.5 sm:p-4">
+            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-ink-muted">
               <span>Event Rank</span>
-              <Trophy className="h-3.5 w-3.5 shrink-0 text-indigo-400" />
+              <Trophy className="h-3.5 w-3.5 shrink-0 text-brand-highlight" />
             </div>
-            <p className="mt-1.5 font-mono text-lg font-extrabold text-indigo-300 sm:text-xl tabular-nums">
+            <p className="mt-1.5 font-mono text-lg font-extrabold text-brand-highlight sm:text-xl tabular-nums">
               #{standing.targetEntry?.rank_position ?? '-'}
-              <span className="ml-1.5 font-sans text-[11px] font-medium text-slate-400">
+              <span className="ml-1.5 font-sans text-[11px] font-medium text-ink-muted">
                 / {standing.ranked.length}
               </span>
             </p>
-            <p className="mt-1 truncate text-[11px] text-slate-300 tabular-nums">
+            <p className="mt-1 truncate text-[11px] text-ink-soft tabular-nums">
               {standing.leaderAhead
                 ? `${formatIdr(standing.gapToOvertakeIdr)} to pass #${standing.leaderAhead.rank_position}`
                 : 'Leading the rally'}
@@ -365,17 +366,17 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
           </div>
 
           {/* Stamps Collected */}
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/90 p-3.5 sm:p-4">
-            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-400">
+          <div className="rounded-2xl border border-line bg-surface/95 p-3.5 sm:p-4">
+            <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-ink-muted">
               <span>Booth Stamps</span>
-              <Award className="h-3.5 w-3.5 shrink-0 text-emerald-400" />
+              <Award className="h-3.5 w-3.5 shrink-0 text-success-400" />
             </div>
-            <p className="mt-1.5 font-mono text-lg font-extrabold text-emerald-300 sm:text-xl tabular-nums">
+            <p className="mt-1.5 font-mono text-lg font-extrabold text-success-300 sm:text-xl tabular-nums">
               {participantStamps.length} / {totalStampSlots}
             </p>
-            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+            <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-raised">
               <div
-                className="h-full rounded-full bg-gradient-to-r from-indigo-500 to-emerald-400 transition-all duration-500"
+                className="h-full rounded-full bg-gradient-to-r from-accent-500 to-success-400 transition-all duration-500"
                 style={{
                   width: `${Math.min(
                     100,
@@ -392,8 +393,8 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
       <div
         className={`rounded-2xl border p-4 transition ${
           streakInfo.isActive
-            ? 'border-orange-400/50 bg-gradient-to-r from-orange-950/55 via-slate-900 to-amber-950/45'
-            : 'border-slate-800 bg-slate-900/80'
+            ? 'border-flame-400/50 bg-surface bg-gradient-to-r from-flame-950/55 via-surface to-warning-950/45'
+            : 'border-line bg-surface/95'
         }`}
       >
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -401,19 +402,19 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
             <div
               className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
                 streakInfo.isActive
-                  ? 'bg-orange-500/25 text-orange-300'
-                  : 'bg-slate-800 text-slate-400'
+                  ? 'bg-flame-500/25 text-flame-300'
+                  : 'bg-raised text-ink-muted'
               }`}
             >
               <Flame className="h-5 w-5" />
             </div>
             <div>
-              <p className="text-sm font-bold text-white">
+              <p className="text-sm font-bold text-ink">
                 {streakInfo.isActive
                   ? '1.25x Speedrunner Streak Active'
                   : '60-Minute Streak Bonus (1.25x)'}
               </p>
-              <p className="text-xs text-slate-300">
+              <p className="text-xs text-ink-soft">
                 {streakInfo.isActive
                   ? 'Purchases earn 1.25x Leaderboard Score (stacks with Gold Boosts).'
                   : `Shop at 3 distinct booths within 60 min (${Math.min(3, streakInfo.distinctLast60m)}/3 so far).`}
@@ -422,7 +423,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
           </div>
 
           {streakInfo.isActive ? (
-            <div className="flex items-center gap-1.5 rounded-xl border border-orange-400/40 bg-slate-950/80 px-3 py-1.5 font-mono text-sm font-extrabold text-orange-300 tabular-nums">
+            <div className="flex items-center gap-1.5 rounded-xl border border-flame-400/40 bg-recess/80 px-3 py-1.5 font-mono text-sm font-extrabold text-flame-300 tabular-nums">
               <Clock className="h-4 w-4" />
               <span>{formatCountdownMmSs(streakInfo.remainingMs)}</span>
             </div>
@@ -433,8 +434,8 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                   key={step}
                   className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold tabular-nums ${
                     streakInfo.distinctLast60m >= step
-                      ? 'bg-orange-500 text-slate-950'
-                      : 'border border-slate-700 bg-slate-950 text-slate-500'
+                      ? 'bg-flame-500 text-on-gold'
+                      : 'border border-line-strong bg-recess text-ink-dim'
                   }`}
                 >
                   {step}
@@ -445,9 +446,9 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         </div>
 
         {streakInfo.isActive && (
-          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-slate-950/80">
+          <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-recess/80">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-orange-500 to-amber-300 transition-all duration-1000"
+              className="h-full rounded-full bg-gradient-to-r from-flame-500 to-warning-300 transition-all duration-1000"
               style={{ width: `${streakInfo.progressPct}%` }}
             />
           </div>
@@ -455,23 +456,24 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
       </div>
 
       {/* 2-Column 1:1 Stamp Passport Grid & Floor Directory */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-6 shadow-xl">
+      <section className="relative overflow-hidden rounded-2xl border border-line bg-surface/95 p-4 sm:p-6 shadow-xl">
+        <span className="sky-strip" aria-hidden="true" />
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
-            <h2 className="flex items-center gap-2 text-base font-bold text-white sm:text-lg">
-              <Sparkles className="h-4 w-4 text-emerald-400" />
+            <h2 className="flex items-center gap-2 text-base font-bold text-ink sm:text-lg">
+              <Sparkles className="h-4 w-4 text-success-400" />
               Stamp Passport &amp; Booths
             </h2>
-            <p className="mt-0.5 text-xs text-slate-400">
+            <p className="mt-0.5 text-xs text-ink-muted">
               Spend{' '}
-              <strong className="text-emerald-300 tabular-nums">
+              <strong className="text-success-300 tabular-nums">
                 {formatIdr(event.min_stamp_spend_idr)}
               </strong>{' '}
               at a booth to stamp its 1:1 badge. Tap any booth to preview its menu.
             </p>
           </div>
 
-          <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-slate-800 bg-slate-950 p-1 text-xs">
+          <div className="no-scrollbar flex max-w-full items-center gap-1 overflow-x-auto rounded-xl border border-line bg-recess p-1 text-xs">
             {(
               [
                 { id: 'all', label: `All (${eventBooths.length})` },
@@ -489,8 +491,8 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                 onClick={() => setAlbumFilter(f.id)}
                 className={`min-h-[34px] shrink-0 rounded-lg px-2.5 py-1 font-semibold transition whitespace-nowrap ${
                   albumFilter === f.id
-                    ? 'bg-indigo-600 text-white'
-                    : 'text-slate-400 hover:text-white'
+                    ? 'bg-brand text-on-brand'
+                    : 'text-ink-muted hover:text-ink'
                 }`}
               >
                 {f.label}
@@ -503,27 +505,27 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
           {/* Stamp #1: Event Check-In */}
           {albumFilter === 'all' || albumFilter === 'unlocked' ? (
-            <div className="flex flex-col items-center justify-between rounded-2xl border border-indigo-400/60 bg-gradient-to-b from-indigo-950/60 to-slate-950 p-3 text-center">
+            <div className="flex flex-col items-center justify-between rounded-2xl border border-accent-400/60 bg-surface bg-gradient-to-b from-accent-950/60 to-recess p-3 text-center">
               <div className="flex w-full items-center justify-between text-[11px] font-semibold">
-                <span className="font-mono text-indigo-300">#01</span>
-                <span className="inline-flex items-center gap-0.5 text-emerald-300">
+                <span className="font-mono text-brand-highlight">#01</span>
+                <span className="inline-flex items-center gap-0.5 text-success-300">
                   <CheckCircle2 className="h-3 w-3" />
                   Checked In
                 </span>
               </div>
-              <div className="my-2.5 flex aspect-square w-full max-w-[96px] items-center justify-center rounded-2xl border-2 border-dashed border-indigo-400/60 bg-indigo-500/20 text-indigo-200">
+              <div className="my-2.5 flex aspect-square w-full max-w-[96px] items-center justify-center rounded-2xl border-2 border-dashed border-accent-400/60 bg-accent-500/20 text-accent-200">
                 <div className="text-center">
-                  <CheckCircle2 className="mx-auto h-8 w-8 text-emerald-400" />
+                  <CheckCircle2 className="mx-auto h-8 w-8 text-success-400" />
                   <span className="mt-1 block text-[10px] font-extrabold uppercase tracking-wide">
                     Check-In
                   </span>
                 </div>
               </div>
               <div className="w-full">
-                <p className="truncate text-xs font-bold text-white sm:text-sm">
+                <p className="truncate text-xs font-bold text-ink sm:text-sm">
                   Event Check-In
                 </p>
-                <p className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums">
+                <p className="mt-0.5 truncate text-[11px] text-ink-muted tabular-nums">
                   {checkInStamp
                     ? new Date(checkInStamp.unlocked_at).toLocaleTimeString('id-ID', {
                         hour: '2-digit',
@@ -556,26 +558,26 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                 onClick={() => setSelectedBooth(booth)}
                 className={`group flex flex-col items-center justify-between rounded-2xl border p-3 text-center transition active:scale-[0.98] ${
                   isColdBoosted
-                    ? 'border-amber-400/80 bg-gradient-to-b from-amber-950/40 via-slate-900 to-slate-950 shadow-[0_0_20px_rgba(251,191,36,0.16)]'
+                    ? 'border-warning-400/80 bg-surface bg-gradient-to-b from-warning-950/40 via-surface to-recess shadow-[0_0_20px_rgba(251,191,36,0.16)]'
                     : unlocked
-                      ? 'border-emerald-500/60 bg-gradient-to-b from-emerald-950/25 to-slate-950'
-                      : 'border-slate-800 bg-slate-950/70 hover:border-slate-700'
+                      ? 'border-success-500/60 bg-surface bg-gradient-to-b from-success-950/25 to-recess'
+                      : 'border-line bg-recess/70 hover:border-line-strong'
                 }`}
               >
                 <div className="flex w-full items-center justify-between gap-1 text-[11px] font-semibold">
-                  <span className="font-mono text-slate-300">{booth.booth_number}</span>
+                  <span className="font-mono text-ink-soft">{booth.booth_number}</span>
                   {isColdBoosted ? (
-                    <span className="inline-flex items-center gap-0.5 text-amber-300">
+                    <span className="inline-flex items-center gap-0.5 text-warning-300">
                       <Zap className="h-3 w-3" />
                       {booth.cold_bounty_multiplier ?? event.cold_bounty_multiplier}x
                     </span>
                   ) : unlocked ? (
-                    <span className="inline-flex items-center gap-0.5 text-emerald-300">
+                    <span className="inline-flex items-center gap-0.5 text-success-300">
                       <CheckCircle2 className="h-3 w-3" />
                       Stamped
                     </span>
                   ) : (
-                    <span className="text-slate-500">Locked</span>
+                    <span className="text-ink-dim">Locked</span>
                   )}
                 </div>
 
@@ -583,10 +585,10 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                 <div
                   className={`relative my-2.5 aspect-square w-full max-w-[96px] overflow-hidden rounded-2xl border-2 transition ${
                     isColdBoosted
-                      ? 'border-amber-400'
+                      ? 'border-warning-400'
                       : unlocked
-                        ? 'border-emerald-400/70'
-                        : 'border-slate-800 grayscale opacity-45 group-hover:opacity-75'
+                        ? 'border-success-400/70'
+                        : 'border-line grayscale opacity-45 group-hover:opacity-75'
                   }`}
                 >
                   <img
@@ -595,22 +597,22 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                     className="h-full w-full object-cover"
                   />
                   {!unlocked && (
-                    <div className="absolute inset-0 flex items-center justify-center bg-slate-950/45">
-                      <Lock className="h-5 w-5 text-slate-200" />
+                    <div className="absolute inset-0 flex items-center justify-center bg-recess/45">
+                      <Lock className="h-5 w-5 text-ink" />
                     </div>
                   )}
                 </div>
 
                 <div className="w-full">
-                  <p className="truncate text-xs font-bold text-white sm:text-sm">
+                  <p className="truncate text-xs font-bold text-ink sm:text-sm">
                     {booth.brand_name}
                   </p>
                   {isColdBoosted && coldRemainingMs !== null ? (
-                    <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-amber-300 tabular-nums">
+                    <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-warning-300 tabular-nums">
                       {formatCountdownMmSs(coldRemainingMs)} left
                     </p>
                   ) : (
-                    <p className="mt-0.5 truncate text-[11px] text-slate-400 tabular-nums">
+                    <p className="mt-0.5 truncate text-[11px] text-ink-muted tabular-nums">
                       {unlocked
                         ? 'In passport'
                         : `Min ${formatIdr(event.min_stamp_spend_idr)}`}
@@ -624,18 +626,18 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
       </section>
 
       {/* Personal Purchase History */}
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/80 p-4 sm:p-6">
+      <section className="rounded-2xl border border-line bg-surface/95 p-4 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-base font-bold text-white">
+          <h3 className="text-base font-bold text-ink">
             Your Purchase History ({participantTxs.length})
           </h3>
-          <span className="text-xs text-slate-400">
+          <span className="text-xs text-ink-muted">
             Personal Spend Summary &middot; Private
           </span>
         </div>
 
         {participantTxs.length === 0 ? (
-          <p className="mt-3 text-xs text-slate-400">
+          <p className="mt-3 text-xs text-ink-muted">
             No booth purchases recorded yet. Show your Visitor Checkout QR at any booth to start
             collecting stamps.
           </p>
@@ -649,36 +651,36 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                   key={tx.id}
                   className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
                     isVoided
-                      ? 'border-slate-800/60 bg-slate-950/30 opacity-55'
-                      : 'border-slate-800 bg-slate-950/70'
+                      ? 'border-line/60 bg-recess/30 opacity-55'
+                      : 'border-line bg-recess/70'
                   }`}
                 >
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-mono font-bold text-indigo-300">
+                      <span className="font-mono font-bold text-brand-highlight">
                         {booth?.booth_number ?? 'BOOTH'}
                       </span>
-                      <span className="font-bold text-white">
+                      <span className="font-bold text-ink">
                         {booth?.brand_name ?? 'Creator Booth'}
                       </span>
                       {tx.multiplier_applied > 1 && !isVoided && (
-                        <span className="text-[11px] font-bold text-amber-300">
+                        <span className="text-[11px] font-bold text-warning-300">
                           &middot; {tx.multiplier_applied}x Boost
                         </span>
                       )}
                       {tx.hit_hidden_bounty && !isVoided && (
-                        <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-violet-300">
+                        <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-accent-300">
                           <Gift className="h-3 w-3" />
                           Secret Bonus
                         </span>
                       )}
                       {isVoided && (
-                        <span className="text-[11px] font-bold text-rose-300">
+                        <span className="text-[11px] font-bold text-danger-300">
                           &middot; Voided
                         </span>
                       )}
                     </div>
-                    <p className="mt-0.5 text-[11px] text-slate-400 tabular-nums">
+                    <p className="mt-0.5 text-[11px] text-ink-muted tabular-nums">
                       {new Date(tx.created_at).toLocaleString('id-ID')}
                     </p>
                     <TransactionItemsList
@@ -689,10 +691,10 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                   </div>
 
                   <div className="text-right font-mono tabular-nums">
-                    <p className="font-bold text-white">
+                    <p className="font-bold text-ink">
                       Paid: {formatIdr(tx.actual_amount_idr)}
                     </p>
-                    <p className="text-[11px] text-amber-300">
+                    <p className="text-[11px] text-warning-300">
                       Score: {formatIdr(tx.leaderboard_amount_idr)}
                     </p>
                   </div>
@@ -706,7 +708,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
       {/* Enlarged Full-Brightness Visitor Checkout QR Modal */}
       {enlargedQrOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/95 p-4 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/95 p-4 backdrop-blur-sm"
           onClick={() => setEnlargedQrOpen(false)}
           role="dialog"
           aria-modal="true"
@@ -718,7 +720,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
           >
             <div className="flex items-center justify-between">
               <div className="text-left">
-                <p className="text-xs font-bold text-indigo-600">Visitor Checkout QR</p>
+                <p className="text-xs font-bold text-accent-600">Visitor Checkout QR</p>
                 <p className="text-xs font-medium text-slate-500">{event.name}</p>
               </div>
               <button
@@ -770,13 +772,13 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
       {/* Booth Directory & Merch Catalog Modal */}
       {selectedBooth && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-slate-950/85 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          className="fixed inset-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
           onClick={() => setSelectedBooth(null)}
           role="dialog"
           aria-modal="true"
         >
           <div
-            className="w-full max-w-md rounded-t-3xl border border-slate-800 bg-slate-900 p-6 shadow-2xl sm:rounded-2xl"
+            className="w-full max-w-md rounded-t-3xl border border-line bg-overlay p-6 shadow-2xl sm:rounded-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
@@ -790,13 +792,13 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                     )
                   }
                   alt={selectedBooth.brand_name}
-                  className="h-14 w-14 rounded-xl border border-slate-700 object-cover"
+                  className="h-14 w-14 rounded-xl border border-line-strong object-cover"
                 />
                 <div>
-                  <span className="font-mono text-xs font-bold text-indigo-300">
+                  <span className="font-mono text-xs font-bold text-brand-highlight">
                     Booth {selectedBooth.booth_number}
                   </span>
-                  <h3 className="text-lg font-bold text-white">
+                  <h3 className="text-lg font-bold text-ink">
                     {selectedBooth.brand_name}
                   </h3>
                 </div>
@@ -804,24 +806,24 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
               <button
                 type="button"
                 onClick={() => setSelectedBooth(null)}
-                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-slate-400 hover:bg-slate-800 hover:text-white"
+                className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-xl text-ink-muted hover:bg-raised hover:text-ink"
                 aria-label="Close booth details"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            <p className="mt-3 text-xs leading-relaxed text-slate-300">
+            <p className="mt-3 text-xs leading-relaxed text-ink-soft">
               {selectedBooth.description || 'Creator booth participating in this event rally.'}
             </p>
 
             <div className="mt-4">
-              <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-400">
+              <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-ink-muted">
                 <Store className="h-3.5 w-3.5" />
                 Booth Menu
               </p>
               {selectedBoothItems.length === 0 ? (
-                <p className="rounded-xl border border-slate-800 bg-slate-950 p-3 text-xs text-slate-400">
+                <p className="rounded-xl border border-line bg-recess p-3 text-xs text-ink-muted">
                   No menu items listed yet &mdash; visit the booth in person!
                 </p>
               ) : (
@@ -829,10 +831,10 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                   {selectedBoothItems.map((item) => (
                     <div
                       key={item.id}
-                      className="flex items-center justify-between rounded-xl border border-slate-800 bg-slate-950/70 px-3.5 py-2.5 text-xs"
+                      className="flex items-center justify-between rounded-xl border border-line bg-recess/70 px-3.5 py-2.5 text-xs"
                     >
-                      <span className="font-medium text-white">{item.item_name}</span>
-                      <span className="font-mono font-bold text-emerald-300 tabular-nums">
+                      <span className="font-medium text-ink">{item.item_name}</span>
+                      <span className="font-mono font-bold text-success-300 tabular-nums">
                         {formatIdr(item.price_idr)}
                       </span>
                     </div>

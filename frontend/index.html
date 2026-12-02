@@ -1,12 +1,29 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en" data-theme="dawn">
   <head>
     <meta charset="UTF-8" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#4f46e5" />
+    <meta name="theme-color" content="#0B1026" />
+    <script>
+      // Zero-flash Sky Hours theme: paint the saved sky before React mounts.
+      // Keep in sync with src/lib/theme.ts (key, ids, default, canvas colors).
+      (function () {
+        var canvas = { dawn: '#0B1026', midnight: '#04060F', sunset: '#160E26', morning: '#F7EFE2' };
+        var theme = 'dawn';
+        try {
+          var saved = localStorage.getItem('rallypos_theme');
+          if (saved && Object.prototype.hasOwnProperty.call(canvas, saved)) theme = saved;
+        } catch (e) {}
+        var root = document.documentElement;
+        root.setAttribute('data-theme', theme);
+        root.style.colorScheme = theme === 'morning' ? 'light' : 'dark';
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', canvas[theme]);
+      })();
+    </script>
     <meta
       name="description"
       content="RallyPOS — Event Point of Sale, Digital Stamp Rally, Dual-IDR Leaderboard & Event Group Hub."
@@ -25,7 +42,7 @@
     />
     <title>RallyPOS — Event Pass &amp; Stamp Rally</title>
   </head>
-  <body class="bg-slate-950 text-slate-100 antialiased">
+  <body class="antialiased">
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

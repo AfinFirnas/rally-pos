@@ -41,28 +41,28 @@ const BUYER_TROPHY_BADGES: BadgeDefinition[] = [
     title: 'Completionist',
     description: 'Collected every participating booth stamp in an event album.',
     icon: Trophy,
-    accentClass: 'border-gold/50 bg-gold/[0.08] text-gold',
+    accentClass: 'border-gold/50 bg-surface tint-gold text-gold-ink',
   },
   {
     id: 'Speedrunner Streak',
     title: 'Speedrunner Streak',
     description: 'Visited 3 distinct booths within 60 minutes to trigger 1.25x.',
     icon: Flame,
-    accentClass: 'border-gold/50 bg-gold/[0.08] text-gold',
+    accentClass: 'border-gold/50 bg-surface tint-gold text-gold-ink',
   },
   {
     id: 'Bounty Hunter',
     title: 'Bounty Hunter',
     description: 'Purchased from a Gold Cold-Booth or Secret Hourly Bounty booth.',
     icon: Zap,
-    accentClass: 'border-gold/50 bg-gold/[0.08] text-gold',
+    accentClass: 'border-gold/50 bg-surface tint-gold text-gold-ink',
   },
   {
     id: 'Patron Whale',
     title: 'Event Patron',
     description: 'Spent Rp 1.000.000+ supporting creators at convention booths.',
     icon: Crown,
-    accentClass: 'border-brand/50 bg-brand/[0.08] text-brand-hover',
+    accentClass: 'border-brand/50 bg-surface tint-brand text-brand-highlight',
   },
 ];
 
@@ -221,7 +221,7 @@ export const GlobalProfilePage: React.FC = () => {
   const merchantFirst = activeViewMode === 'merchant';
   const merchantStatsSection = isMerchant(currentUser) ? (
         <section className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="sky-glass flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2">
             <div className="flex items-center gap-2">
               <Store className="h-5 w-5 text-ink-muted" />
               <h2 className="text-lg font-semibold text-ink">
@@ -356,7 +356,7 @@ export const GlobalProfilePage: React.FC = () => {
 
       {/* Lifetime Visitor Stats (Private Financial Truth) */}
       <section className="space-y-4">
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="sky-glass flex flex-wrap items-center justify-between gap-2 rounded-xl px-3 py-2">
           <div className="flex items-center gap-2">
             <ShoppingBag className="h-5 w-5 text-ink-muted" />
             <h2 className="text-lg font-semibold text-ink">Lifetime Visitor Stats</h2>
@@ -410,7 +410,7 @@ export const GlobalProfilePage: React.FC = () => {
 
       {/* Earned Badges Trophy Case */}
       <section className="space-y-4">
-        <div className="flex items-center gap-2">
+        <div className="sky-heading">
           <Award className="h-5 w-5 text-ink-muted" />
           <h2 className="text-lg font-semibold text-ink">Earned Badges Trophy Case</h2>
         </div>
@@ -430,13 +430,13 @@ export const GlobalProfilePage: React.FC = () => {
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-canvas/60">
+                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-recess">
                     <Icon className="h-5 w-5" />
                   </div>
                   <span
                     className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider ${
                       unlocked
-                        ? 'bg-canvas/60 text-ink'
+                        ? 'bg-recess text-ink'
                         : 'bg-raised text-ink-dim'
                     }`}
                   >
@@ -456,7 +456,7 @@ export const GlobalProfilePage: React.FC = () => {
 
       {/* Historical Stamp Albums (Archived & Active Events) */}
       <section className="space-y-4">
-        <div className="flex items-center justify-between gap-2">
+        <div className="sky-glass flex items-center justify-between gap-2 rounded-xl px-3 py-2">
           <div className="flex items-center gap-2">
             <QrCode className="h-5 w-5 text-ink-muted" />
             <h2 className="text-lg font-semibold text-ink">
@@ -465,14 +465,14 @@ export const GlobalProfilePage: React.FC = () => {
           </div>
           <Link
             to="/events"
-            className="text-xs font-semibold text-brand-hover hover:text-ink"
+            className="text-xs font-semibold text-brand-highlight hover:text-ink"
           >
             Join another event &rarr;
           </Link>
         </div>
 
         {profileStats.eventAlbums.length === 0 ? (
-          <div className="rounded-2xl border border-dashed border-line p-8 text-center">
+          <div className="rounded-2xl border border-dashed border-line bg-surface/95 p-8 text-center">
             <p className="text-sm font-medium text-ink">
               You haven&apos;t joined any events yet.
             </p>
@@ -564,7 +564,7 @@ export const GlobalProfilePage: React.FC = () => {
                           className={`flex h-12 w-12 flex-col items-center justify-center rounded-xl border text-[10px] font-bold ${
                             checkInUnlocked
                               ? 'border-brand/50 bg-brand/15 text-ink'
-                              : 'border-line bg-canvas text-ink-dim'
+                              : 'border-line bg-recess text-ink-dim'
                           }`}
                           title="Stamp #1: Event Check-In"
                         >
@@ -580,7 +580,7 @@ export const GlobalProfilePage: React.FC = () => {
                               className={`flex h-12 w-12 items-center justify-center overflow-hidden rounded-xl border transition ${
                                 hasStamp
                                   ? 'border-line-strong bg-surface'
-                                  : 'border-line bg-canvas opacity-40 grayscale'
+                                  : 'border-line bg-recess opacity-40 grayscale'
                               }`}
                               title={`${booth.booth_number} ${booth.brand_name}${hasStamp ? ' (Stamped)' : ' (Locked)'}`}
                             >
