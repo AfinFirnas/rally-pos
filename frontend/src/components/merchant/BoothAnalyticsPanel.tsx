@@ -224,7 +224,9 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                 />
                 <Bar
                   dataKey={chartMetric}
-                  fill={chartMetric === 'salesIdr' ? 'var(--status-success)' : 'var(--accent-primary)'}
+                  // Theme-calibrated fills: the sky's accent for sales, a muted
+                  // emerald (teal on Morning Haze) for order counts.
+                  fill={chartMetric === 'salesIdr' ? 'var(--chart-bar)' : 'var(--chart-bar-alt)'}
                   radius={[6, 6, 0, 0]}
                   maxBarSize={56}
                 />

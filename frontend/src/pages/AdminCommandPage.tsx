@@ -34,6 +34,7 @@ import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import { useApp } from '../context/AppContext';
 import { formatIdr, parseIdrInput } from '../lib/ledgerEngine';
 import { buildBoothMap, buildEventBooths, isOrganizerOwnedBooth, upsertById } from '../lib/booths';
+import { pickDefaultAdminEventId } from '../lib/adminDefaults';
 import { TransactionItemsList } from '../components/TransactionItemsList';
 import { soundFeedback } from '../lib/soundFeedback';
 import { apiClient } from '../services/apiClient';
@@ -71,10 +72,16 @@ export const AdminCommandPage: React.FC = () => {
   };
 
   const [activeTab, setActiveTab] = useState<AdminTab>('radar');
-  const [selectedEventId, setSelectedEventId] = useState<string>(() => {
-    const active = liveDataset.events.find((e) => e.status === 'active');
-    return active?.id ?? liveDataset.events[0]?.id ?? '';
-  });
+  // Opens on the first live event with booths / sales (see pickDefaultAdminEventId).
+  const [selectedEventId, setSelectedEventId] = useState<string>(() =>
+    pickDefaultAdminEventId(liveDataset)
+  );
+  // If the selection disappears (dataset reload, event removed), re-pick.
+  useEffect(() => {
+    if (!liveDataset.events.some((e) => e.id === selectedEventId)) {
+      setSelectedEventId(pickDefaultAdminEventId(liveDataset));
+    }
+  }, [liveDataset, selectedEventId]);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -909,7 +916,7 @@ export const AdminCommandPage: React.FC = () => {
                   type="button"
                   disabled={selectedColdBoothIds.length === 0}
                   onClick={() => void handleActivateColdBounty()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-warning-500 px-4 py-2 text-xs font-bold text-on-gold shadow-lg shadow-warning-500/20 transition hover:bg-warning-400 disabled:opacity-45"
+                  className="tm-disabled inline-flex items-center gap-1.5 rounded-xl bg-warning-500 px-4 py-2 text-xs font-bold text-on-gold shadow-lg shadow-warning-500/20 transition hover:bg-warning-400"
                 >
                   <Zap className="h-4 w-4" />
                   Trigger 30m Gold Bounty ({selectedColdBoothIds.length}/3)
@@ -917,6 +924,25 @@ export const AdminCommandPage: React.FC = () => {
               </div>
             </div>
 
+            {radarBooths.length === 0 ? (
+              <div className="mt-5 flex flex-col items-center rounded-xl border border-dashed border-line bg-recess/60 px-4 py-10 text-center">
+                <Radar className="h-8 w-8 text-ink-dim" aria-hidden="true" />
+                <p className="mt-2 text-sm font-semibold text-ink">No tenant booths yet</p>
+                <p className="mt-1 max-w-md text-xs text-ink-muted">
+                  Booths appear here once tenants check in to {selectedEvent.name} with a Booth
+                  Event Ticket Code. Generate codes in the Event Ticket Codes tab, or switch
+                  &ldquo;Managing Event&rdquo; above.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('tickets')}
+                  className="tm-btn-secondary mt-4 min-h-[40px] px-4 py-2 text-xs"
+                >
+                  <Ticket className="h-4 w-4" aria-hidden="true" />
+                  Open Event Ticket Codes
+                </button>
+              </div>
+            ) : (
             <div className="mt-5 overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
@@ -998,6 +1024,7 @@ export const AdminCommandPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </div>
       )}
@@ -1384,7 +1411,7 @@ export const AdminCommandPage: React.FC = () => {
                   type="button"
                   disabled={!csvBulkText.trim()}
                   onClick={() => void processCsvTicketLines(csvBulkText)}
-                  className="rounded-xl bg-success-600 px-4 py-2 text-xs font-bold text-on-brand hover:bg-success-500 disabled:opacity-50"
+                  className="tm-disabled rounded-xl bg-success-600 px-4 py-2 text-xs font-bold text-on-brand hover:bg-success-500"
                 >
                   Import Pasted Lines
                 </button>
@@ -1579,7 +1606,7 @@ export const AdminCommandPage: React.FC = () => {
             <button
               type="submit"
               disabled={creatingEvent}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-success-600 px-4 py-2.5 text-xs font-bold text-on-brand hover:bg-success-500 disabled:opacity-60"
+              className="tm-disabled flex w-full items-center justify-center gap-2 rounded-xl bg-success-600 px-4 py-2.5 text-xs font-bold text-on-brand hover:bg-success-500"
             >
               <Plus className="h-4 w-4" />
               {creatingEvent ? 'Creating...' : 'Create Draft Event'}
@@ -1755,7 +1782,7 @@ export const AdminCommandPage: React.FC = () => {
                           type="button"
                           onClick={() => void handleSaveMeetupLocations()}
                           disabled={savingMeetupLocations}
-                          className="rounded-lg bg-info-600 px-3 py-1.5 text-xs font-bold text-on-brand hover:bg-info-500 disabled:opacity-60"
+                          className="tm-disabled rounded-lg bg-info-600 px-3 py-1.5 text-xs font-bold text-on-brand hover:bg-info-500"
                         >
                           {savingMeetupLocations ? 'Saving...' : 'Save Locations'}
                         </button>

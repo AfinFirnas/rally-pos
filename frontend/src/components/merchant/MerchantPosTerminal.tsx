@@ -12,6 +12,7 @@ import {
   Clock,
   Delete,
   Flashlight,
+  ImageIcon,
   Keyboard,
   LayoutGrid,
   Lock,
@@ -1092,49 +1093,48 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   className={
                     isCompactCatalog
                       ? 'grid grid-cols-2 gap-1.5 sm:grid-cols-4 xl:grid-cols-5'
-                      : 'grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4'
+                      : 'grid grid-cols-2 gap-2 xl:grid-cols-3'
                   }
                 >
                   {activeCatalogItems.map((item) => {
                     const inCart = cartQuantityByItemId.get(item.id) ?? 0;
-                    const hasImage = Boolean(item.image_url);
+                    // Every tile has the same thumbnail slot (photo or a quiet
+                    // placeholder, as in Booth Setup) so names and prices line up.
+                    const thumbSize = isCompactCatalog ? 'h-10 w-10' : 'h-12 w-12';
                     return (
                       <button
                         key={item.id}
                         type="button"
                         onClick={() => tapCatalogItem(item)}
                         aria-label={`${item.item_name}, ${formatIdr(item.price_idr)}${inCart > 0 ? `, ${inCart} in cart` : ''}`}
-                        className={`relative flex rounded-xl border text-left transition active:scale-[0.97] ${
-                          hasImage
-                            ? `flex-row items-center ${isCompactCatalog ? 'gap-2' : 'gap-2.5'}`
-                            : 'flex-col items-start justify-between'
-                        } ${isCompactCatalog ? 'min-h-[60px] p-2' : 'min-h-[84px] p-3'} ${
+                        className={`relative flex flex-row items-center rounded-xl border text-left transition active:scale-[0.97] ${
+                          isCompactCatalog ? 'min-h-[60px] gap-2 p-2' : 'min-h-[76px] gap-3 p-3'
+                        } ${
                           inCart > 0
                             ? 'border-brand/50 bg-raised'
                             : 'border-line bg-raised/60 hover:border-line-strong hover:bg-raised'
                         }`}
                       >
-                        {hasImage && (
+                        {item.image_url ? (
                           <img
-                            src={item.image_url ?? undefined}
+                            src={item.image_url}
                             alt=""
                             loading="lazy"
                             decoding="async"
                             draggable={false}
-                            className={`shrink-0 rounded-lg border border-line bg-surface object-cover ${
-                              isCompactCatalog ? 'h-10 w-10' : 'h-14 w-14'
-                            }`}
+                            className={`shrink-0 rounded-lg border border-line bg-surface object-cover ${thumbSize}`}
                           />
-                        )}
-                        <span
-                          className={
-                            hasImage
-                              ? 'flex min-w-0 flex-1 flex-col justify-center self-stretch'
-                              : 'contents'
-                          }
-                        >
+                        ) : (
                           <span
-                            className={`line-clamp-2 pr-8 font-semibold leading-snug text-ink ${
+                            aria-hidden="true"
+                            className={`flex shrink-0 items-center justify-center rounded-lg border border-line bg-brand/[0.06] text-ink-dim ${thumbSize}`}
+                          >
+                            <ImageIcon className={isCompactCatalog ? 'h-4 w-4' : 'h-5 w-5'} />
+                          </span>
+                        )}
+                        <span className="flex min-w-0 flex-1 flex-col justify-center self-stretch">
+                          <span
+                            className={`line-clamp-2 pr-7 font-semibold leading-snug text-ink ${
                               isCompactCatalog ? 'text-xs' : 'text-[13px]'
                             }`}
                           >
@@ -1142,7 +1142,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                           </span>
                           <span
                             className={`font-semibold tabular-nums text-ink-muted ${
-                              isCompactCatalog ? 'mt-1 text-xs' : 'mt-1.5 text-sm'
+                              isCompactCatalog ? 'mt-0.5 text-xs' : 'mt-1 text-sm'
                             }`}
                           >
                             {formatIdr(item.price_idr)}
@@ -1760,13 +1760,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       {/* Charge confirmation: "Awaiting QRIS Payment" or cash high-value check */}
       {confirmStep && selectedParticipant && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
+          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="charge-confirm-title"
         >
           <div
-            className="w-full max-w-sm rounded-2xl border border-line-strong bg-overlay p-5 shadow-2xl"
+            className="motion-panel w-full max-w-sm rounded-2xl border border-line-strong bg-overlay p-5 shadow-2xl"
           >
             <div className="flex items-center gap-2 text-ink-muted">
               {confirmStep === 'qris' ? (
@@ -1813,7 +1813,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   className="mx-auto mt-3 max-h-56 rounded-xl bg-white p-2"
                 />
               ) : (
-                <p className="mt-2 text-center text-[11px] text-ink-dim">
+                <p className="mt-2 rounded-lg border border-warning-500/30 bg-warning-500/10 px-2.5 py-1.5 text-center text-xs font-medium text-warning-200">
                   Show your QRIS standee. Add a QRIS image in Booth Setup to display it here.
                 </p>
               ))}
@@ -1886,11 +1886,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       {/* Hourly Hidden Bounty Celebratory Alert Modal */}
       {hiddenBountyAlert && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
+          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-2xl border border-gold/60 bg-overlay p-6 text-center shadow-2xl">
+          <div className="motion-panel w-full max-w-md rounded-2xl border border-gold/60 bg-overlay p-6 text-center shadow-2xl">
             <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gold/15 text-gold-ink ring-1 ring-gold/50">
               <Award className="h-8 w-8" />
             </div>
@@ -1927,11 +1927,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       {/* Organizer Admin PIN Void Confirmation Modal */}
       {voidTargetTx && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
+          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-sm rounded-2xl border border-danger/40 bg-overlay p-6 shadow-2xl">
+          <div className="motion-panel w-full max-w-sm rounded-2xl border border-danger/40 bg-overlay p-6 shadow-2xl">
             <div className="flex items-center gap-2 text-danger">
               <AlertOctagon className="h-5 w-5" />
               <h3 className="text-base font-semibold text-ink">PIN-Protected Void</h3>

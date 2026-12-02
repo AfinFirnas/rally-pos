@@ -82,12 +82,12 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="motion-fade fixed inset-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="become-merchant-title"
     >
-      <div className="w-full max-w-lg rounded-t-3xl border border-line bg-surface p-6 shadow-2xl sm:rounded-2xl">
+      <div className="motion-panel w-full max-w-lg rounded-t-3xl border border-line bg-surface p-6 shadow-2xl sm:rounded-2xl">
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-success-500/20 text-success-300 ring-1 ring-success-500/30">
@@ -274,7 +274,7 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({
             <button
               type="submit"
               disabled={submitting || !targetEventId}
-              className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-success-600 px-5 py-2 text-xs font-bold text-on-brand shadow-lg shadow-success-500/20 transition hover:bg-success-500 disabled:opacity-60"
+              className="tm-disabled inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-success-600 px-5 py-2 text-xs font-bold text-on-brand shadow-lg shadow-success-500/20 transition hover:bg-success-500"
             >
               <Store className="h-3.5 w-3.5" />
               <span>{submitting ? 'Registering...' : 'Register as Tenant'}</span>

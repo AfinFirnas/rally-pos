@@ -52,8 +52,8 @@ const hazeBlue = {
   300: '#8AB8E6',
   400: '#5A9BDD',
   500: '#3B8BD9',
-  600: '#2D7FD3',
-  700: '#1D6BC0',
+  600: '#1E67B8',
+  700: '#175296',
   800: '#1B5799',
   900: '#1A4876',
   950: '#122E4C',
@@ -160,6 +160,22 @@ export default {
         gold: tm('gold'),
         // Gold for text: darkened on Morning Haze so it clears 4.5:1 on white.
         'gold-ink': tm('gold-ink'),
+        // Initial-letter avatar fallback: soft accent disc with strong accent ink.
+        'accent-soft': tm('accent-soft'),
+        'accent-strong': tm('accent-strong'),
+        // Semantic disabled state (see .tm-disabled in index.css).
+        'disabled-bg': tm('disabled-bg'),
+        'disabled-line': tm('disabled-line'),
+        'disabled-ink': tm('disabled-ink'),
+        // Leaderboard podium medal pills, tuned per sky for >= 4.5:1 labels.
+        medal: {
+          'gold-bg': tm('medal-gold-bg'),
+          'gold-ink': tm('medal-gold-ink'),
+          'silver-bg': tm('medal-silver-bg'),
+          'silver-ink': tm('medal-silver-ink'),
+          'bronze-bg': tm('medal-bronze-bg'),
+          'bronze-ink': tm('medal-bronze-ink'),
+        },
         accent: scaleColors('accent'),
         success: scaleColors('success', { DEFAULT: tm('money') }),
         danger: scaleColors('danger', { DEFAULT: tm('danger') }),

@@ -180,21 +180,26 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
   const getPodiumStyles = (rank: number) => {
     if (rank === 1) {
       return {
-        card: 'order-1 col-span-2 min-h-[140px] sm:order-2 sm:col-span-1 sm:min-h-[188px] border-gold/60 bg-surface tint-gold shadow-[0_0_24px_rgba(245,158,11,0.12)]',
-        medal: 'bg-gold text-on-gold',
+        // sm+: extra padding plus a -12px lift and a soft gold ring, so the
+        // winner reads as the tallest step. Below sm it keeps the 1 + 2 pyramid.
+        card: 'order-1 col-span-2 min-h-[140px] sm:order-2 sm:col-span-1 sm:-mt-3 sm:min-h-[188px] sm:py-6 border-gold/60 bg-surface tint-gold shadow-[0_0_24px_rgba(245,158,11,0.12)]',
+        ring: 'sm:ring-2 sm:ring-gold/30',
+        medal: 'border border-gold/50 bg-medal-gold-bg text-medal-gold-ink',
         amount: 'text-gold-ink',
       };
     }
     if (rank === 2) {
       return {
         card: 'order-2 min-h-[132px] sm:order-1 sm:min-h-[160px] border-line-strong bg-surface tint-silver',
-        medal: 'bg-slate-300 text-on-gold',
+        ring: '',
+        medal: 'border border-line-strong bg-medal-silver-bg text-medal-silver-ink',
         amount: 'text-ink',
       };
     }
     return {
       card: 'order-3 min-h-[132px] sm:min-h-[148px] border-flame-700/60 bg-surface tint-bronze',
-      medal: 'bg-flame-700 text-on-brand',
+      ring: '',
+      medal: 'border border-flame-700/50 bg-medal-bronze-bg text-medal-bronze-ink',
       amount: 'text-flame-300',
     };
   };
@@ -266,7 +271,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
 
       {/* Podium: 1 + 2 pyramid below sm, 3-column Olympic podium (#2 | #1 | #3) on sm+ */}
       {podiumOrder.length > 0 && (
-        <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-3 sm:gap-4">
+        <div className="grid grid-cols-2 items-end gap-2 sm:grid-cols-3 sm:gap-4 sm:pt-3">
           {podiumOrder.map((entry) => {
             const style = getPodiumStyles(entry.rank_position);
             const displayName = privacyMask
@@ -282,7 +287,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
                 key={entry.participant_id}
                 className={`flex min-w-0 flex-col justify-between rounded-2xl border p-3 sm:p-4 text-center transition-all duration-500 ${
                   style.card
-                } ${isYou ? 'ring-2 ring-brand' : ''}`}
+                } ${isYou ? 'ring-2 ring-brand' : style.ring}`}
               >
                 <div className="flex flex-col items-center">
                   <div className="flex items-center gap-1">

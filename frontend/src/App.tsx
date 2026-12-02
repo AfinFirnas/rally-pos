@@ -7,6 +7,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
   useParams,
 } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
@@ -16,6 +17,7 @@ import {
   Calendar,
   QrCode,
   RefreshCw,
+  Shield,
   ShoppingBag,
   Store,
   WifiOff,
@@ -102,16 +104,34 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     isDemoMode,
   } = useApp();
   const location = useLocation();
+  const navigate = useNavigate();
+
+  const isOnAuthPage = location.pathname.startsWith('/auth');
+  // The Organizer console is neither the Visitor nor the Tenant view: neither
+  // pill is pressed there and an Organizer segment shows where you are.
+  const isOnAdmin = location.pathname.startsWith('/admin');
 
   const handleModeToggle = async (targetMode: 'buyer' | 'merchant') => {
     try {
       await switchViewMode(targetMode);
+      // Picking a view from the console leaves it for that view's home.
+      if (isOnAdmin) navigate(activeEventId ? `/event/${activeEventId}` : '/events');
     } catch {
       // Only shown when user has unlocked a booth
     }
   };
 
-  const isOnAuthPage = location.pathname.startsWith('/auth');
+  const organizerSegment = (
+    <span
+      className="tm-seg-btn tm-seg-btn-active min-h-[30px] cursor-default px-2 sm:px-2.5"
+      aria-current="page"
+      title="Organizer console"
+    >
+      <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+      <span className="hidden sm:inline">Organizer</span>
+      <span className="sr-only sm:hidden">Organizer</span>
+    </span>
+  );
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `relative inline-flex h-[52px] items-center gap-1.5 px-3 text-sm font-medium transition whitespace-nowrap shrink-0 ${
@@ -140,7 +160,7 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               className="flex items-center gap-2 text-ink whitespace-nowrap shrink-0"
             >
               <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand">
-                <QrCode className="h-4 w-4 text-ink" />
+                <QrCode className="h-4 w-4 text-on-brand" />
               </div>
               <span className="text-base font-semibold tracking-tight">RallyPOS</span>
               {isDemoMode && (
@@ -175,16 +195,16 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               <>
                 {/* Only show Visitor | Tenant switcher after user has registered as a tenant.
                     Below sm the labels drop to icons so the bar never wraps. */}
-                {isMerchant(currentUser) && (
+                {isMerchant(currentUser) ? (
                   <div className="tm-seg shrink-0 whitespace-nowrap" role="group" aria-label="Visitor or Tenant mode">
                     <button
                       type="button"
-                      aria-pressed={activeViewMode === 'buyer'}
+                      aria-pressed={!isOnAdmin && activeViewMode === 'buyer'}
                       onClick={() => void handleModeToggle('buyer')}
                       aria-label="Visitor view"
                       title="Visitor view"
                       className={`tm-seg-btn min-h-[30px] px-2 sm:px-2.5 ${
-                        activeViewMode === 'buyer' ? 'tm-seg-btn-active' : ''
+                        !isOnAdmin && activeViewMode === 'buyer' ? 'tm-seg-btn-active' : ''
                       }`}
                     >
                       <ShoppingBag className="h-3.5 w-3.5" />
@@ -192,18 +212,23 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                     </button>
                     <button
                       type="button"
-                      aria-pressed={activeViewMode === 'merchant'}
+                      aria-pressed={!isOnAdmin && activeViewMode === 'merchant'}
                       onClick={() => void handleModeToggle('merchant')}
                       aria-label="Tenant view"
                       title="Tenant view"
                       className={`tm-seg-btn min-h-[30px] px-2 sm:px-2.5 ${
-                        activeViewMode === 'merchant' ? 'tm-seg-btn-active' : ''
+                        !isOnAdmin && activeViewMode === 'merchant' ? 'tm-seg-btn-active' : ''
                       }`}
                     >
                       <Store className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">Tenant</span>
                     </button>
+                    {isOnAdmin && organizerSegment}
                   </div>
+                ) : (
+                  isOnAdmin && (
+                    <div className="tm-seg shrink-0 whitespace-nowrap">{organizerSegment}</div>
+                  )
                 )}
 
                 <AccountMenu />

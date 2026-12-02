@@ -17,6 +17,16 @@
    */
 
   /* ---------------- Astronomical Dawn (04:58) — default ---------------- */
+  :root {
+    /*
+     * 1.5% grayscale grain over the dark skies (dawn, midnight): dithers their
+     * long low-contrast gradients so 8-bit panels show no vertical banding.
+     */
+    --noise-svg: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3CfeComponentTransfer%3E%3CfeFuncA type='linear' slope='0' intercept='1'/%3E%3C/feComponentTransfer%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.015'/%3E%3C/svg%3E");
+    /* Purposeful micro-motion: one curve, 180-220ms. */
+    --motion-ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+
   :root,
   [data-theme='dawn'] {
     color-scheme: dark;
@@ -40,6 +50,11 @@
     --status-warning: #f59e0b;
     --chart-grid: rgba(180, 194, 222, 0.1);
     --chart-cursor: rgba(180, 194, 222, 0.06);
+    --chart-bar: #818cf8;
+    --chart-bar-alt: #10b981;
+    --sky-swatch: linear-gradient(180deg, #0b1026 0%, #1b2350 33%, #3a3f7a 67%, #6e5a93 100%);
+    --sky-noise: var(--noise-svg);
+    --card-shadow: none;
 
     --tm-canvas: 11 16 38;
     --tm-recess: 14 20 48;
@@ -67,6 +82,17 @@
     --tm-gold-ink: 245 158 11;
     --tm-danger: 239 68 68;
     --tm-warning: 245 158 11;
+    --tm-accent-soft: 49 46 129;
+    --tm-accent-strong: 199 210 254;
+    --tm-disabled-bg: 34 42 85;
+    --tm-disabled-line: 58 63 122;
+    --tm-disabled-ink: 154 167 199;
+    --tm-medal-gold-bg: 245 158 11;
+    --tm-medal-gold-ink: 15 23 42;
+    --tm-medal-silver-bg: 203 213 225;
+    --tm-medal-silver-ink: 15 23 42;
+    --tm-medal-bronze-bg: 194 65 12;
+    --tm-medal-bronze-ink: 255 255 255;
   }
 
   /* ---------------- Midnight (23:30) — OLED stealth, zero purple ---------------- */
@@ -82,7 +108,7 @@
     --border-strong: #22355e;
     --text-primary: #f8fafc;
     --text-secondary: #94a3b8;
-    --text-muted: #64748b;
+    --text-muted: #7f93b2;
     --accent-primary: #3b82f6;
     --accent-primary-hover: #2563eb;
     --accent-highlight: #60a5fa;
@@ -92,6 +118,11 @@
     --status-warning: #f59e0b;
     --chart-grid: rgba(148, 163, 184, 0.1);
     --chart-cursor: rgba(148, 163, 184, 0.06);
+    --chart-bar: #60a5fa;
+    --chart-bar-alt: #10b981;
+    --sky-swatch: linear-gradient(180deg, #04060f 0%, #0a1024 33%, #14213f 67%, #22355e 100%);
+    --sky-noise: var(--noise-svg);
+    --card-shadow: none;
 
     --tm-canvas: 4 6 15;
     --tm-recess: 6 10 24;
@@ -107,7 +138,7 @@
     --tm-ink: 248 250 252;
     --tm-ink-soft: 203 213 225;
     --tm-ink-muted: 148 163 184;
-    --tm-ink-dim: 100 116 139;
+    --tm-ink-dim: 127 147 178;
     --tm-idle: 22 32 58;
     --tm-brand: 59 130 246;
     --tm-brand-hover: 37 99 235;
@@ -119,13 +150,32 @@
     --tm-gold-ink: 245 158 11;
     --tm-danger: 239 68 68;
     --tm-warning: 245 158 11;
+    --tm-accent-soft: 30 58 138;
+    --tm-accent-strong: 191 219 254;
+    --tm-disabled-bg: 22 32 58;
+    --tm-disabled-line: 34 53 94;
+    --tm-disabled-ink: 148 163 184;
+    --tm-medal-gold-bg: 245 158 11;
+    --tm-medal-gold-ink: 15 23 42;
+    --tm-medal-silver-bg: 203 213 225;
+    --tm-medal-silver-ink: 15 23 42;
+    --tm-medal-bronze-bg: 194 65 12;
+    --tm-medal-bronze-ink: 255 255 255;
   }
 
   /* ---------------- Sunset Fire (18:22) — warm festival dark ---------------- */
   [data-theme='sunset'] {
     color-scheme: dark;
     --sky-strip: linear-gradient(90deg, #2b1b4a, #8a2f5e, #e8554a, #ffb45e);
-    --sky-gradient: linear-gradient(180deg, #2b1b4a 0%, #8a2f5e 33%, #e8554a 67%, #ffb45e 100%);
+    /*
+     * The page canvas is a deeper twilight ramp so plum cards stay in harmony
+     * with it all the way down long pages; the vivid festival sky lives on in
+     * --sky-swatch (Settings picker swatch, Digital Pass accent).
+     */
+    --sky-gradient: linear-gradient(180deg, #1b1130 0%, #3a1a42 35%, #662441 70%, #8a353b 100%);
+    --sky-swatch: linear-gradient(180deg, #2b1b4a 0%, #8a2f5e 33%, #e8554a 67%, #ffb45e 100%);
+    --sky-noise: none;
+    --card-shadow: none;
     --bg-canvas: #160e26;
     --bg-surface-1: #211538;
     --bg-surface-2: #2b1b4a;
@@ -144,6 +194,8 @@
     --status-warning: #f59e0b;
     --chart-grid: rgba(223, 182, 201, 0.1);
     --chart-cursor: rgba(223, 182, 201, 0.06);
+    --chart-bar: #f5766a;
+    --chart-bar-alt: #10b981;
 
     --tm-canvas: 22 14 38;
     --tm-recess: 26 16 48;
@@ -171,6 +223,17 @@
     --tm-gold-ink: 255 180 94;
     --tm-danger: 239 68 68;
     --tm-warning: 245 158 11;
+    --tm-accent-soft: 116 40 36;
+    --tm-accent-strong: 255 196 189;
+    --tm-disabled-bg: 47 32 72;
+    --tm-disabled-line: 86 39 81;
+    --tm-disabled-ink: 190 153 175;
+    --tm-medal-gold-bg: 255 180 94;
+    --tm-medal-gold-ink: 22 14 38;
+    --tm-medal-silver-bg: 203 213 225;
+    --tm-medal-silver-ink: 22 14 38;
+    --tm-medal-bronze-bg: 194 65 12;
+    --tm-medal-bronze-ink: 255 255 255;
   }
 
   /* ---------------- Morning Haze (08:30) — glare-proof daylight ---------------- */
@@ -182,20 +245,25 @@
     --bg-surface-1: #ffffff;
     --bg-surface-2: #edf2f7;
     --bg-chrome: rgba(255, 255, 255, 0.72);
-    --border-subtle: #cbd9e8;
-    --border-strong: #9eb8d4;
+    --border-subtle: rgba(51, 65, 85, 0.22);
+    --border-strong: rgba(51, 65, 85, 0.42);
     --text-primary: #0f172a;
     --text-secondary: #334155;
     --text-muted: #64748b;
-    --accent-primary: #2d7fd3;
-    --accent-primary-hover: #1d6bc0;
-    --accent-highlight: #2d7fd3;
+    --accent-primary: #1e67b8;
+    --accent-primary-hover: #175296;
+    --accent-highlight: #1e67b8;
     --accent-gold: #d97706;
     --status-success: #059669;
     --status-danger: #dc2626;
     --status-warning: #d97706;
     --chart-grid: rgba(51, 65, 85, 0.1);
-    --chart-cursor: rgba(45, 127, 211, 0.08);
+    --chart-cursor: rgba(30, 103, 184, 0.08);
+    --chart-bar: #1e67b8;
+    --chart-bar-alt: #0d9488;
+    --sky-swatch: linear-gradient(180deg, #8fb8e0 0%, #bfd6ec 33%, #e8eef3 67%, #f7efe2 100%);
+    --sky-noise: none;
+    --card-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 4px 12px rgba(15, 23, 42, 0.04);
 
     --tm-canvas: 247 239 226;
     --tm-recess: 245 248 251;
@@ -205,17 +273,18 @@
     --tm-chrome: 255 255 255;
     --tm-chrome-alpha: 0.72;
     --tm-scrim: 15 23 42;
-    --tm-line: 203 217 232;
-    --tm-line-alpha: 1;
-    --tm-line-strong: 158 184 212;
+    /* line = rgba(51, 65, 85, 0.22); line-strong = rgba(51, 65, 85, 0.42) composited on white */
+    --tm-line: 51 65 85;
+    --tm-line-alpha: 0.22;
+    --tm-line-strong: 169 175 184;
     --tm-ink: 15 23 42;
     --tm-ink-soft: 30 41 59;
     --tm-ink-muted: 51 65 85;
     --tm-ink-dim: 100 116 139;
     --tm-idle: 226 232 240;
-    --tm-brand: 45 127 211;
-    --tm-brand-hover: 29 107 192;
-    --tm-brand-highlight: 29 107 192;
+    --tm-brand: 30 103 184;
+    --tm-brand-hover: 23 82 150;
+    --tm-brand-highlight: 30 103 184;
     --tm-on-brand: 255 255 255;
     --tm-on-gold: 15 23 42;
     --tm-money: 5 150 105;
@@ -223,6 +292,17 @@
     --tm-gold-ink: 180 83 9;
     --tm-danger: 220 38 38;
     --tm-warning: 217 119 6;
+    --tm-accent-soft: 219 234 254;
+    --tm-accent-strong: 30 64 175;
+    --tm-disabled-bg: 226 232 240;
+    --tm-disabled-line: 203 213 225;
+    --tm-disabled-ink: 71 85 105;
+    --tm-medal-gold-bg: 255 251 235;
+    --tm-medal-gold-ink: 180 83 9;
+    --tm-medal-silver-bg: 241 245 249;
+    --tm-medal-silver-ink: 51 65 85;
+    --tm-medal-bronze-bg: 255 247 237;
+    --tm-medal-bronze-ink: 154 52 18;
   }
 
   /*
@@ -253,10 +333,10 @@
     min-height: 100vh;
     min-height: 100dvh;
     background-color: var(--bg-canvas);
-    background-image: var(--sky-gradient);
-    background-attachment: fixed;
-    background-repeat: no-repeat;
-    background-size: 100% 100%;
+    background-image: var(--sky-noise), var(--sky-gradient);
+    background-attachment: fixed, fixed;
+    background-repeat: repeat, no-repeat;
+    background-size: 160px 160px, 100% 100%;
     color: var(--text-primary);
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
@@ -270,7 +350,9 @@
       position: fixed;
       inset: 0;
       z-index: -1;
-      background-image: var(--sky-gradient);
+      background-image: var(--sky-noise), var(--sky-gradient);
+      background-repeat: repeat, no-repeat;
+      background-size: 160px 160px, 100% 100%;
       pointer-events: none;
     }
   }
@@ -344,10 +426,10 @@
 
   /* Buttons. Solid accent fills always carry white text, in every sky. */
   .tm-btn-primary {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand font-semibold text-on-brand transition hover:bg-brand-hover disabled:cursor-not-allowed disabled:bg-idle disabled:text-ink-dim;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-brand font-semibold text-on-brand transition hover:bg-brand-hover;
   }
   .tm-btn-secondary {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-raised font-semibold text-ink transition hover:border-line-strong disabled:cursor-not-allowed disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-raised font-semibold text-ink transition hover:border-line-strong;
   }
   .tm-btn-ghost {
     @apply inline-flex items-center justify-center gap-1.5 rounded-xl border border-line bg-transparent font-semibold text-ink transition hover:border-line-strong hover:bg-raised;
@@ -362,7 +444,24 @@
   }
   /* Confirm step of a destructive action: solid red, white text. */
   .tm-btn-danger-solid {
-    @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-danger font-semibold text-on-brand transition hover:bg-danger/90 disabled:cursor-not-allowed disabled:opacity-60;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-xl bg-danger font-semibold text-on-brand transition hover:bg-danger/90;
+  }
+
+  /*
+   * Morning Haze: quiet buttons get an explicit filled container and a visible
+   * slate border, so outline CTAs (Event Check-In, TV Display, Launch Demo)
+   * never dissolve into a white card.
+   */
+  [data-theme='morning'] .tm-btn-ghost,
+  [data-theme='morning'] .tm-btn-secondary {
+    background-color: #f1f5f9;
+    border-color: #94a3b8;
+    color: #0f172a;
+  }
+  [data-theme='morning'] .tm-btn-ghost:hover:not(:disabled),
+  [data-theme='morning'] .tm-btn-secondary:hover:not(:disabled) {
+    background-color: #e2e8f0;
+    border-color: #64748b;
   }
 
   /* Recessed input with brand focus ring */
@@ -388,11 +487,11 @@
    * otherwise float on the raw gradient (e.g. low on Sunset Fire's #FFB45E).
    */
   .sky-glass {
-    @apply rounded-2xl border border-line bg-surface/85 backdrop-blur-md;
+    @apply rounded-2xl border border-line bg-surface/90 backdrop-blur-md;
   }
   /* Compact glass pill for a section heading row that sits on the sky. */
   .sky-heading {
-    @apply inline-flex max-w-full items-center gap-2 rounded-xl border border-line bg-surface/85 px-3 py-1.5 backdrop-blur-md;
+    @apply inline-flex max-w-full items-center gap-2 rounded-xl border border-line bg-surface/90 px-3 py-1.5 backdrop-blur-md;
   }
 
   /* Faint tints layered over a solid surface (keeps cards opaque on the sky). */
@@ -426,5 +525,115 @@
   .no-scrollbar {
     -ms-overflow-style: none;
     scrollbar-width: none;
+  }
+}
+
+/* ==========================================================================
+ * Unlayered on purpose: these come after every Tailwind utility so they win
+ * over per-button `hover:bg-*` / `shadow-*` classes.
+ * ======================================================================== */
+
+/*
+ * Semantic disabled state. Replaces faded-out opacity (which turned amber and
+ * accent fills into pale, low-contrast smudges, worst on Morning Haze) with a
+ * solid neutral chip and legible ink. The 1px edge is an inset ring so a button
+ * never shifts size when it toggles disabled.
+ */
+.tm-btn-primary:disabled,
+.tm-btn-secondary:disabled,
+.tm-btn-danger-solid:disabled,
+.tm-disabled:disabled {
+  cursor: not-allowed;
+  opacity: 1;
+  background-color: rgb(var(--tm-disabled-bg));
+  background-image: none;
+  border-color: rgb(var(--tm-disabled-line));
+  color: rgb(var(--tm-disabled-ink));
+  box-shadow: inset 0 0 0 1px rgb(var(--tm-disabled-line));
+}
+
+/*
+ * Card depth. Morning Haze gives every solid card a crisp two-layer shadow so
+ * white cards never dissolve into the cream / mist canvas (other skies: none).
+ * :where() keeps specificity at zero, so explicit shadow utilities still win.
+ */
+:where(
+    [class~='rounded-2xl'][class~='bg-surface'],
+    [class~='rounded-2xl'][class~='bg-surface/95'],
+    [class~='rounded-xl'][class~='bg-surface'],
+    [class~='rounded-3xl'][class~='bg-surface/95']
+  ) {
+  box-shadow: var(--card-shadow);
+}
+
+/* ---------------- Purposeful micro-motion (180-220ms, one curve) ---------------- */
+@keyframes tm-panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes tm-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes tm-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes tm-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, 8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+/* Dialog panels (ModalShell, POS charge confirm, check-in sheets). */
+.motion-panel {
+  animation: tm-panel-in 220ms var(--motion-ease) both;
+}
+/* Dialog backdrops. */
+.motion-fade {
+  animation: tm-fade-in 180ms var(--motion-ease) both;
+}
+/* Dropdown menus (account menu): grows down from the trigger. */
+.motion-pop {
+  transform-origin: top right;
+  animation: tm-pop-in 180ms var(--motion-ease) both;
+}
+/* A meetup card the viewer just posted, sliding into the feed. */
+.motion-enter {
+  animation: tm-panel-in 220ms var(--motion-ease) both;
+}
+/* Toast pill, centred at the bottom of the viewport. */
+.motion-toast {
+  animation: tm-toast-in 200ms var(--motion-ease) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .motion-panel,
+  .motion-fade,
+  .motion-pop,
+  .motion-enter,
+  .motion-toast {
+    animation: none;
   }
 }

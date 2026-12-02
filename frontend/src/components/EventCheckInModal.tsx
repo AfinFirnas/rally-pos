@@ -138,12 +138,12 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="motion-fade fixed inset-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="unified-checkin-title"
     >
-      <div className="w-full max-w-md rounded-t-3xl border border-line bg-surface p-6 shadow-2xl sm:rounded-2xl">
+      <div className="motion-panel w-full max-w-md rounded-t-3xl border border-line bg-surface p-6 shadow-2xl sm:rounded-2xl">
         <div className="flex items-start justify-between gap-3">
           <div>
             <p className="text-xs font-semibold text-brand-highlight">Event Check-In</p>
@@ -334,7 +334,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
               <button
                 type="submit"
                 disabled={submitting}
-                className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-brand px-5 py-2 text-xs font-bold text-on-brand transition hover:bg-brand-hover disabled:opacity-60"
+                className="tm-disabled inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-brand px-5 py-2 text-xs font-bold text-on-brand transition hover:bg-brand-hover"
               >
                 <span>{submitting ? 'Checking In...' : 'Complete Check-In'}</span>
                 <ArrowRight className="h-4 w-4" />

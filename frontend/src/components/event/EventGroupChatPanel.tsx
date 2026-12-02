@@ -30,6 +30,7 @@ import { useNow } from '../../lib/useNow';
 import { apiClient } from '../../services/apiClient';
 import { isOrganizer } from '../../lib/roles';
 import { UserAvatar } from '../UserAvatar';
+import { useToast } from '../Toast';
 import type {
   ChatSenderRole,
   ClientDataset,
@@ -115,6 +116,9 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   const [feedError, setFeedError] = useState<string | null>(null);
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
   const [closingId, setClosingId] = useState<string | null>(null);
+  // The viewer's own just-posted meetup slides into the feed once.
+  const [freshMeetupId, setFreshMeetupId] = useState<string | null>(null);
+  const { showToast, toast } = useToast();
 
   // A pending "Confirm close?" reverts after a few seconds.
   useEffect(() => {
@@ -350,7 +354,9 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
         ...prev,
         event_chat_messages: [newMsg, ...prev.event_chat_messages],
       }));
+      setFreshMeetupId(newMsg.id);
       setTargetCharacter('');
+      showToast('Meetup posted');
       await soundFeedback.playTapTick();
     } catch (err) {
       setPostingError(
@@ -398,6 +404,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     try {
       const { message: closedMsg } = await apiClient.closeMeetup(event.id, msg.id, currentUser);
       replaceMessage(closedMsg);
+      showToast('Meetup closed');
       await soundFeedback.playTapTick();
     } catch (err) {
       setFeedError(err instanceof Error ? err.message : 'Could not close this meetup.');
@@ -458,7 +465,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
         key={msg.id}
         className={`rounded-xl border border-line bg-surface px-3.5 py-2.5 transition ${
           ended ? 'opacity-60' : 'hover:border-line-strong'
-        }`}
+        } ${msg.id === freshMeetupId ? 'motion-enter' : ''}`}
       >
         <div className="flex items-center gap-2">
           <UserAvatar
@@ -561,6 +568,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
   return (
     <div className="grid gap-5 lg:grid-cols-12">
+      {toast}
       {/* Left 5 Cols: Cosplay & Meetup Finder. Sticky on desktop and sized to fit
           a laptop screen; the max-height guard only scrolls on very short screens. */}
       <div className="min-w-0 lg:col-span-5">

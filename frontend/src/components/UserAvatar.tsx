@@ -15,7 +15,8 @@ interface UserAvatarProps {
 
 /**
  * 1:1 profile photo with the letter initial as fallback (also when the image
- * fails to load). Neutral raised surface so it sits in the 20% chrome layer.
+ * fails to load). The initial sits on a soft accent disc with strong accent ink
+ * (--tm-accent-soft / --tm-accent-strong) so it stays crisp in every sky.
  */
 export const UserAvatar: React.FC<UserAvatarProps> = ({
   name,
@@ -32,7 +33,9 @@ export const UserAvatar: React.FC<UserAvatarProps> = ({
 
   return (
     <span
-      className={`inline-flex shrink-0 items-center justify-center overflow-hidden bg-raised font-semibold text-ink ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden font-semibold ${
+        showImage ? 'bg-raised text-ink' : 'bg-accent-soft text-accent-strong'
+      } ${className}`}
     >
       {showImage ? (
         <img

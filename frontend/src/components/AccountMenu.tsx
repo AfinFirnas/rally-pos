@@ -172,7 +172,7 @@ export const AccountMenu: React.FC = () => {
           role="menu"
           aria-label="Account"
           onKeyDown={handleMenuKeyDown}
-          className="absolute right-0 top-full z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-line bg-overlay shadow-2xl shadow-black/50"
+          className="motion-pop absolute right-0 top-full z-50 mt-2 w-64 max-w-[calc(100vw-2rem)] overflow-hidden rounded-xl border border-line bg-overlay shadow-2xl shadow-black/50"
         >
           {/* Header (not interactive) */}
           <div className="px-3.5 py-3">

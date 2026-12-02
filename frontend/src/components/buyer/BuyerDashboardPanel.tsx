@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
+import { Link } from 'react-router-dom';
 import {
+  ArrowRight,
   Award,
   Check,
   CheckCircle2,
@@ -218,10 +220,17 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
       <div className="rounded-2xl border border-line bg-surface/95 p-8 text-center">
         <QrCode className="mx-auto h-10 w-10 text-ink-dim" />
         <h2 className="mt-3 text-lg font-bold text-ink">Event Pass Inactive</h2>
-        <p className="mt-1 text-xs text-ink-muted">
+        <p className="mx-auto mt-1 max-w-sm text-xs text-ink-muted">
           Complete Event Check-In with your Event Ticket Code to receive your Visitor Checkout QR
           and Stamp #1.
         </p>
+        <Link
+          to="/events"
+          className="tm-btn-primary mx-auto mt-5 min-h-[44px] w-full max-w-xs gap-2 px-5 py-2.5 text-sm sm:w-auto"
+        >
+          <span>Check In on Events</span>
+          <ArrowRight className="h-4 w-4" aria-hidden="true" />
+        </Link>
       </div>
     );
   }
@@ -708,14 +717,14 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
       {/* Enlarged Full-Brightness Visitor Checkout QR Modal */}
       {enlargedQrOpen && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-scrim/95 p-4 backdrop-blur-sm"
+          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/95 p-4 backdrop-blur-sm"
           onClick={() => setEnlargedQrOpen(false)}
           role="dialog"
           aria-modal="true"
           aria-label="Full brightness Visitor Checkout QR"
         >
           <div
-            className="w-full max-w-sm rounded-3xl border border-slate-200/20 bg-white p-6 text-center text-slate-950 shadow-2xl"
+            className="motion-panel w-full max-w-sm rounded-3xl border border-slate-200/20 bg-white p-6 text-center text-slate-950 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
@@ -772,13 +781,13 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
       {/* Booth Directory & Merch Catalog Modal */}
       {selectedBooth && (
         <div
-          className="fixed inset-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+          className="motion-fade fixed inset-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
           onClick={() => setSelectedBooth(null)}
           role="dialog"
           aria-modal="true"
         >
           <div
-            className="w-full max-w-md rounded-t-3xl border border-line bg-overlay p-6 shadow-2xl sm:rounded-2xl"
+            className="motion-panel w-full max-w-md rounded-t-3xl border border-line bg-overlay p-6 shadow-2xl sm:rounded-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-start justify-between gap-3">
