@@ -34,6 +34,7 @@ import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import { useApp } from '../context/AppContext';
 import { formatIdr, parseIdrInput } from '../lib/ledgerEngine';
 import { buildBoothMap, buildEventBooths, isOrganizerOwnedBooth, upsertById } from '../lib/booths';
+import { pickDefaultAdminEventId } from '../lib/adminDefaults';
 import { TransactionItemsList } from '../components/TransactionItemsList';
 import { soundFeedback } from '../lib/soundFeedback';
 import { apiClient } from '../services/apiClient';
@@ -71,10 +72,16 @@ export const AdminCommandPage: React.FC = () => {
   };
 
   const [activeTab, setActiveTab] = useState<AdminTab>('radar');
-  const [selectedEventId, setSelectedEventId] = useState<string>(() => {
-    const active = liveDataset.events.find((e) => e.status === 'active');
-    return active?.id ?? liveDataset.events[0]?.id ?? '';
-  });
+  // Opens on the first live event with booths / sales (see pickDefaultAdminEventId).
+  const [selectedEventId, setSelectedEventId] = useState<string>(() =>
+    pickDefaultAdminEventId(liveDataset)
+  );
+  // If the selection disappears (dataset reload, event removed), re-pick.
+  useEffect(() => {
+    if (!liveDataset.events.some((e) => e.id === selectedEventId)) {
+      setSelectedEventId(pickDefaultAdminEventId(liveDataset));
+    }
+  }, [liveDataset, selectedEventId]);
 
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -743,14 +750,14 @@ export const AdminCommandPage: React.FC = () => {
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-6">
       {/* Header & Target Event Selector */}
-      <section className="rounded-2xl border border-amber-500/35 bg-gradient-to-br from-slate-900 via-slate-900 to-amber-950/30 p-6 shadow-xl">
+      <section className="rounded-2xl border border-warning-500/35 bg-surface bg-gradient-to-br from-surface via-surface to-warning-950/30 p-6 shadow-xl">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div className="inline-flex items-center gap-1.5 rounded-full bg-amber-500/20 px-3 py-1 text-xs font-bold uppercase tracking-wider text-amber-300">
+            <div className="inline-flex items-center gap-1.5 rounded-full bg-warning-500/20 px-3 py-1 text-xs font-bold uppercase tracking-wider text-warning-300">
               <Shield className="h-3.5 w-3.5" />
               Organizer Command Center
             </div>
-            <h1 className="mt-2 text-2xl font-extrabold text-white sm:text-3xl">
+            <h1 className="mt-2 text-2xl font-extrabold text-ink sm:text-3xl">
               Live Operations &amp; Master Ledger
             </h1>
           </div>
@@ -759,7 +766,7 @@ export const AdminCommandPage: React.FC = () => {
             <div>
               <label
                 htmlFor="admin-target-event"
-                className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-slate-400"
+                className="mb-1 block text-[10px] font-bold uppercase tracking-wider text-ink-muted"
               >
                 Managing Event
               </label>
@@ -767,7 +774,7 @@ export const AdminCommandPage: React.FC = () => {
                 id="admin-target-event"
                 value={selectedEvent?.id ?? ''}
                 onChange={(e) => setSelectedEventId(e.target.value)}
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-xs font-semibold text-white focus:border-amber-400 focus:outline-none"
+                className="rounded-xl border border-line-strong bg-recess px-3.5 py-2 text-xs font-semibold text-ink focus:border-warning-400 focus:outline-none"
               >
                 {liveDataset.events.map((ev) => (
                   <option key={ev.id} value={ev.id}>
@@ -780,7 +787,7 @@ export const AdminCommandPage: React.FC = () => {
         </div>
 
         {/* Sub-navigation Tabs */}
-        <div className="mt-5 flex flex-wrap gap-2 border-t border-slate-800 pt-4">
+        <div className="mt-5 flex flex-wrap gap-2 border-t border-line pt-4">
           {(
             [
               { id: 'radar', label: 'Floor Traffic Radar & Cold Bounty', icon: Radar },
@@ -801,14 +808,14 @@ export const AdminCommandPage: React.FC = () => {
                 onClick={() => setActiveTab(tab.id)}
                 className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
                   activeTab === tab.id
-                    ? 'bg-amber-500 text-slate-950 shadow-lg shadow-amber-500/20'
-                    : 'border border-slate-800 bg-slate-950/60 text-slate-300 hover:bg-slate-800'
+                    ? 'bg-warning-500 text-on-gold shadow-lg shadow-warning-500/20'
+                    : 'border border-line bg-recess/60 text-ink-soft hover:bg-raised'
                 }`}
               >
                 <Icon className="h-4 w-4" />
                 {tab.label}
                 {tab.id === 'bounty_fraud' && flaggedTransactions.length > 0 && (
-                  <span className="rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white">
+                  <span className="rounded-full bg-danger-600 px-1.5 py-0.5 text-[10px] font-extrabold text-on-brand">
                     {flaggedTransactions.length}
                   </span>
                 )}
@@ -822,14 +829,14 @@ export const AdminCommandPage: React.FC = () => {
       {flaggedAllEventsCount > 0 && (
         <div
           role="alert"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-rose-500/60 bg-rose-950/50 px-4 py-3"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border-2 border-danger-500/60 bg-surface tint-danger px-4 py-3"
         >
           <div className="flex items-center gap-3">
-            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-rose-600 text-white">
+            <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-danger-600 text-on-brand">
               <AlertTriangle className="h-5 w-5" />
             </span>
             <div>
-              <p className="text-sm font-extrabold text-white">
+              <p className="text-sm font-extrabold text-ink">
                 {flaggedTransactions.length > 0
                   ? `${flaggedTransactions.length} flagged ${
                       flaggedTransactions.length === 1 ? 'transaction needs' : 'transactions need'
@@ -837,7 +844,7 @@ export const AdminCommandPage: React.FC = () => {
                   : 'No flagged transactions in this event'}
               </p>
               {flaggedAllEventsCount > flaggedTransactions.length && (
-                <p className="text-xs text-rose-200">
+                <p className="text-xs text-danger-200">
                   {flaggedAllEventsCount - flaggedTransactions.length} more in other events
                   (switch &ldquo;Managing Event&rdquo; to review).
                 </p>
@@ -848,7 +855,7 @@ export const AdminCommandPage: React.FC = () => {
             <button
               type="button"
               onClick={openFlaggedQueue}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-500"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-danger-600 px-4 py-2 text-xs font-bold text-on-brand hover:bg-danger-500"
             >
               Review Flagged Activity
               <ArrowRight className="h-3.5 w-3.5" />
@@ -858,12 +865,12 @@ export const AdminCommandPage: React.FC = () => {
       )}
 
       {notice && (
-        <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/15 px-4 py-3 text-xs font-semibold text-emerald-200">
+        <div className="rounded-xl border border-success-500/40 bg-success-500/15 px-4 py-3 text-xs font-semibold text-success-200">
           {notice}
         </div>
       )}
       {errorMsg && (
-        <div className="rounded-xl border border-rose-500/40 bg-rose-500/15 px-4 py-3 text-xs font-semibold text-rose-200">
+        <div className="rounded-xl border border-danger-500/40 bg-danger-500/15 px-4 py-3 text-xs font-semibold text-danger-200">
           {errorMsg}
         </div>
       )}
@@ -871,19 +878,19 @@ export const AdminCommandPage: React.FC = () => {
       {/* TAB 1: FLOOR TRAFFIC RADAR & COLD-BOOTH BOUNTY SWITCH */}
       {activeTab === 'radar' && selectedEvent && (
         <div className="space-y-6">
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-6 shadow-xl">
+          <div className="rounded-2xl border border-line bg-surface/95 p-6 shadow-xl">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
-                <h2 className="flex items-center gap-2 text-lg font-bold text-white">
-                  <Radar className="h-5 w-5 text-amber-400" />
+                <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
+                  <Radar className="h-5 w-5 text-warning-400" />
                   Floor Traffic Radar &mdash; {selectedEvent.name}
                 </h2>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-ink-muted">
                   Sorted from lowest to highest unique visitors. Select up to 3 quiet booths to
                   launch a 30-minute Gold Cold-Booth Bounty.
                 </p>
                 {organizerBooths.length > 0 && (
-                  <p className="mt-1 text-[11px] text-slate-500">
+                  <p className="mt-1 text-[11px] text-ink-dim">
                     Organizer booths are excluded from boosts and bounties:{' '}
                     {organizerBooths.map((b) => `${b.booth_number} ${b.brand_name}`).join(', ')}.
                   </p>
@@ -891,8 +898,8 @@ export const AdminCommandPage: React.FC = () => {
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
-                <div className="flex items-center gap-1.5 rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs">
-                  <span className="text-slate-400">Boost:</span>
+                <div className="flex items-center gap-1.5 rounded-xl border border-line-strong bg-recess px-3 py-1.5 text-xs">
+                  <span className="text-ink-muted">Boost:</span>
                   <input
                     type="number"
                     step="0.05"
@@ -900,16 +907,16 @@ export const AdminCommandPage: React.FC = () => {
                     max="3.00"
                     value={coldMultiplierInput}
                     onChange={(e) => setColdMultiplierInput(e.target.value)}
-                    className="w-14 bg-transparent font-mono font-bold text-amber-300 focus:outline-none"
+                    className="w-14 bg-transparent font-mono font-bold text-warning-300 focus:outline-none"
                   />
-                  <span className="text-slate-400">x</span>
+                  <span className="text-ink-muted">x</span>
                 </div>
 
                 <button
                   type="button"
                   disabled={selectedColdBoothIds.length === 0}
                   onClick={() => void handleActivateColdBounty()}
-                  className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-4 py-2 text-xs font-bold text-slate-950 shadow-lg shadow-amber-500/20 transition hover:bg-amber-400 disabled:opacity-45"
+                  className="tm-disabled inline-flex items-center gap-1.5 rounded-xl bg-warning-500 px-4 py-2 text-xs font-bold text-on-gold shadow-lg shadow-warning-500/20 transition hover:bg-warning-400"
                 >
                   <Zap className="h-4 w-4" />
                   Trigger 30m Gold Bounty ({selectedColdBoothIds.length}/3)
@@ -917,10 +924,29 @@ export const AdminCommandPage: React.FC = () => {
               </div>
             </div>
 
+            {radarBooths.length === 0 ? (
+              <div className="mt-5 flex flex-col items-center rounded-xl border border-dashed border-line bg-recess/60 px-4 py-10 text-center">
+                <Radar className="h-8 w-8 text-ink-dim" aria-hidden="true" />
+                <p className="mt-2 text-sm font-semibold text-ink">No tenant booths yet</p>
+                <p className="mt-1 max-w-md text-xs text-ink-muted">
+                  Booths appear here once tenants check in to {selectedEvent.name} with a Booth
+                  Event Ticket Code. Generate codes in the Event Ticket Codes tab, or switch
+                  &ldquo;Managing Event&rdquo; above.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('tickets')}
+                  className="tm-btn-secondary mt-4 min-h-[40px] px-4 py-2 text-xs"
+                >
+                  <Ticket className="h-4 w-4" aria-hidden="true" />
+                  Open Event Ticket Codes
+                </button>
+              </div>
+            ) : (
             <div className="mt-5 overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                  <tr className="border-b border-line text-[11px] uppercase tracking-wider text-ink-muted">
                     <th className="py-2.5 pr-3">Select</th>
                     <th className="py-2.5 pr-3">Booth</th>
                     <th className="py-2.5 pr-3">Total Visitors</th>
@@ -929,7 +955,7 @@ export const AdminCommandPage: React.FC = () => {
                     <th className="py-2.5 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/80">
+                <tbody className="divide-y divide-line/80">
                   {radarBooths.map((booth) => {
                     const checked = selectedColdBoothIds.includes(booth.id);
                     const coldRemainingMs = booth.cold_bounty_expires_at
@@ -940,45 +966,45 @@ export const AdminCommandPage: React.FC = () => {
                       (!booth.cold_bounty_expires_at || coldRemainingMs > 0);
 
                     return (
-                      <tr key={booth.id} className="hover:bg-slate-950/50">
+                      <tr key={booth.id} className="hover:bg-recess/50">
                         <td className="py-3 pr-3">
                           <input
                             type="checkbox"
                             checked={checked}
                             onChange={() => toggleColdBoothSelection(booth.id)}
-                            className="h-4 w-4 rounded border-slate-700 bg-slate-950 text-amber-500"
+                            className="h-4 w-4 rounded border-line-strong bg-recess text-warning-500"
                             aria-label={`Select ${booth.brand_name}`}
                           />
                         </td>
                         <td className="py-3 pr-3">
-                          <span className="mr-2 rounded bg-slate-800 px-1.5 py-0.5 font-mono font-bold text-indigo-300">
+                          <span className="mr-2 rounded bg-raised px-1.5 py-0.5 font-mono font-bold text-brand-highlight">
                             {booth.booth_number}
                           </span>
-                          <span className="font-semibold text-white">{booth.brand_name}</span>
+                          <span className="font-semibold text-ink">{booth.brand_name}</span>
                         </td>
                         <td className="py-3 pr-3">
                           <span
                             className={`rounded-full px-2.5 py-0.5 font-mono font-bold ${
                               booth.total_buyers <= 2
-                                ? 'bg-rose-500/20 text-rose-300'
-                                : 'bg-emerald-500/15 text-emerald-300'
+                                ? 'bg-danger-500/20 text-danger-300'
+                                : 'bg-success-500/15 text-success-300'
                             }`}
                           >
                             {booth.total_buyers} {booth.total_buyers === 1 ? 'visitor' : 'visitors'}
                           </span>
                         </td>
-                        <td className="py-3 pr-3 font-mono font-semibold text-slate-200">
+                        <td className="py-3 pr-3 font-mono font-semibold text-ink">
                           {formatIdr(booth.event_sales_idr)}
                         </td>
                         <td className="py-3 pr-3">
                           {isColdActive ? (
-                            <span className="inline-flex items-center gap-1 rounded-full border border-amber-400/50 bg-amber-500/15 px-2.5 py-0.5 font-bold text-amber-300">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-warning-400/50 bg-warning-500/15 px-2.5 py-0.5 font-bold text-warning-300">
                               <Flame className="h-3 w-3" />
                               {booth.cold_bounty_multiplier ?? selectedEvent.cold_bounty_multiplier}x Gold (
                               {Math.ceil(coldRemainingMs / 60_000)}m left)
                             </span>
                           ) : (
-                            <span className="text-slate-500">Standard 1.0x</span>
+                            <span className="text-ink-dim">Standard 1.0x</span>
                           )}
                         </td>
                         <td className="py-3 text-right">
@@ -986,7 +1012,7 @@ export const AdminCommandPage: React.FC = () => {
                             <button
                               type="button"
                               onClick={() => void handleClearColdBounty(booth.id)}
-                              className="rounded-lg border border-slate-700 px-2.5 py-1 text-[11px] font-semibold text-slate-300 hover:bg-slate-800"
+                              className="rounded-lg border border-line-strong px-2.5 py-1 text-[11px] font-semibold text-ink-soft hover:bg-raised"
                             >
                               Stop Boost
                             </button>
@@ -998,6 +1024,7 @@ export const AdminCommandPage: React.FC = () => {
                 </tbody>
               </table>
             </div>
+            )}
           </div>
         </div>
       )}
@@ -1008,18 +1035,18 @@ export const AdminCommandPage: React.FC = () => {
           {/* Flagged Rapid-Fire Fraud Queue */}
           <section
             id="flagged-activity-queue"
-            className="scroll-mt-20 rounded-2xl border border-rose-500/30 bg-slate-900/85 p-6 shadow-xl"
+            className="scroll-mt-20 rounded-2xl border border-danger-500/30 bg-surface/95 p-6 shadow-xl"
           >
-            <h2 className="flex items-center gap-2 text-lg font-bold text-white">
-              <AlertTriangle className="h-5 w-5 text-rose-400" />
+            <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
+              <AlertTriangle className="h-5 w-5 text-danger-400" />
               Flagged Activity Queue ({flaggedTransactions.length})
             </h2>
-            <p className="mt-1 text-xs text-slate-400">
+            <p className="mt-1 text-xs text-ink-muted">
               Rapid-fire cross-booth scan anomalies or unusual high-value orders awaiting review.
             </p>
 
             {flaggedTransactions.length === 0 ? (
-              <p className="mt-4 rounded-xl border border-slate-800 bg-slate-950/60 p-4 text-xs text-slate-400">
+              <p className="mt-4 rounded-xl border border-line bg-recess/60 p-4 text-xs text-ink-muted">
                 No flagged anomalies in {selectedEvent.name}.
               </p>
             ) : (
@@ -1033,22 +1060,22 @@ export const AdminCommandPage: React.FC = () => {
                   return (
                     <div
                       key={tx.id}
-                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-rose-500/35 bg-rose-950/20 px-4 py-3 text-xs"
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-500/35 bg-danger-950/20 px-4 py-3 text-xs"
                     >
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="font-bold text-white">
+                          <span className="font-bold text-ink">
                             {buyer?.username ?? 'Visitor'} ({part?.qr_code ?? '-'})
                           </span>
-                          <span className="text-slate-400">&rarr;</span>
-                          <span className="font-semibold text-indigo-300">
+                          <span className="text-ink-muted">&rarr;</span>
+                          <span className="font-semibold text-brand-highlight">
                             {booth?.booth_number} {booth?.brand_name}
                           </span>
-                          <span className="rounded bg-rose-500/20 px-2 py-0.5 font-bold text-rose-200">
+                          <span className="rounded bg-danger-500/20 px-2 py-0.5 font-bold text-danger-200">
                             {tx.flag_reason ?? 'ANOMALY'}
                           </span>
                         </div>
-                        <p className="mt-1 text-[11px] text-slate-400">
+                        <p className="mt-1 text-[11px] text-ink-muted">
                           Actual: {formatIdr(tx.actual_amount_idr)} &middot; Leaderboard:{' '}
                           {formatIdr(tx.leaderboard_amount_idr)} &middot;{' '}
                           {new Date(tx.created_at).toLocaleString('id-ID')}
@@ -1059,7 +1086,7 @@ export const AdminCommandPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => void handleDismissFraudFlag(tx.id)}
-                          className="rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 font-semibold text-slate-200 hover:bg-slate-700"
+                          className="rounded-lg border border-line-strong bg-raised px-3 py-1.5 font-semibold text-ink hover:bg-line-strong"
                         >
                           Dismiss Flag
                         </button>
@@ -1067,7 +1094,7 @@ export const AdminCommandPage: React.FC = () => {
                           <button
                             type="button"
                             onClick={() => void handleAdminVoidTransaction(tx)}
-                            className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-3 py-1.5 font-bold text-white hover:bg-rose-500"
+                            className="tm-btn-danger rounded-lg px-3 py-1.5"
                           >
                             <RotateCcw className="h-3.5 w-3.5" />
                             Void Order
@@ -1082,14 +1109,14 @@ export const AdminCommandPage: React.FC = () => {
           </section>
 
           {/* Hourly Hidden Bounty Scheduler */}
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/85 p-6 shadow-xl">
+          <section className="rounded-2xl border border-line bg-surface/95 p-6 shadow-xl">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="flex items-center gap-2 text-lg font-bold text-white">
-                  <Gift className="h-5 w-5 text-violet-400" />
+                <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
+                  <Gift className="h-5 w-5 text-accent-400" />
                   Hourly Hidden Bounty Scheduler (3–5 Secret Booths)
                 </h2>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-ink-muted">
                   Secret booths trigger surprise prize alerts at POS checkout and award +
                   {formatIdr(selectedEvent.hidden_bounty_bonus_idr)} Leaderboard IDR.
                 </p>
@@ -1098,7 +1125,7 @@ export const AdminCommandPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => void handleRotateHourlyHiddenBounties()}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-xs font-bold text-white hover:bg-violet-500"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-accent-600 px-4 py-2 text-xs font-bold text-on-brand hover:bg-accent-500"
               >
                 <Shuffle className="h-4 w-4" />
                 Rotate 3–5 Secret Booths
@@ -1115,21 +1142,21 @@ export const AdminCommandPage: React.FC = () => {
                   }
                   className={`flex items-center justify-between rounded-xl border p-3 text-left text-xs transition ${
                     booth.is_hidden_bounty
-                      ? 'border-violet-400/60 bg-violet-500/15 text-white'
-                      : 'border-slate-800 bg-slate-950/60 text-slate-400 hover:border-slate-700'
+                      ? 'border-accent-400/60 bg-accent-500/15 text-ink'
+                      : 'border-line bg-recess/60 text-ink-muted hover:border-line-strong'
                   }`}
                 >
                   <div className="min-w-0 pr-2">
-                    <span className="font-mono text-[10px] font-bold text-indigo-300">
+                    <span className="font-mono text-[10px] font-bold text-brand-highlight">
                       {booth.booth_number}
                     </span>
-                    <p className="truncate font-semibold text-white">{booth.brand_name}</p>
+                    <p className="truncate font-semibold text-ink">{booth.brand_name}</p>
                   </div>
                   <span
                     className={`shrink-0 rounded-full px-2 py-0.5 text-[10px] font-bold ${
                       booth.is_hidden_bounty
-                        ? 'bg-violet-500 text-white'
-                        : 'bg-slate-800 text-slate-400'
+                        ? 'bg-accent-500 text-on-brand'
+                        : 'bg-raised text-ink-muted'
                     }`}
                   >
                     {booth.is_hidden_bounty ? 'SECRET ON' : 'OFF'}
@@ -1140,14 +1167,14 @@ export const AdminCommandPage: React.FC = () => {
           </section>
 
           {/* Searchable Master Dual-IDR Ledger + CSV Export */}
-          <section className="rounded-2xl border border-slate-800 bg-slate-900/85 p-6 shadow-xl">
+          <section className="rounded-2xl border border-line bg-surface/95 p-6 shadow-xl">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h2 className="flex items-center gap-2 text-lg font-bold text-white">
-                  <FileSpreadsheet className="h-5 w-5 text-emerald-400" />
+                <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
+                  <FileSpreadsheet className="h-5 w-5 text-success-400" />
                   Master Dual-IDR Ledger ({masterLedgerRows.length})
                 </h2>
-                <p className="mt-1 text-xs text-slate-400">
+                <p className="mt-1 text-xs text-ink-muted">
                   Full audit log comparing real <code>actual_amount_idr</code> vs boosted{' '}
                   <code>leaderboard_amount_idr</code>.
                 </p>
@@ -1156,7 +1183,7 @@ export const AdminCommandPage: React.FC = () => {
               <button
                 type="button"
                 onClick={handleExportMasterLedgerCsv}
-                className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-success-600 px-4 py-2 text-xs font-bold text-on-brand hover:bg-success-500"
               >
                 <Download className="h-4 w-4" />
                 Export CSV
@@ -1165,19 +1192,19 @@ export const AdminCommandPage: React.FC = () => {
 
             <div className="mt-4 grid gap-2 sm:grid-cols-3">
               <div className="relative">
-                <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500" />
+                <Search className="absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-dim" />
                 <input
                   type="text"
                   value={ledgerSearch}
                   onChange={(e) => setLedgerSearch(e.target.value)}
                   placeholder="Search visitor, QR, or booth..."
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 py-2 pl-8 pr-3 text-xs text-white"
+                  className="w-full rounded-xl border border-line-strong bg-recess py-2 pl-8 pr-3 text-xs text-ink"
                 />
               </div>
               <select
                 value={ledgerEventFilter}
                 onChange={(e) => setLedgerEventFilter(e.target.value)}
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="rounded-xl border border-line-strong bg-recess px-3 py-2 text-xs text-ink"
               >
                 <option value="ALL">All Events (Active &amp; Archived)</option>
                 {liveDataset.events.map((ev) => (
@@ -1193,7 +1220,7 @@ export const AdminCommandPage: React.FC = () => {
                     e.target.value as 'all' | 'completed' | 'voided' | 'flagged'
                   )
                 }
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                className="rounded-xl border border-line-strong bg-recess px-3 py-2 text-xs text-ink"
               >
                 <option value="all">All Statuses</option>
                 <option value="completed">Completed Only</option>
@@ -1205,7 +1232,7 @@ export const AdminCommandPage: React.FC = () => {
             <div className="mt-4 overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead>
-                  <tr className="border-b border-slate-800 text-[11px] uppercase tracking-wider text-slate-400">
+                  <tr className="border-b border-line text-[11px] uppercase tracking-wider text-ink-muted">
                     <th className="py-2 pr-3">Time / Event</th>
                     <th className="py-2 pr-3">Visitor</th>
                     <th className="py-2 pr-3">Booth</th>
@@ -1214,37 +1241,37 @@ export const AdminCommandPage: React.FC = () => {
                     <th className="py-2">Status</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/70">
+                <tbody className="divide-y divide-line/70">
                   {ledgerPageRows.map((row) => (
-                    <tr key={row.tx.id} className="hover:bg-slate-950/50">
+                    <tr key={row.tx.id} className="hover:bg-recess/50">
                       <td className="py-2.5 pr-3">
-                        <p className="font-medium text-white">{row.eventName}</p>
-                        <p className="text-[11px] text-slate-400">
+                        <p className="font-medium text-ink">{row.eventName}</p>
+                        <p className="text-[11px] text-ink-muted">
                           {new Date(row.tx.created_at).toLocaleString('id-ID')}
                         </p>
                       </td>
                       <td className="py-2.5 pr-3">
-                        <p className="font-semibold text-white">{row.buyerUsername}</p>
-                        <p className="font-mono text-[10px] text-indigo-300">{row.buyerQr}</p>
+                        <p className="font-semibold text-ink">{row.buyerUsername}</p>
+                        <p className="font-mono text-[10px] text-brand-highlight">{row.buyerQr}</p>
                       </td>
                       <td className="py-2.5 pr-3">
-                        <span className="font-mono text-[11px] text-slate-400">
+                        <span className="font-mono text-[11px] text-ink-muted">
                           {row.boothNumber}
                         </span>{' '}
-                        <span className="text-slate-200">{row.boothName}</span>
+                        <span className="text-ink">{row.boothName}</span>
                         <TransactionItemsList
                           items={row.tx.items}
                           voided={row.tx.status === 'voided'}
                           className="mt-1 max-w-[16rem]"
                         />
                       </td>
-                      <td className="py-2.5 pr-3 font-mono font-bold text-white">
+                      <td className="py-2.5 pr-3 font-mono font-bold text-ink">
                         {formatIdr(row.tx.actual_amount_idr)}
                       </td>
-                      <td className="py-2.5 pr-3 font-mono font-bold text-amber-300">
+                      <td className="py-2.5 pr-3 font-mono font-bold text-warning-300">
                         {formatIdr(row.tx.leaderboard_amount_idr)}
                         {row.tx.multiplier_applied > 1 && (
-                          <span className="ml-1 text-[10px] text-emerald-300">
+                          <span className="ml-1 text-[10px] text-success-300">
                             ({row.tx.multiplier_applied}x)
                           </span>
                         )}
@@ -1253,10 +1280,10 @@ export const AdminCommandPage: React.FC = () => {
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
                             row.tx.status === 'voided'
-                              ? 'bg-slate-800 text-slate-400'
+                              ? 'bg-raised text-ink-muted'
                               : row.tx.is_flagged
-                                ? 'bg-rose-500/20 text-rose-300'
-                                : 'bg-emerald-500/15 text-emerald-300'
+                                ? 'bg-danger-500/20 text-danger-300'
+                                : 'bg-success-500/15 text-success-300'
                           }`}
                         >
                           {row.tx.status === 'voided'
@@ -1272,7 +1299,7 @@ export const AdminCommandPage: React.FC = () => {
               </table>
             </div>
 
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-400">
+            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
               <span>
                 {masterLedgerRows.length === 0
                   ? 'No rows'
@@ -1286,7 +1313,7 @@ export const AdminCommandPage: React.FC = () => {
                   type="button"
                   disabled={currentLedgerPage <= 1}
                   onClick={() => setLedgerPage(currentLedgerPage - 1)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line-strong px-2.5 py-1 font-semibold text-ink hover:bg-raised disabled:opacity-40"
                   aria-label="Previous ledger page"
                 >
                   <ChevronLeft className="h-3.5 w-3.5" />
@@ -1299,7 +1326,7 @@ export const AdminCommandPage: React.FC = () => {
                   type="button"
                   disabled={currentLedgerPage >= ledgerPageCount}
                   onClick={() => setLedgerPage(currentLedgerPage + 1)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-700 px-2.5 py-1 font-semibold text-slate-200 hover:bg-slate-800 disabled:opacity-40"
+                  className="inline-flex items-center gap-1 rounded-lg border border-line-strong px-2.5 py-1 font-semibold text-ink hover:bg-raised disabled:opacity-40"
                   aria-label="Next ledger page"
                 >
                   Next
@@ -1315,12 +1342,12 @@ export const AdminCommandPage: React.FC = () => {
       {activeTab === 'tickets' && selectedEvent && (
         <div className="grid gap-6 lg:grid-cols-12">
           <div className="space-y-4 lg:col-span-5">
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-5">
-              <h2 className="flex items-center gap-2 text-base font-bold text-white">
-                <Ticket className="h-5 w-5 text-indigo-400" />
+            <div className="rounded-2xl border border-line bg-surface/95 p-5">
+              <h2 className="flex items-center gap-2 text-base font-bold text-ink">
+                <Ticket className="h-5 w-5 text-brand-highlight" />
                 Generate Event Ticket Codes
               </h2>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-ink-muted">
                 Create Visitor or Booth Event Ticket Codes for <strong>{selectedEvent.name}</strong>.
               </p>
 
@@ -1328,7 +1355,7 @@ export const AdminCommandPage: React.FC = () => {
                 <select
                   value={ticketRole}
                   onChange={(e) => setTicketRole(e.target.value as TicketRoleType)}
-                  className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs font-semibold text-white"
+                  className="rounded-xl border border-line-strong bg-recess px-3 py-2 text-xs font-semibold text-ink"
                 >
                   <option value="buyer">Visitor Ticket (BYR)</option>
                   <option value="merchant">Tenant Booth (SLR)</option>
@@ -1339,26 +1366,26 @@ export const AdminCommandPage: React.FC = () => {
                   max={50}
                   value={ticketBatchCount}
                   onChange={(e) => setTicketBatchCount(Number(e.target.value) || 1)}
-                  className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  className="rounded-xl border border-line-strong bg-recess px-3 py-2 text-xs text-ink"
                 />
               </div>
 
               <button
                 type="button"
                 onClick={() => void handleGenerateTickets()}
-                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-500"
+                className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-on-brand hover:bg-brand-hover"
               >
                 <Plus className="h-4 w-4" />
                 Generate {ticketBatchCount} Ticket(s)
               </button>
             </div>
 
-            <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-5">
-              <h3 className="flex items-center gap-2 text-sm font-bold text-white">
-                <Upload className="h-4 w-4 text-emerald-400" />
+            <div className="rounded-2xl border border-line bg-surface/95 p-5">
+              <h3 className="flex items-center gap-2 text-sm font-bold text-ink">
+                <Upload className="h-4 w-4 text-success-400" />
                 Bulk CSV Import
               </h3>
-              <p className="mt-1 text-xs text-slate-400">
+              <p className="mt-1 text-xs text-ink-muted">
                 Format: <code>TKT-9001-BYR,buyer</code> or <code>TKT-9002-SLR,merchant</code>
               </p>
 
@@ -1367,11 +1394,11 @@ export const AdminCommandPage: React.FC = () => {
                 value={csvBulkText}
                 onChange={(e) => setCsvBulkText(e.target.value)}
                 placeholder={'TKT-9001-BYR,buyer\nTKT-9002-SLR,merchant'}
-                className="mt-3 w-full rounded-xl border border-slate-700 bg-slate-950 p-3 font-mono text-xs text-white"
+                className="mt-3 w-full rounded-xl border border-line-strong bg-recess p-3 font-mono text-xs text-ink"
               />
 
               <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-                <label className="cursor-pointer rounded-xl border border-slate-700 bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-200 hover:bg-slate-700">
+                <label className="cursor-pointer rounded-xl border border-line-strong bg-raised px-3 py-2 text-xs font-semibold text-ink hover:bg-line-strong">
                   Upload .CSV File
                   <input
                     type="file"
@@ -1384,7 +1411,7 @@ export const AdminCommandPage: React.FC = () => {
                   type="button"
                   disabled={!csvBulkText.trim()}
                   onClick={() => void processCsvTicketLines(csvBulkText)}
-                  className="rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-50"
+                  className="tm-disabled rounded-xl bg-success-600 px-4 py-2 text-xs font-bold text-on-brand hover:bg-success-500"
                 >
                   Import Pasted Lines
                 </button>
@@ -1392,9 +1419,9 @@ export const AdminCommandPage: React.FC = () => {
             </div>
           </div>
 
-          <div className="rounded-2xl border border-slate-800 bg-slate-900/85 p-5 lg:col-span-7">
+          <div className="rounded-2xl border border-line bg-surface/95 p-5 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="text-base font-bold text-white">
+              <h3 className="text-base font-bold text-ink">
                 Ticket Registry ({eventTickets.length})
               </h3>
               <input
@@ -1402,7 +1429,7 @@ export const AdminCommandPage: React.FC = () => {
                 value={ticketSearch}
                 onChange={(e) => setTicketSearch(e.target.value)}
                 placeholder="Search Event Ticket Code or claimer..."
-                className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-1.5 text-xs text-white"
+                className="rounded-xl border border-line-strong bg-recess px-3 py-1.5 text-xs text-ink"
               />
             </div>
 
@@ -1414,15 +1441,15 @@ export const AdminCommandPage: React.FC = () => {
                 return (
                   <div
                     key={t.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-950/75 px-3.5 py-2.5 text-xs"
+                    className="flex items-center justify-between gap-3 rounded-xl border border-line bg-recess/75 px-3.5 py-2.5 text-xs"
                   >
                     <div className="flex items-center gap-2.5">
-                      <span className="font-mono font-bold text-white">{t.uid_code}</span>
+                      <span className="font-mono font-bold text-ink">{t.uid_code}</span>
                       <span
                         className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
                           t.role_type === 'merchant'
-                            ? 'bg-emerald-500/20 text-emerald-300'
-                            : 'bg-indigo-500/20 text-indigo-300'
+                            ? 'bg-success-500/20 text-success-300'
+                            : 'bg-accent-500/20 text-brand-highlight'
                         }`}
                       >
                         {t.role_type}
@@ -1431,12 +1458,12 @@ export const AdminCommandPage: React.FC = () => {
 
                     <div className="flex items-center gap-2">
                       {claimer ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-300">
+                        <span className="inline-flex items-center gap-1 text-success-300">
                           <CheckCircle2 className="h-3.5 w-3.5" />
                           Claimed by {claimer.username}
                         </span>
                       ) : (
-                        <span className="text-slate-400">Unclaimed</span>
+                        <span className="text-ink-muted">Unclaimed</span>
                       )}
                       <button
                         type="button"
@@ -1445,13 +1472,13 @@ export const AdminCommandPage: React.FC = () => {
                           setCopiedTicketId(t.id);
                           window.setTimeout(() => setCopiedTicketId(null), 1200);
                         }}
-                        className="rounded-lg bg-slate-800 p-1.5 text-slate-300 hover:text-white"
+                        className="rounded-lg bg-raised p-1.5 text-ink-soft hover:text-ink"
                         title="Copy Event Ticket Code"
                       >
                         <Copy className="h-3.5 w-3.5" />
                       </button>
                       {copiedTicketId === t.id && (
-                        <span className="text-[10px] text-emerald-300">Copied</span>
+                        <span className="text-[10px] text-success-300">Copied</span>
                       )}
                     </div>
                   </div>
@@ -1467,14 +1494,14 @@ export const AdminCommandPage: React.FC = () => {
         <div className="grid gap-6 lg:grid-cols-12">
           <form
             onSubmit={handleCreateEvent}
-            className="space-y-4 rounded-2xl border border-slate-800 bg-slate-900/85 p-6 lg:col-span-5"
+            className="space-y-4 rounded-2xl border border-line bg-surface/95 p-6 lg:col-span-5"
           >
-            <h2 className="flex items-center gap-2 text-lg font-bold text-white">
-              <Plus className="h-5 w-5 text-emerald-400" />
+            <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
+              <Plus className="h-5 w-5 text-success-400" />
               Create New Event
             </h2>
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-300">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-soft">
                 Event Name
               </label>
               <input
@@ -1483,11 +1510,11 @@ export const AdminCommandPage: React.FC = () => {
                 value={newEventName}
                 onChange={(e) => setNewEventName(e.target.value)}
                 placeholder="e.g. Comifuro 21"
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-line-strong bg-recess px-3.5 py-2 text-sm text-ink"
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-300">
+              <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-soft">
                 Description
               </label>
               <textarea
@@ -1495,11 +1522,11 @@ export const AdminCommandPage: React.FC = () => {
                 value={newEventDesc}
                 onChange={(e) => setNewEventDesc(e.target.value)}
                 placeholder="Convention theme, venue & stamp rally rules..."
-                className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3.5 py-2 text-sm text-white"
+                className="w-full rounded-xl border border-line-strong bg-recess px-3.5 py-2 text-sm text-ink"
               />
             </div>
-            <section className="space-y-2 rounded-xl border border-slate-800 bg-slate-950/60 p-3">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-slate-200">
+            <section className="space-y-2 rounded-xl border border-line bg-recess/60 p-3">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-ink">
                 Meetup Locations for this new event
               </h3>
               <div className="flex gap-2">
@@ -1514,12 +1541,12 @@ export const AdminCommandPage: React.FC = () => {
                     }
                   }}
                   placeholder="e.g. West Atrium"
-                  className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                  className="min-w-0 flex-1 rounded-lg border border-line-strong bg-recess px-3 py-2 text-xs text-ink"
                 />
                 <button
                   type="button"
                   onClick={addNewMeetupLocation}
-                  className="rounded-lg border border-indigo-500/40 px-3 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/15"
+                  className="rounded-lg border border-accent-500/40 px-3 py-2 text-xs font-semibold text-accent-200 hover:bg-accent-500/15"
                 >
                   Add
                 </button>
@@ -1528,7 +1555,7 @@ export const AdminCommandPage: React.FC = () => {
                 {newMeetupLocations.map((location) => (
                   <span
                     key={location}
-                    className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-200"
+                    className="inline-flex items-center gap-1 rounded-full border border-line-strong bg-surface px-2.5 py-1 text-[11px] text-ink"
                   >
                     {location}
                     <button
@@ -1539,7 +1566,7 @@ export const AdminCommandPage: React.FC = () => {
                           locations.filter((item) => item !== location)
                         )
                       }
-                      className="text-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                      className="text-ink-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                       aria-label={`Remove ${location}`}
                     >
                       <X className="h-3 w-3" />
@@ -1550,7 +1577,7 @@ export const AdminCommandPage: React.FC = () => {
             </section>
             <div className="grid gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-slate-300">
+                <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-soft">
                   Min Spend / Stamp
                 </label>
                 <input
@@ -1558,12 +1585,12 @@ export const AdminCommandPage: React.FC = () => {
                   inputMode="numeric"
                   value={formatIdr(parseIdrInput(newEventMinSpend))}
                   onChange={(e) => setNewEventMinSpend(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white"
+                  className="w-full rounded-xl border border-line-strong bg-recess px-3 py-2 font-mono text-xs text-ink"
                 />
               </div>
               <div>
-                <label className="mb-1 flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-slate-300">
-                  <KeyRound className="h-3.5 w-3.5 text-amber-400" />
+                <label className="mb-1 flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-ink-soft">
+                  <KeyRound className="h-3.5 w-3.5 text-warning-400" />
                   Global Void PIN
                 </label>
                 <input
@@ -1572,22 +1599,22 @@ export const AdminCommandPage: React.FC = () => {
                   minLength={4}
                   value={newEventPin}
                   onChange={(e) => setNewEventPin(e.target.value)}
-                  className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 font-mono text-xs text-white"
+                  className="w-full rounded-xl border border-line-strong bg-recess px-3 py-2 font-mono text-xs text-ink"
                 />
               </div>
             </div>
             <button
               type="submit"
               disabled={creatingEvent}
-              className="flex w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-emerald-500 disabled:opacity-60"
+              className="tm-disabled flex w-full items-center justify-center gap-2 rounded-xl bg-success-600 px-4 py-2.5 text-xs font-bold text-on-brand hover:bg-success-500"
             >
               <Plus className="h-4 w-4" />
               {creatingEvent ? 'Creating...' : 'Create Draft Event'}
             </button>
           </form>
 
-          <div className="space-y-3 rounded-2xl border border-slate-800 bg-slate-900/85 p-6 lg:col-span-7">
-            <h2 className="text-lg font-bold text-white">
+          <div className="space-y-3 rounded-2xl border border-line bg-surface/95 p-6 lg:col-span-7">
+            <h2 className="text-lg font-bold text-ink">
               All Events ({liveDataset.events.length})
             </h2>
             {liveDataset.events.map((ev) => {
@@ -1599,36 +1626,36 @@ export const AdminCommandPage: React.FC = () => {
               return (
                 <div
                   key={ev.id}
-                  className={`rounded-xl border bg-slate-950/70 p-4 ${
-                    ticketCtaEventId === ev.id ? 'border-emerald-500/50' : 'border-slate-800'
+                  className={`rounded-xl border bg-recess/70 p-4 ${
+                    ticketCtaEventId === ev.id ? 'border-success-500/50' : 'border-line'
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <div className="flex items-center gap-2">
-                        <span className="text-base font-bold text-white">{ev.name}</span>
+                        <span className="text-base font-bold text-ink">{ev.name}</span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
                             ev.status === 'active'
-                              ? 'bg-emerald-500/20 text-emerald-300'
+                              ? 'bg-success-500/20 text-success-300'
                               : ev.status === 'draft'
-                                ? 'bg-indigo-500/20 text-indigo-300'
-                                : 'bg-slate-800 text-slate-400'
+                                ? 'bg-accent-500/20 text-brand-highlight'
+                                : 'bg-raised text-ink-muted'
                           }`}
                         >
                           {ev.status}
                         </span>
                       </div>
-                      <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-slate-400">
+                      <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink-muted">
                         Min Stamp: {formatIdr(ev.min_stamp_spend_idr)} &middot; {ticketCount}{' '}
                         {ticketCount === 1 ? 'ticket' : 'tickets'} &middot; Void PIN:
-                        <code className="font-mono text-amber-300">
+                        <code className="font-mono text-warning-300">
                           {pinRevealed ? ev.admin_void_pin : '••••••'}
                         </code>
                         <button
                           type="button"
                           onClick={() => togglePinReveal(ev.id)}
-                          className="rounded p-0.5 text-slate-400 hover:text-white"
+                          className="rounded p-0.5 text-ink-muted hover:text-ink"
                           aria-label={pinRevealed ? `Hide void PIN for ${ev.name}` : `Show void PIN for ${ev.name}`}
                           title={pinRevealed ? 'Hide PIN' : 'Show PIN'}
                         >
@@ -1642,9 +1669,9 @@ export const AdminCommandPage: React.FC = () => {
                         type="button"
                         onClick={() => openMeetupEditor(ev)}
                         aria-expanded={editingMeetups}
-                        className="inline-flex items-center gap-1 rounded-xl border border-slate-700 px-3 py-2 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                        className="inline-flex items-center gap-1 rounded-xl border border-line-strong px-3 py-2 text-xs font-semibold text-ink-soft hover:bg-raised"
                       >
-                        <MapPin className="h-3.5 w-3.5 text-sky-400" />
+                        <MapPin className="h-3.5 w-3.5 text-info-400" />
                         Meetup Locations ({ev.meetup_locations.length})
                         <ChevronDown
                           className={`h-3.5 w-3.5 transition ${editingMeetups ? 'rotate-180' : ''}`}
@@ -1654,7 +1681,7 @@ export const AdminCommandPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => void handleSetEventStatus(ev, 'active')}
-                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white hover:bg-emerald-500"
+                          className="inline-flex items-center gap-1 rounded-xl bg-success-600 px-3.5 py-2 text-xs font-bold text-on-brand hover:bg-success-500"
                         >
                           <Play className="h-3.5 w-3.5" />
                           Start Event
@@ -1664,7 +1691,7 @@ export const AdminCommandPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => void handleSetEventStatus(ev, 'archived')}
-                          className="inline-flex items-center gap-1 rounded-xl border border-amber-500/40 bg-amber-500/15 px-3.5 py-2 text-xs font-bold text-amber-200 hover:bg-amber-500/25"
+                          className="inline-flex items-center gap-1 rounded-xl border border-warning-500/40 bg-warning-500/15 px-3.5 py-2 text-xs font-bold text-warning-200 hover:bg-warning-500/25"
                         >
                           <Archive className="h-3.5 w-3.5" />
                           End &amp; Archive
@@ -1674,8 +1701,8 @@ export const AdminCommandPage: React.FC = () => {
                   </div>
 
                   {showTicketCta && (
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs">
-                      <span className="text-emerald-200">
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success-500/30 bg-success-500/10 px-3 py-2 text-xs">
+                      <span className="text-success-200">
                         {ticketCount === 0
                           ? 'No Event Ticket Codes yet. Visitors and booths need one to check in.'
                           : 'Ready for check-in? Generate more Event Ticket Codes.'}
@@ -1683,7 +1710,7 @@ export const AdminCommandPage: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => goToTicketGenerator(ev.id)}
-                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-bold text-white hover:bg-emerald-500"
+                        className="inline-flex items-center gap-1 rounded-lg bg-success-600 px-3 py-1.5 font-bold text-on-brand hover:bg-success-500"
                       >
                         <Ticket className="h-3.5 w-3.5" />
                         Generate Ticket Codes
@@ -1693,8 +1720,8 @@ export const AdminCommandPage: React.FC = () => {
                   )}
 
                   {editingMeetups && (
-                    <div className="mt-3 space-y-2 rounded-lg border border-sky-500/30 bg-slate-900/70 p-3">
-                      <p className="text-[11px] font-semibold uppercase tracking-wider text-sky-300">
+                    <div className="mt-3 space-y-2 rounded-lg border border-info-500/30 bg-surface/95 p-3">
+                      <p className="text-[11px] font-semibold uppercase tracking-wider text-info-300">
                         Edit meetup locations &mdash; {ev.name}
                       </p>
                       <div className="flex gap-2">
@@ -1710,12 +1737,12 @@ export const AdminCommandPage: React.FC = () => {
                           }}
                           placeholder="e.g. Gaming Arena"
                           aria-label={`New meetup location for ${ev.name}`}
-                          className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white"
+                          className="min-w-0 flex-1 rounded-lg border border-line-strong bg-recess px-3 py-2 text-xs text-ink"
                         />
                         <button
                           type="button"
                           onClick={addMeetupLocation}
-                          className="rounded-lg border border-indigo-500/40 px-3 py-2 text-xs font-semibold text-indigo-200 hover:bg-indigo-500/15"
+                          className="rounded-lg border border-accent-500/40 px-3 py-2 text-xs font-semibold text-accent-200 hover:bg-accent-500/15"
                         >
                           Add
                         </button>
@@ -1724,7 +1751,7 @@ export const AdminCommandPage: React.FC = () => {
                         {meetupLocationsDraft.map((location) => (
                           <span
                             key={location}
-                            className="inline-flex items-center gap-1 rounded-full border border-slate-700 bg-slate-950 px-2.5 py-1 text-[11px] text-slate-200"
+                            className="inline-flex items-center gap-1 rounded-full border border-line-strong bg-recess px-2.5 py-1 text-[11px] text-ink"
                           >
                             {location}
                             <button
@@ -1735,7 +1762,7 @@ export const AdminCommandPage: React.FC = () => {
                                   locations.filter((item) => item !== location)
                                 )
                               }
-                              className="text-slate-400 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+                              className="text-ink-muted hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
                               aria-label={`Remove ${location}`}
                             >
                               <X className="h-3 w-3" />
@@ -1747,7 +1774,7 @@ export const AdminCommandPage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => setEditingMeetupEventId(null)}
-                          className="rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-semibold text-slate-300 hover:bg-slate-800"
+                          className="rounded-lg border border-line-strong px-3 py-1.5 text-xs font-semibold text-ink-soft hover:bg-raised"
                         >
                           Cancel
                         </button>
@@ -1755,7 +1782,7 @@ export const AdminCommandPage: React.FC = () => {
                           type="button"
                           onClick={() => void handleSaveMeetupLocations()}
                           disabled={savingMeetupLocations}
-                          className="rounded-lg bg-sky-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-sky-500 disabled:opacity-60"
+                          className="tm-disabled rounded-lg bg-info-600 px-3 py-1.5 text-xs font-bold text-on-brand hover:bg-info-500"
                         >
                           {savingMeetupLocations ? 'Saving...' : 'Save Locations'}
                         </button>

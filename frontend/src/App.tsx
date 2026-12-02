@@ -7,6 +7,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
   useParams,
 } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
@@ -16,6 +17,7 @@ import {
   Calendar,
   QrCode,
   RefreshCw,
+  Shield,
   ShoppingBag,
   Store,
   WifiOff,
@@ -102,16 +104,34 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     isDemoMode,
   } = useApp();
   const location = useLocation();
+  const navigate = useNavigate();
+
+  const isOnAuthPage = location.pathname.startsWith('/auth');
+  // The Organizer console is neither the Visitor nor the Tenant view: neither
+  // pill is pressed there and an Organizer segment shows where you are.
+  const isOnAdmin = location.pathname.startsWith('/admin');
 
   const handleModeToggle = async (targetMode: 'buyer' | 'merchant') => {
     try {
       await switchViewMode(targetMode);
+      // Picking a view from the console leaves it for that view's home.
+      if (isOnAdmin) navigate(activeEventId ? `/event/${activeEventId}` : '/events');
     } catch {
       // Only shown when user has unlocked a booth
     }
   };
 
-  const isOnAuthPage = location.pathname.startsWith('/auth');
+  const organizerSegment = (
+    <span
+      className="tm-seg-btn tm-seg-btn-active min-h-[30px] cursor-default px-2 sm:px-2.5"
+      aria-current="page"
+      title="Organizer console"
+    >
+      <Shield className="h-3.5 w-3.5" aria-hidden="true" />
+      <span className="hidden sm:inline">Organizer</span>
+      <span className="sr-only sm:hidden">Organizer</span>
+    </span>
+  );
 
   const navLinkClass = ({ isActive }: { isActive: boolean }) =>
     `relative inline-flex h-[52px] items-center gap-1.5 px-3 text-sm font-medium transition whitespace-nowrap shrink-0 ${
@@ -128,11 +148,11 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
     }`;
 
   return (
-    <div className="min-h-screen bg-canvas text-ink flex flex-col">
+    <div className="min-h-screen text-ink flex flex-col">
       <InstallPwaBanner />
 
       {/* Bar 1: global nav (~52px) */}
-      <header className="relative md:sticky md:top-0 z-40 border-b border-line bg-canvas/95 backdrop-blur-md">
+      <header className="relative md:sticky md:top-0 z-40 border-b border-line sky-chrome">
         <div className="mx-auto flex h-[52px] max-w-7xl items-center justify-between gap-3 px-4">
           <div className="flex items-center gap-4 min-w-0">
             <Link
@@ -140,7 +160,7 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               className="flex items-center gap-2 text-ink whitespace-nowrap shrink-0"
             >
               <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand">
-                <QrCode className="h-4 w-4 text-white" />
+                <QrCode className="h-4 w-4 text-on-brand" />
               </div>
               <span className="text-base font-semibold tracking-tight">RallyPOS</span>
               {isDemoMode && (
@@ -175,16 +195,16 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
               <>
                 {/* Only show Visitor | Tenant switcher after user has registered as a tenant.
                     Below sm the labels drop to icons so the bar never wraps. */}
-                {isMerchant(currentUser) && (
+                {isMerchant(currentUser) ? (
                   <div className="tm-seg shrink-0 whitespace-nowrap" role="group" aria-label="Visitor or Tenant mode">
                     <button
                       type="button"
-                      aria-pressed={activeViewMode === 'buyer'}
+                      aria-pressed={!isOnAdmin && activeViewMode === 'buyer'}
                       onClick={() => void handleModeToggle('buyer')}
                       aria-label="Visitor view"
                       title="Visitor view"
                       className={`tm-seg-btn min-h-[30px] px-2 sm:px-2.5 ${
-                        activeViewMode === 'buyer' ? 'tm-seg-btn-active' : ''
+                        !isOnAdmin && activeViewMode === 'buyer' ? 'tm-seg-btn-active' : ''
                       }`}
                     >
                       <ShoppingBag className="h-3.5 w-3.5" />
@@ -192,18 +212,23 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
                     </button>
                     <button
                       type="button"
-                      aria-pressed={activeViewMode === 'merchant'}
+                      aria-pressed={!isOnAdmin && activeViewMode === 'merchant'}
                       onClick={() => void handleModeToggle('merchant')}
                       aria-label="Tenant view"
                       title="Tenant view"
                       className={`tm-seg-btn min-h-[30px] px-2 sm:px-2.5 ${
-                        activeViewMode === 'merchant' ? 'tm-seg-btn-active' : ''
+                        !isOnAdmin && activeViewMode === 'merchant' ? 'tm-seg-btn-active' : ''
                       }`}
                     >
                       <Store className="h-3.5 w-3.5" />
                       <span className="hidden sm:inline">Tenant</span>
                     </button>
+                    {isOnAdmin && organizerSegment}
                   </div>
+                ) : (
+                  isOnAdmin && (
+                    <div className="tm-seg shrink-0 whitespace-nowrap">{organizerSegment}</div>
+                  )
                 )}
 
                 <AccountMenu />
@@ -266,14 +291,14 @@ const QrPassShortcutPage: React.FC = () => {
   if (!match) {
     return (
       <div className="mx-auto max-w-md px-4 py-14 text-center">
-        <QrCode className="mx-auto h-10 w-10 text-slate-500" />
-        <h1 className="mt-3 text-xl font-bold text-white">Event Pass Not Found</h1>
-        <p className="mt-1 text-xs text-slate-400">
-          No pass matched ID <code className="text-indigo-300">{normalizedCode}</code>.
+        <QrCode className="mx-auto h-10 w-10 text-ink-dim" />
+        <h1 className="mt-3 text-xl font-bold text-ink">Event Pass Not Found</h1>
+        <p className="mt-1 text-xs text-ink-muted">
+          No pass matched ID <code className="text-brand-highlight">{normalizedCode}</code>.
         </p>
         <Link
           to="/events"
-          className="mt-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white"
+          className="mt-4 inline-flex min-h-[44px] items-center gap-1.5 rounded-xl bg-brand px-4 py-2 text-xs font-bold text-on-brand"
         >
           Browse Events
         </Link>
@@ -283,16 +308,16 @@ const QrPassShortcutPage: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-md px-4 py-10">
-      <div className="rounded-3xl border border-indigo-500/35 bg-slate-900/90 p-6 text-center shadow-2xl">
-        <p className="text-xs font-semibold text-indigo-300">
+      <div className="rounded-3xl border border-accent-500/35 bg-surface/95 p-6 text-center shadow-2xl">
+        <p className="text-xs font-semibold text-brand-highlight">
           {match.event?.name ?? 'Visitor Checkout QR'}
         </p>
-        <h1 className="mt-2 text-xl font-extrabold text-white">
+        <h1 className="mt-2 text-xl font-extrabold text-ink">
           {match.user?.username ?? 'Visitor'}
         </h1>
-        <p className="mt-1 text-xs text-slate-400 tabular-nums">
+        <p className="mt-1 text-xs text-ink-muted tabular-nums">
           Leaderboard Score (IDR):{' '}
-          <strong className="text-amber-300">
+          <strong className="text-warning-300">
             {formatIdr(match.participant.leaderboard_idr)}
           </strong>{' '}
           &middot; {match.stampsCount} Stamps
@@ -300,14 +325,14 @@ const QrPassShortcutPage: React.FC = () => {
         <div className="mx-auto my-5 inline-block rounded-2xl bg-white p-4">
           <QRCodeSVG value={match.participant.qr_code} size={200} level="M" />
         </div>
-        <p className="text-[11px] font-medium text-slate-400">Your Event Pass ID</p>
-        <p className="mt-0.5 font-mono text-2xl font-extrabold tracking-widest text-indigo-300 tabular-nums">
+        <p className="text-[11px] font-medium text-ink-muted">Your Event Pass ID</p>
+        <p className="mt-0.5 font-mono text-2xl font-extrabold tracking-widest text-brand-highlight tabular-nums">
           {match.participant.qr_code}
         </p>
         {match.event && (
           <Link
             to={`/event/${match.event.id}`}
-            className="mt-5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-indigo-600 px-4 py-2.5 text-xs font-bold text-white hover:bg-indigo-500"
+            className="mt-5 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl bg-brand px-4 py-2.5 text-xs font-bold text-on-brand hover:bg-brand-hover"
           >
             <span>Open {match.event.name}</span>
             <ArrowRight className="h-4 w-4" />
@@ -338,7 +363,7 @@ const RequireAuth: React.FC<{
   const { currentUser, isLoading } = useApp();
   if (isLoading) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center text-sm text-slate-400">
+      <div className="flex min-h-[60vh] items-center justify-center text-sm text-ink-muted">
         Loading your pass...
       </div>
     );
@@ -356,7 +381,7 @@ const RootRedirect: React.FC = () => {
   const { currentUser, isLoading } = useApp();
   if (isLoading) {
     return (
-      <div className="flex min-h-[60vh] items-center justify-center text-sm text-slate-400">
+      <div className="flex min-h-[60vh] items-center justify-center text-sm text-ink-muted">
         Loading RallyPOS...
       </div>
     );

@@ -345,7 +345,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                     alt="1:1 Stamp Preview"
                     className="h-full w-full object-cover"
                   />
-                  <span className="absolute bottom-1 right-1 rounded bg-canvas/80 px-1.5 py-0.5 text-[9px] font-semibold text-ink-muted">
+                  <span className="absolute bottom-1 right-1 rounded bg-surface/95 px-1.5 py-0.5 text-[9px] font-semibold text-ink-muted">
                     1:1
                   </span>
                 </div>
@@ -492,7 +492,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                   className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 transition ${
                     item.is_active
                       ? 'border-line bg-recess'
-                      : 'border-dashed border-line-strong bg-canvas'
+                      : 'border-dashed border-line-strong bg-recess'
                   }`}
                 >
                   {isEditing ? (
@@ -522,7 +522,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                       <button
                         type="button"
                         onClick={() => void handleSaveEditItem(item.id)}
-                        className="rounded-lg bg-brand p-1.5 text-white hover:bg-brand-hover"
+                        className="rounded-lg bg-brand p-1.5 text-on-brand hover:bg-brand-hover"
                         aria-label="Save item edit"
                       >
                         <Check className="h-3.5 w-3.5" />

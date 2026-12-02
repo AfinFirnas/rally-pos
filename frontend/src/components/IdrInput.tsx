@@ -57,7 +57,7 @@ export const IdrInput: React.FC<IdrInputProps> = ({
 
   return (
     <div
-      className={`flex items-center rounded-lg border border-line bg-canvas transition focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/30 ${className}`}
+      className={`flex items-center rounded-lg border border-line bg-recess transition focus-within:border-brand focus-within:ring-2 focus-within:ring-brand/30 ${className}`}
     >
       <span className="select-none pl-2.5 text-xs text-ink-dim">Rp</span>
       <input

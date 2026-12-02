@@ -50,8 +50,8 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
   return (
     <div className="space-y-6">
       {/* Scope & Truth Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
+      <div className="sky-glass flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+        <div className="min-w-0">
           <h2 className="text-lg font-semibold text-ink">
             {booth.brand_name} &mdash; Event Analytics
           </h2>
@@ -176,17 +176,19 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                 data={analytics.hourlySeries}
                 margin={{ top: 10, right: 12, left: 8, bottom: 4 }}
               >
-                <CartesianGrid stroke="rgba(255,255,255,0.06)" vertical={false} />
+                <CartesianGrid stroke="var(--chart-grid)" vertical={false} />
                 <XAxis
                   dataKey="hourLabel"
-                  stroke="#64748B"
+                  stroke="var(--text-muted)"
+                  tick={{ fill: 'var(--text-secondary)' }}
                   fontSize={12}
                   tickLine={false}
-                  axisLine={{ stroke: '#262F42' }}
+                  axisLine={{ stroke: 'var(--border-strong)' }}
                   interval={0}
                 />
                 <YAxis
-                  stroke="#64748B"
+                  stroke="var(--text-muted)"
+                  tick={{ fill: 'var(--text-secondary)' }}
                   fontSize={11}
                   tickLine={false}
                   axisLine={false}
@@ -198,17 +200,17 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                   }
                 />
                 <Tooltip
-                  cursor={{ fill: 'rgba(255, 255, 255, 0.04)' }}
+                  cursor={{ fill: 'var(--chart-cursor)' }}
                   contentStyle={{
-                    backgroundColor: '#222B3E',
-                    borderColor: '#384560',
+                    backgroundColor: 'var(--bg-surface-1)',
+                    borderColor: 'var(--border-strong)',
                     borderRadius: '0.75rem',
                     fontSize: '12px',
-                    color: '#F1F5F9',
+                    color: 'var(--text-primary)',
                     fontVariantNumeric: 'tabular-nums',
                   }}
-                  labelStyle={{ color: '#94A3B8' }}
-                  itemStyle={{ color: '#F1F5F9' }}
+                  labelStyle={{ color: 'var(--text-secondary)' }}
+                  itemStyle={{ color: 'var(--text-primary)' }}
                   labelFormatter={(label: unknown) => {
                     const startLabel = String(label ?? '');
                     return `${startLabel}–${startLabel.slice(0, 2)}:59 ${EVENT_TIME_ZONE_LABEL}`;
@@ -222,7 +224,9 @@ export const BoothAnalyticsPanel: React.FC<BoothAnalyticsPanelProps> = ({
                 />
                 <Bar
                   dataKey={chartMetric}
-                  fill={chartMetric === 'salesIdr' ? '#22C55E' : '#6366F1'}
+                  // Theme-calibrated fills: the sky's accent for sales, a muted
+                  // emerald (teal on Morning Haze) for order counts.
+                  fill={chartMetric === 'salesIdr' ? 'var(--chart-bar)' : 'var(--chart-bar-alt)'}
                   radius={[6, 6, 0, 0]}
                   maxBarSize={56}
                 />

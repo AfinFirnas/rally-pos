@@ -27,7 +27,7 @@ export const TransactionItemsList: React.FC<TransactionItemsListProps> = ({
   return (
     <ul
       aria-label="Receipt items"
-      className={`space-y-0.5 text-[11px] ${voided ? 'text-slate-500 line-through' : 'text-slate-300'} ${className}`}
+      className={`space-y-0.5 text-[11px] ${voided ? 'text-ink-dim line-through' : 'text-ink-soft'} ${className}`}
     >
       {items.map((line) => (
         <li key={line.id} className="flex items-baseline justify-between gap-3">
@@ -35,14 +35,14 @@ export const TransactionItemsList: React.FC<TransactionItemsListProps> = ({
             <span className="font-semibold">{line.quantity}&times;</span>{' '}
             {line.item_name_snapshot}
             {line.quantity > 1 && (
-              <span className="text-slate-500"> @ {formatIdr(line.unit_price_idr)}</span>
+              <span className="text-ink-dim"> @ {formatIdr(line.unit_price_idr)}</span>
             )}
           </span>
           <span className="shrink-0 font-mono">{formatIdr(line.subtotal_idr)}</span>
         </li>
       ))}
       {showTotal && items.length > 1 && (
-        <li className="flex items-baseline justify-between gap-3 border-t border-slate-800 pt-0.5 font-semibold">
+        <li className="flex items-baseline justify-between gap-3 border-t border-line pt-0.5 font-semibold">
           <span>Total</span>
           <span className="font-mono">{formatIdr(total)}</span>
         </li>

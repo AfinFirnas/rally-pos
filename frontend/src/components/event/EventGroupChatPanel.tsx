@@ -30,6 +30,7 @@ import { useNow } from '../../lib/useNow';
 import { apiClient } from '../../services/apiClient';
 import { isOrganizer } from '../../lib/roles';
 import { UserAvatar } from '../UserAvatar';
+import { useToast } from '../Toast';
 import type {
   ChatSenderRole,
   ClientDataset,
@@ -115,6 +116,9 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   const [feedError, setFeedError] = useState<string | null>(null);
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
   const [closingId, setClosingId] = useState<string | null>(null);
+  // The viewer's own just-posted meetup slides into the feed once.
+  const [freshMeetupId, setFreshMeetupId] = useState<string | null>(null);
+  const { showToast, toast } = useToast();
 
   // A pending "Confirm close?" reverts after a few seconds.
   useEffect(() => {
@@ -350,7 +354,9 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
         ...prev,
         event_chat_messages: [newMsg, ...prev.event_chat_messages],
       }));
+      setFreshMeetupId(newMsg.id);
       setTargetCharacter('');
+      showToast('Meetup posted');
       await soundFeedback.playTapTick();
     } catch (err) {
       setPostingError(
@@ -398,6 +404,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     try {
       const { message: closedMsg } = await apiClient.closeMeetup(event.id, msg.id, currentUser);
       replaceMessage(closedMsg);
+      showToast('Meetup closed');
       await soundFeedback.playTapTick();
     } catch (err) {
       setFeedError(err instanceof Error ? err.message : 'Could not close this meetup.');
@@ -413,7 +420,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     return (
       <span
         className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
-          urgent ? 'border-gold/40 bg-gold/10 text-gold' : 'border-line bg-recess text-ink-muted'
+          urgent ? 'border-gold/40 bg-gold/10 text-gold-ink' : 'border-line bg-recess text-ink-muted'
         }`}
         title={`Ends at ${formatClock(msg.expires_at ?? '')}`}
       >
@@ -458,7 +465,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
         key={msg.id}
         className={`rounded-xl border border-line bg-surface px-3.5 py-2.5 transition ${
           ended ? 'opacity-60' : 'hover:border-line-strong'
-        }`}
+        } ${msg.id === freshMeetupId ? 'motion-enter' : ''}`}
       >
         <div className="flex items-center gap-2">
           <UserAvatar
@@ -533,7 +540,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   const renderAnnouncement = (msg: EventChatMessage) => (
     <>
       <div className="flex items-center gap-2 text-xs">
-        <Megaphone className="h-3.5 w-3.5 shrink-0 text-gold" aria-hidden="true" />
+        <Megaphone className="h-3.5 w-3.5 shrink-0 text-gold-ink" aria-hidden="true" />
         <span className="font-semibold text-ink">Official Announcement</span>
         {msg.is_pinned && (
           <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-ink-dim">
@@ -561,6 +568,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
   return (
     <div className="grid gap-5 lg:grid-cols-12">
+      {toast}
       {/* Left 5 Cols: Cosplay & Meetup Finder. Sticky on desktop and sized to fit
           a laptop screen; the max-height guard only scrolls on very short screens. */}
       <div className="min-w-0 lg:col-span-5">
@@ -644,7 +652,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                   type="checkbox"
                   checked={pinAnnouncement}
                   onChange={(e) => setPinAnnouncement(e.target.checked)}
-                  className="h-4 w-4 rounded border-line bg-canvas accent-brand"
+                  className="h-4 w-4 rounded border-line bg-recess accent-brand"
                 />
                 <span>Pin announcement to top of board</span>
               </label>
@@ -842,7 +850,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
         {/* One slim toolbar: search | location | activity | N Pinned. Sticky on
             desktop; the ::before strip fills the gap up to the event sub-nav. */}
         {showToolbar && (
-          <div className="relative z-20 border-b border-line bg-canvas pb-2 lg:sticky lg:top-[116px] lg:before:absolute lg:before:inset-x-0 lg:before:bottom-full lg:before:h-4 lg:before:bg-canvas lg:before:content-['']">
+          <div className="relative z-20 border-b border-line bg-chrome pb-2 backdrop-blur-md lg:sticky lg:top-[116px] lg:before:absolute lg:before:inset-x-0 lg:before:bottom-full lg:before:h-4 lg:before:bg-chrome lg:before:backdrop-blur-md lg:before:content-['']">
             <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
               {showMeetupFilters && (
                 <>
@@ -919,7 +927,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                     onClick={() => setPinnedOpen((prev) => !prev)}
                     aria-expanded={pinnedOpen}
                     aria-controls="pinned-announcements"
-                    className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold tabular-nums text-gold transition ${
+                    className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold tabular-nums text-gold-ink transition ${
                       pinnedOpen
                         ? 'border-gold/60 bg-gold/15'
                         : 'border-gold/35 bg-gold/10 hover:border-gold/60'

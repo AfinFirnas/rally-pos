@@ -98,27 +98,29 @@ export const AuthPage: React.FC = () => {
   };
 
   return (
-    <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-6xl items-start px-4 py-5 sm:py-10 lg:items-center">
+    <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-6xl items-start px-4 py-5 sm:py-8 lg:items-center lg:py-6">
       <div className="grid w-full gap-8 lg:grid-cols-12 lg:items-center">
         {/* Left Hero Column. Below lg it follows the auth card so sign-in is above the fold. */}
         <div className="order-2 space-y-5 lg:order-1 lg:col-span-6">
-          <div className="inline-flex items-center gap-2 text-xs font-semibold text-ink-muted">
-            <Sparkles className="h-3.5 w-3.5" />
-            <span>Convention Pass &amp; Digital Stamp Rally</span>
+          <div className="sky-glass space-y-4 p-5">
+            <div className="inline-flex items-center gap-2 text-xs font-semibold text-ink-muted">
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Convention Pass &amp; Digital Stamp Rally</span>
+            </div>
+
+            <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl [text-wrap:balance]">
+              Every Booth Visited.
+              <span className="block text-brand-highlight">
+                Every Stamp Collected.
+              </span>
+            </h1>
+
+            <p className="text-sm leading-relaxed text-ink-muted sm:text-base">
+              Check in with your Event Ticket Code, collect a custom stamp from every booth, trigger
+              60-minute <strong className="font-semibold text-ink tabular-nums">1.25x</strong> leaderboard streaks, or
+              unlock a booth terminal anytime.
+            </p>
           </div>
-
-          <h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl [text-wrap:balance]">
-            Every Booth Visited.
-            <span className="block text-brand-hover">
-              Every Stamp Collected.
-            </span>
-          </h1>
-
-          <p className="text-sm leading-relaxed text-ink-muted sm:text-base">
-            Check in with your Event Ticket Code, collect a custom stamp from every booth, trigger
-            60-minute <strong className="font-semibold text-ink tabular-nums">1.25x</strong> leaderboard streaks, or
-            unlock a booth terminal anytime.
-          </p>
 
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="rounded-xl border border-line bg-surface p-4">
@@ -144,7 +146,9 @@ export const AuthPage: React.FC = () => {
           </div>
 
           {/* Interactive Demo Preview Panel (collapsible below lg) */}
-          <div className="rounded-2xl border border-line bg-surface p-4 lg:p-5">
+          {/* Deliberately quieter than the sign-in card (translucent surface,
+              faint border, no shadow) so Sign In owns the focal point. */}
+          <div className="rounded-2xl border border-line/60 bg-surface/70 p-4 backdrop-blur-sm lg:p-5">
             <button
               type="button"
               onClick={() => setDemoOpen((open) => !open)}
@@ -217,7 +221,7 @@ export const AuthPage: React.FC = () => {
                 type="button"
                 disabled={submitting}
                 onClick={() => void handleDemoContinue(demoPreset)}
-                className="tm-btn-ghost mt-3 min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm disabled:opacity-60"
+                className="tm-disabled tm-btn-ghost mt-3 min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
               >
                 <span>Launch Demo Preview</span>
                 <ArrowRight className="h-4 w-4" />
@@ -228,7 +232,7 @@ export const AuthPage: React.FC = () => {
 
         {/* Right Auth Form Column. First on mobile. */}
         <div className="order-1 lg:order-2 lg:col-span-6">
-          <div className="rounded-2xl border border-line bg-surface p-5 shadow-2xl shadow-black/20 sm:p-8">
+          <div className="rounded-2xl border border-line-strong bg-surface p-5 shadow-2xl shadow-black/20 sm:px-8 sm:py-6">
             <div className="tm-seg grid w-full grid-cols-2">
               <button
                 type="button"
@@ -252,7 +256,7 @@ export const AuthPage: React.FC = () => {
               </button>
             </div>
 
-            <h2 className="mt-6 text-xl font-semibold text-ink">
+            <h2 className="mt-5 text-xl font-semibold text-ink">
               {mode === 'login' ? 'Welcome back' : 'Create your convention pass'}
             </h2>
             <p className="mt-1 text-xs text-ink-muted">
@@ -270,7 +274,7 @@ export const AuthPage: React.FC = () => {
               </div>
             )}
 
-            <form onSubmit={handleSubmit} noValidate className="mt-5 space-y-4">
+            <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-3.5">
               {mode === 'register' && (
                 <div>
                   <label
@@ -373,7 +377,7 @@ export const AuthPage: React.FC = () => {
               </button>
             </form>
 
-            <div className="my-5 flex items-center gap-3">
+            <div className="my-4 flex items-center gap-3">
               <div className="h-px flex-1 bg-line" />
               <span className="text-[11px] font-medium text-ink-dim">Or</span>
               <div className="h-px flex-1 bg-line" />

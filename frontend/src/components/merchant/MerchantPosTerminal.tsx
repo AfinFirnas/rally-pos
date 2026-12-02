@@ -12,6 +12,7 @@ import {
   Clock,
   Delete,
   Flashlight,
+  ImageIcon,
   Keyboard,
   LayoutGrid,
   Lock,
@@ -1075,7 +1076,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                       <button
                         type="button"
                         onClick={() => setWorkspaceTab('keypad')}
-                        className="font-semibold text-brand-hover hover:underline"
+                        className="font-semibold text-brand-highlight hover:underline"
                       >
                         Keypad
                       </button>{' '}
@@ -1092,49 +1093,48 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   className={
                     isCompactCatalog
                       ? 'grid grid-cols-2 gap-1.5 sm:grid-cols-4 xl:grid-cols-5'
-                      : 'grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-4'
+                      : 'grid grid-cols-2 gap-2 xl:grid-cols-3'
                   }
                 >
                   {activeCatalogItems.map((item) => {
                     const inCart = cartQuantityByItemId.get(item.id) ?? 0;
-                    const hasImage = Boolean(item.image_url);
+                    // Every tile has the same thumbnail slot (photo or a quiet
+                    // placeholder, as in Booth Setup) so names and prices line up.
+                    const thumbSize = isCompactCatalog ? 'h-10 w-10' : 'h-12 w-12';
                     return (
                       <button
                         key={item.id}
                         type="button"
                         onClick={() => tapCatalogItem(item)}
                         aria-label={`${item.item_name}, ${formatIdr(item.price_idr)}${inCart > 0 ? `, ${inCart} in cart` : ''}`}
-                        className={`relative flex rounded-xl border text-left transition active:scale-[0.97] ${
-                          hasImage
-                            ? `flex-row items-center ${isCompactCatalog ? 'gap-2' : 'gap-2.5'}`
-                            : 'flex-col items-start justify-between'
-                        } ${isCompactCatalog ? 'min-h-[60px] p-2' : 'min-h-[84px] p-3'} ${
+                        className={`relative flex flex-row items-center rounded-xl border text-left transition active:scale-[0.97] ${
+                          isCompactCatalog ? 'min-h-[60px] gap-2 p-2' : 'min-h-[76px] gap-3 p-3'
+                        } ${
                           inCart > 0
                             ? 'border-brand/50 bg-raised'
                             : 'border-line bg-raised/60 hover:border-line-strong hover:bg-raised'
                         }`}
                       >
-                        {hasImage && (
+                        {item.image_url ? (
                           <img
-                            src={item.image_url ?? undefined}
+                            src={item.image_url}
                             alt=""
                             loading="lazy"
                             decoding="async"
                             draggable={false}
-                            className={`shrink-0 rounded-lg border border-line bg-surface object-cover ${
-                              isCompactCatalog ? 'h-10 w-10' : 'h-14 w-14'
-                            }`}
+                            className={`shrink-0 rounded-lg border border-line bg-surface object-cover ${thumbSize}`}
                           />
-                        )}
-                        <span
-                          className={
-                            hasImage
-                              ? 'flex min-w-0 flex-1 flex-col justify-center self-stretch'
-                              : 'contents'
-                          }
-                        >
+                        ) : (
                           <span
-                            className={`line-clamp-2 pr-8 font-semibold leading-snug text-ink ${
+                            aria-hidden="true"
+                            className={`flex shrink-0 items-center justify-center rounded-lg border border-line bg-brand/[0.06] text-ink-dim ${thumbSize}`}
+                          >
+                            <ImageIcon className={isCompactCatalog ? 'h-4 w-4' : 'h-5 w-5'} />
+                          </span>
+                        )}
+                        <span className="flex min-w-0 flex-1 flex-col justify-center self-stretch">
+                          <span
+                            className={`line-clamp-2 pr-7 font-semibold leading-snug text-ink ${
                               isCompactCatalog ? 'text-xs' : 'text-[13px]'
                             }`}
                           >
@@ -1142,14 +1142,14 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                           </span>
                           <span
                             className={`font-semibold tabular-nums text-ink-muted ${
-                              isCompactCatalog ? 'mt-1 text-xs' : 'mt-1.5 text-sm'
+                              isCompactCatalog ? 'mt-0.5 text-xs' : 'mt-1 text-sm'
                             }`}
                           >
                             {formatIdr(item.price_idr)}
                           </span>
                         </span>
                         {inCart > 0 && (
-                          <span className="absolute right-2 top-2 rounded-md bg-brand px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-white">
+                          <span className="absolute right-2 top-2 rounded-md bg-brand px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-on-brand">
                             ×{inCart}
                           </span>
                         )}
@@ -1239,7 +1239,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
               {selectedParticipant ? (
                 <div className="min-w-0 flex-1 rounded-xl border border-line bg-recess px-2.5 py-1">
-                  <p className="truncate text-sm font-bold text-white">
+                  <p className="truncate text-sm font-bold text-ink">
                     <QrCode className="mr-1 inline h-3.5 w-3.5 text-ink-muted" />
                     {selectedParticipantUsername}{' '}
                     <span className="font-mono text-xs font-medium text-ink-muted">
@@ -1294,7 +1294,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                           onClick={() => void selectBuyerByCodeOrId(cand.qr_code)}
                           className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-raised"
                         >
-                          <span className="font-semibold text-white">
+                          <span className="font-semibold text-ink">
                             {userNameMap.get(cand.user_id) ?? 'Visitor'}
                           </span>
                           <span className="font-mono font-semibold text-ink-muted">
@@ -1586,7 +1586,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             onClick={requestCheckout}
             className={`sticky bottom-[calc(3.5rem+env(safe-area-inset-bottom)+0.5rem)] z-10 md:bottom-0 flex min-h-[48px] w-full shrink-0 items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold tabular-nums transition ${
               canCharge
-                ? 'bg-brand text-white shadow-lg shadow-brand/25 hover:bg-brand-hover'
+                ? 'bg-brand text-on-brand shadow-lg shadow-brand/25 hover:bg-brand-hover'
                 : 'cursor-not-allowed border border-line bg-idle text-ink-dim'
             }`}
           >
@@ -1659,12 +1659,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         </span>
                       )}
                       {tx.multiplier_applied > 1 && !isVoided && (
-                        <span className="rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-gold">
+                        <span className="rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-gold-ink">
                           {tx.multiplier_applied}x
                         </span>
                       )}
                       {tx.hit_hidden_bounty && !isVoided && (
-                        <span className="rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold text-gold">
+                        <span className="rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold text-gold-ink">
                           Bounty
                         </span>
                       )}
@@ -1716,7 +1716,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                           setVoidPinInput('');
                           setVoidError(null);
                         }}
-                        className="col-start-2 row-start-2 inline-flex items-center gap-1 justify-self-end rounded-lg border border-danger/35 bg-transparent px-2 py-1 text-[11px] font-semibold text-danger hover:bg-danger/10"
+                        className="col-start-2 row-start-2 inline-flex items-center gap-1 justify-self-end rounded-lg border border-line-strong bg-transparent px-2 py-1 text-[11px] font-semibold text-ink-muted transition hover:border-danger hover:bg-danger/10 hover:text-danger focus-visible:border-danger focus-visible:text-danger"
                       >
                         <RotateCcw className="h-3 w-3" />
                         Void
@@ -1760,13 +1760,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       {/* Charge confirmation: "Awaiting QRIS Payment" or cash high-value check */}
       {confirmStep && selectedParticipant && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/85 p-4 backdrop-blur-sm"
+          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
           aria-labelledby="charge-confirm-title"
         >
           <div
-            className="w-full max-w-sm rounded-2xl border border-line-strong bg-overlay p-5 shadow-2xl"
+            className="motion-panel w-full max-w-sm rounded-2xl border border-line-strong bg-overlay p-5 shadow-2xl"
           >
             <div className="flex items-center gap-2 text-ink-muted">
               {confirmStep === 'qris' ? (
@@ -1813,7 +1813,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   className="mx-auto mt-3 max-h-56 rounded-xl bg-white p-2"
                 />
               ) : (
-                <p className="mt-2 text-center text-[11px] text-ink-dim">
+                <p className="mt-2 rounded-lg border border-warning-500/30 bg-warning-500/10 px-2.5 py-1.5 text-center text-xs font-medium text-warning-200">
                   Show your QRIS standee. Add a QRIS image in Booth Setup to display it here.
                 </p>
               ))}
@@ -1872,8 +1872,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 onClick={() => void handleCompleteCheckout()}
                 className={`rounded-xl px-4 py-2 text-xs font-semibold tabular-nums transition disabled:opacity-60 ${
                   confirmStep === 'qris'
-                    ? 'bg-money text-canvas hover:bg-money/90'
-                    : 'bg-brand text-white hover:bg-brand-hover'
+                    ? 'bg-money text-on-gold hover:bg-money/90'
+                    : 'bg-brand text-on-brand hover:bg-brand-hover'
                 }`}
               >
                 {confirmStep === 'qris' ? 'Confirm QRIS Paid' : `Charge ${formatIdr(cartTotal)}`}
@@ -1886,15 +1886,15 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       {/* Hourly Hidden Bounty Celebratory Alert Modal */}
       {hiddenBountyAlert && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/85 p-4 backdrop-blur-sm"
+          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-md rounded-2xl border border-gold/60 bg-overlay p-6 text-center shadow-2xl">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gold/15 text-gold ring-1 ring-gold/50">
+          <div className="motion-panel w-full max-w-md rounded-2xl border border-gold/60 bg-overlay p-6 text-center shadow-2xl">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gold/15 text-gold-ink ring-1 ring-gold/50">
               <Award className="h-8 w-8" />
             </div>
-            <h3 className="mt-3 text-xl font-semibold text-gold">
+            <h3 className="mt-3 text-xl font-semibold text-gold-ink">
               HOURLY HIDDEN BOUNTY HIT!
             </h3>
             <p className="mt-2 text-sm text-ink">
@@ -1916,7 +1916,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             <button
               type="button"
               onClick={() => setHiddenBountyAlert(null)}
-              className="mt-5 w-full rounded-xl bg-gold px-4 py-2.5 text-sm font-semibold text-canvas hover:bg-gold/90"
+              className="mt-5 w-full rounded-xl bg-gold px-4 py-2.5 text-sm font-semibold text-on-gold hover:bg-gold/90"
             >
               Awesome — Prize Awarded!
             </button>
@@ -1927,11 +1927,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       {/* Organizer Admin PIN Void Confirmation Modal */}
       {voidTargetTx && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-canvas/85 p-4 backdrop-blur-sm"
+          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
           role="dialog"
           aria-modal="true"
         >
-          <div className="w-full max-w-sm rounded-2xl border border-danger/40 bg-overlay p-6 shadow-2xl">
+          <div className="motion-panel w-full max-w-sm rounded-2xl border border-danger/40 bg-overlay p-6 shadow-2xl">
             <div className="flex items-center gap-2 text-danger">
               <AlertOctagon className="h-5 w-5" />
               <h3 className="text-base font-semibold text-ink">PIN-Protected Void</h3>
@@ -1984,7 +1984,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 <button
                   type="submit"
                   disabled={voidBusy}
-                  className="rounded-xl bg-danger px-4 py-2 text-xs font-semibold text-white transition hover:bg-danger/90 disabled:opacity-60"
+                  className="tm-btn-danger-solid px-4 py-2 text-xs"
                 >
                   {voidBusy ? 'Voiding...' : 'Authorize Void'}
                 </button>

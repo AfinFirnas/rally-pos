@@ -78,14 +78,14 @@ export const ProfileAvatarHero: React.FC = () => {
           initialClassName="text-2xl"
         />
         <span
-          className={`absolute inset-0 items-center justify-center rounded-2xl bg-canvas/70 ${
+          className={`absolute inset-0 items-center justify-center rounded-2xl bg-scrim/60 ${
             busy ? 'flex' : 'hidden group-hover:flex group-focus-visible:flex'
           }`}
         >
           {busy ? (
-            <Loader2 className="h-5 w-5 animate-spin text-ink" />
+            <Loader2 className="h-5 w-5 animate-spin text-on-brand" />
           ) : (
-            <Camera className="h-5 w-5 text-ink" />
+            <Camera className="h-5 w-5 text-on-brand" />
           )}
         </span>
       </button>

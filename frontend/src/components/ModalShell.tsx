@@ -81,7 +81,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[60] flex items-end justify-center bg-black/70 p-0 sm:items-center sm:p-4"
+      className="motion-fade fixed inset-0 z-[60] flex items-end justify-center bg-scrim/60 p-0 sm:items-center sm:p-4"
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -92,7 +92,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
-        className={`flex max-h-[90vh] w-full ${widthClass} flex-col overflow-hidden rounded-t-2xl border border-line bg-overlay shadow-2xl shadow-black/60 focus:outline-none sm:rounded-2xl`}
+        className={`motion-panel flex max-h-[90vh] w-full ${widthClass} flex-col overflow-hidden rounded-t-2xl border border-line bg-overlay shadow-2xl shadow-black/60 focus:outline-none sm:rounded-2xl`}
       >
         <div className="flex items-start gap-3 border-b border-line px-5 py-4">
           {icon && (

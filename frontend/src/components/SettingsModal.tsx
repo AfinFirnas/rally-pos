@@ -6,6 +6,7 @@ import {
   KeyRound,
   Loader2,
   Lock,
+  Palette,
   Settings,
   Volume2,
   VolumeX,
@@ -22,6 +23,8 @@ import {
 } from '../lib/accountSettings';
 import { usePosPreference } from '../lib/posPreferences';
 import { hasBoothAccess } from '../lib/roles';
+import { THEMES, skyGradientCss } from '../lib/theme';
+import { useTheme } from '../lib/useTheme';
 import { DEMO_PASSWORD_CHANGE_MESSAGE } from '../services/apiClient';
 
 interface SettingsModalProps {
@@ -102,7 +105,7 @@ function StatusLine({ error, success }: { error: string | null; success: string 
   if (success) {
     return (
       <p role="status" className="mt-2 flex items-center gap-1 text-xs text-ink-muted">
-        <Check className="h-3.5 w-3.5 text-brand-hover" />
+        <Check className="h-3.5 w-3.5 text-brand-highlight" />
         {success}
       </p>
     );
@@ -142,6 +145,67 @@ function PasswordField({
 
 const errorMessage = (err: unknown, fallback: string): string =>
   err instanceof Error && err.message ? err.message : fallback;
+
+/** Sky Hours theme picker: 2x2 grid, applies instantly and persists per device. */
+function AppearanceSetting() {
+  const [theme, setTheme] = useTheme();
+
+  return (
+    <div className="py-3.5">
+      <div className="flex items-center gap-2">
+        <Palette className="h-4 w-4 text-ink-dim" aria-hidden="true" />
+        <p className="text-sm font-semibold text-ink">Sky Theme</p>
+      </div>
+      <p className="mt-0.5 text-xs text-ink-dim">
+        Pick the sky behind every screen. Cards and prices stay on solid surfaces.
+      </p>
+      <div className="mt-3 grid grid-cols-2 gap-3" role="radiogroup" aria-label="Sky theme">
+        {THEMES.map((t) => {
+          const active = theme === t.id;
+          return (
+            <button
+              key={t.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              onClick={() => setTheme(t.id)}
+              className={`group relative flex min-w-0 items-stretch gap-2.5 rounded-xl border bg-raised p-2 text-left transition focus:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+                active
+                  ? 'border-brand ring-2 ring-brand/40'
+                  : 'border-line hover:border-line-strong'
+              }`}
+            >
+              <span
+                className="h-[52px] w-9 shrink-0 rounded-lg border border-black/10 shadow-inner"
+                style={{ backgroundImage: skyGradientCss(t.id) }}
+                aria-hidden="true"
+              />
+              <span className="flex min-w-0 flex-1 flex-col justify-center">
+                <span className="truncate text-xs font-semibold text-ink">{t.label}</span>
+                <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                  <span className="font-mono text-[11px] tabular-nums text-ink-muted">{t.skyTime}</span>
+                  {t.isDefault && (
+                    <span className="rounded border border-line px-1 text-[10px] font-medium leading-4 text-ink-dim">
+                      Default
+                    </span>
+                  )}
+                </span>
+              </span>
+              {active && (
+                <span
+                  className="absolute right-1.5 top-1.5 flex h-4 w-4 items-center justify-center rounded-full bg-brand text-on-brand"
+                  aria-hidden="true"
+                >
+                  <Check className="h-3 w-3" strokeWidth={3} />
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
 
 /** Display name, synced with the account (navbar / profile update on save). */
 function DisplayNameSetting() {
@@ -417,6 +481,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose })
         </div>
       }
     >
+      <SectionLabel note="This device only">Appearance</SectionLabel>
+      <AppearanceSetting />
+      <div className="my-3 border-t border-line" />
+
       {currentUser && (
         <>
           <SectionLabel note={isDemoMode ? 'Demo Mode' : 'Synced'}>Account</SectionLabel>

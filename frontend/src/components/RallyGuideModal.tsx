@@ -29,7 +29,7 @@ const RuleCard: React.FC<{
     }`}
   >
     <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">
-      <span className={accent === 'gold' ? 'text-gold' : accent === 'brand' ? 'text-brand-hover' : 'text-ink-muted'}>
+      <span className={accent === 'gold' ? 'text-gold-ink' : accent === 'brand' ? 'text-brand-highlight' : 'text-ink-muted'}>
         {icon}
       </span>
       {title}
@@ -71,7 +71,7 @@ export const RallyGuideModal: React.FC<RallyGuideModalProps> = ({ isOpen, onClos
 
       <RuleCard icon={<Snowflake className="h-4 w-4" />} title="Gold Cold-Booth Boost" accent="gold">
         Organizers boost quiet booths for a limited time (usually {DEFAULT_COLD_BOOTH_MULTIPLIER}x). Look
-        for the gold <span className="font-semibold text-gold">Gold Boost</span> pill. It stacks with
+        for the gold <span className="font-semibold text-gold-ink">Gold Boost</span> pill. It stacks with
         your streak.
       </RuleCard>
 
