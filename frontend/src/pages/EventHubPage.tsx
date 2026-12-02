@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Archive,
@@ -32,6 +32,13 @@ import { EventGroupChatPanel } from '../components/event/EventGroupChatPanel';
 import { isOrganizer } from '../lib/roles';
 import { countActiveMeetups } from '../lib/meetupTimers';
 import { useNow } from '../lib/useNow';
+import { useEventLiveStream } from '../lib/useEventLiveStream';
+import {
+  EMPTY_REFRESH_PLAN,
+  mergeRefreshPlans,
+  refreshPlanFor,
+  type LiveRefreshPlan,
+} from '../lib/liveEvents';
 import type { EventChatMessage } from '../types/types';
 import { DemoTicketPills } from '../components/DemoTicketPills';
 
@@ -83,6 +90,9 @@ export const EventHubPage: React.FC = () => {
     updateDataset,
     setActiveEventId,
     joinEventWithTicketUid,
+    isDemoMode,
+    refreshEventScope,
+    refreshEventMeetups,
   } = useApp();
 
   const liveDataset = dataset;
@@ -98,6 +108,43 @@ export const EventHubPage: React.FC = () => {
   }, [eventId, setActiveEventId]);
 
   const updateLiveDataset = updateDataset;
+
+  // ---- Live updates (SSE): coalesce bursts of notices into one targeted refresh.
+  const [leaderboardRefreshToken, setLeaderboardRefreshToken] = useState(0);
+  const pendingLivePlan = useRef<LiveRefreshPlan>(EMPTY_REFRESH_PLAN);
+  const liveFlushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const scheduleLiveRefresh = useCallback(
+    (plan: LiveRefreshPlan) => {
+      pendingLivePlan.current = mergeRefreshPlans(pendingLivePlan.current, plan);
+      if (liveFlushTimer.current !== null || !eventId) return;
+      liveFlushTimer.current = setTimeout(() => {
+        liveFlushTimer.current = null;
+        const next = pendingLivePlan.current;
+        pendingLivePlan.current = EMPTY_REFRESH_PLAN;
+        // The event scope already includes the meetup feed.
+        if (next.eventData) {
+          void refreshEventScope(eventId).catch(() => undefined);
+        } else if (next.meetups) {
+          void refreshEventMeetups(eventId).catch(() => undefined);
+        }
+        if (next.leaderboard) setLeaderboardRefreshToken((n) => n + 1);
+      }, 300);
+    },
+    [eventId, refreshEventScope, refreshEventMeetups]
+  );
+
+  useEffect(
+    () => () => {
+      if (liveFlushTimer.current !== null) clearTimeout(liveFlushTimer.current);
+    },
+    []
+  );
+
+  useEventLiveStream(eventId, Boolean(currentUser) && !isDemoMode, {
+    onEvent: (notice) => scheduleLiveRefresh(refreshPlanFor(notice.type)),
+    onResync: () => scheduleLiveRefresh({ eventData: true, meetups: true, leaderboard: true }),
+  });
 
   const requestedTab = searchParams.get('tab');
   const [activeTab, setActiveTab] = useState<HubTab>(() => {
@@ -409,6 +456,7 @@ export const EventHubPage: React.FC = () => {
             event={event}
             dataset={liveDataset}
             currentParticipantId={participant?.id}
+            refreshToken={leaderboardRefreshToken}
           />
         )}
 

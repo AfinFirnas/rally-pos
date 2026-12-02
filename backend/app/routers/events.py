@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from psycopg import Connection, Cursor, errors as pg_errors
 
 from ..database import get_db
@@ -88,38 +88,78 @@ def _sanitize_event_for_viewer(
 def list_events_bootstrap(
     viewer: dict[str, Any] | None = Depends(get_optional_current_user),
     conn: Connection[dict[str, Any]] = Depends(get_db),
+    event_id: Annotated[
+        str | None,
+        Query(
+            description=(
+                "Scope the bootstrap to one event (live refresh): only that event's rows, "
+                "its booths' brands/menus and the users they reference."
+            ),
+        ),
+    ] = None,
 ) -> EventsBootstrapResponse:
+    scope_id: str | None = None
+    if event_id:
+        try:
+            scope_id = str(uuid.UUID(event_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.") from exc
+
+    def scoped(table_sql: str, order_sql: str, column: str = "event_id") -> list[dict[str, Any]]:
+        if scope_id is None:
+            cur.execute(f"SELECT * FROM {table_sql} ORDER BY {order_sql}")
+        else:
+            cur.execute(f"SELECT * FROM {table_sql} WHERE {column} = %s ORDER BY {order_sql}", (scope_id,))
+        return cur.fetchall()
+
     with conn.cursor() as cur:
-        cur.execute("SELECT * FROM public.events ORDER BY created_at DESC")
-        events_rows = cur.fetchall()
+        events_rows = scoped("public.events", "created_at DESC", column="id")
+        if scope_id is not None and not events_rows:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
 
-        cur.execute("SELECT * FROM public.event_participants ORDER BY created_at ASC")
-        participant_rows = cur.fetchall()
+        participant_rows = scoped("public.event_participants", "created_at ASC")
+        tenant_event_rows = attach_total_buyers(cur, scoped("public.tenant_events", "booth_number ASC"))
 
-        cur.execute("SELECT * FROM public.tenants ORDER BY brand_name ASC")
+        if scope_id is None:
+            cur.execute("SELECT * FROM public.tenants ORDER BY brand_name ASC")
+        else:
+            cur.execute(
+                "SELECT * FROM public.tenants WHERE id = ANY(%s::UUID[]) ORDER BY brand_name ASC",
+                (sorted({str(te["tenant_id"]) for te in tenant_event_rows}),),
+            )
         tenant_rows = cur.fetchall()
 
-        cur.execute("SELECT * FROM public.tenant_events ORDER BY booth_number ASC")
-        tenant_event_rows = attach_total_buyers(cur, cur.fetchall())
-
-        cur.execute("SELECT * FROM public.tenant_items ORDER BY sort_order ASC, created_at ASC")
+        if scope_id is None:
+            cur.execute("SELECT * FROM public.tenant_items ORDER BY sort_order ASC, created_at ASC")
+        else:
+            cur.execute(
+                """
+                SELECT * FROM public.tenant_items
+                WHERE tenant_id = ANY(%s::UUID[])
+                ORDER BY sort_order ASC, created_at ASC
+                """,
+                ([str(t["id"]) for t in tenant_rows],),
+            )
         item_rows = cur.fetchall()
 
-        cur.execute("SELECT * FROM public.stamps ORDER BY unlocked_at ASC")
-        stamp_rows = cur.fetchall()
+        stamp_rows = scoped("public.stamps", "unlocked_at ASC")
+        tx_rows = scoped("public.transactions", "created_at DESC")
+        ticket_rows = scoped("public.ticket_uids", "created_at DESC")
+        meetup_rows = scoped("public.event_chat_messages", "is_pinned DESC, created_at DESC")
 
-        cur.execute("SELECT * FROM public.transactions ORDER BY created_at DESC")
-        tx_rows = cur.fetchall()
-
-        cur.execute("SELECT * FROM public.ticket_uids ORDER BY created_at DESC")
-        ticket_rows = cur.fetchall()
-
-        cur.execute(
-            "SELECT * FROM public.event_chat_messages ORDER BY is_pinned DESC, created_at DESC"
-        )
-        meetup_rows = cur.fetchall()
-
-        cur.execute("SELECT * FROM public.users ORDER BY created_at ASC")
+        if scope_id is None:
+            cur.execute("SELECT * FROM public.users ORDER BY created_at ASC")
+        else:
+            related_ids = (
+                {str(p["user_id"]) for p in participant_rows}
+                | {str(t["owner_user_id"]) for t in tenant_rows}
+                | {str(m["sender_user_id"]) for m in meetup_rows}
+                | ({str(viewer["id"])} if viewer else set())
+            )
+            cur.execute(
+                "SELECT * FROM public.users WHERE id = ANY(%s::UUID[]) ORDER BY created_at ASC",
+                (sorted(related_ids),),
+            )
         user_rows = attach_roles(cur, cur.fetchall())
 
         # Privacy-aware transaction visibility
@@ -614,7 +654,7 @@ def link_booth(
         if not res["tenant_event"] or not res["tenant"]:
             raise HTTPException(
                 status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="Merchant booth could not be provisioned for this ticket.",
+                detail="Tenant booth could not be provisioned for this ticket.",
             )
 
     return LinkBoothResponse(

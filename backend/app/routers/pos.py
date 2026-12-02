@@ -2,14 +2,25 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
-from psycopg import Connection
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi.responses import JSONResponse
+from psycopg import Connection, Cursor
 
 from ..config import settings
 from ..database import get_db
+from ..idempotency import (
+    IDEMPOTENCY_HEADER,
+    KeyClaim,
+    claim_idempotency_key,
+    maybe_purge_expired_keys,
+    normalize_idempotency_key,
+    request_fingerprint,
+    store_idempotent_response,
+)
 from ..ledger import calculate_dual_idr_checkout, evaluate_void_reversal
+from ..live_events import commit_and_publish
 from ..roles import is_organizer
 from ..schemas import (
     EventParticipantOut,
@@ -27,259 +38,288 @@ from ..tenant_stats import (
     attach_transaction_items_one,
     fetch_booth_with_owner,
     insert_transaction_items,
+    price_checkout_lines,
     strip_owner_columns,
+)
+from ..void_guard import (
+    INVALID_VOID_PIN_MESSAGE,
+    void_pin_limiter,
+    void_pin_locked_message,
+    void_pin_matches,
 )
 
 router = APIRouter(prefix="/api/pos", tags=["pos"])
 
+CLIENT_TX_ID_REUSED_MESSAGE = "client_tx_id was already used for a sale at a different booth."
 
-@router.post("/checkout", response_model=PosCheckoutResponse)
-def pos_checkout(
-    payload: PosCheckoutRequest,
-    current_user: dict[str, Any] = Depends(require_booth),
-    conn: Connection[dict[str, Any]] = Depends(get_db),
+Notices = list[tuple[str, dict[str, Any]]]
+
+
+def visitor_qr_not_registered(normalized_qr: str) -> str:
+    return f'Visitor QR "{normalized_qr}" is not registered in this event.'
+
+
+def _replay_existing_transaction(
+    cur: Cursor[dict[str, Any]], existing_tx: dict[str, Any]
 ) -> PosCheckoutResponse:
+    cur.execute(
+        "SELECT * FROM public.event_participants WHERE id = %s",
+        (existing_tx["participant_id"],),
+    )
+    participant = cur.fetchone()
+    cur.execute(
+        "SELECT * FROM public.tenant_events WHERE id = %s",
+        (existing_tx["tenant_event_id"],),
+    )
+    booth = cur.fetchone()
+    if not participant or not booth:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Participant or booth record not found for existing transaction.",
+        )
+    return PosCheckoutResponse(
+        transaction=TransactionOut.model_validate(attach_transaction_items_one(cur, existing_tx)),
+        participant=EventParticipantOut.model_validate(participant),
+        tenant_event=TenantEventOut.model_validate(attach_total_buyers_one(cur, booth)),
+        unlocked_stamp=None,
+        hidden_bounty_triggered=bool(existing_tx["hit_hidden_bounty"]),
+        hidden_bounty_bonus_idr=int(existing_tx["hidden_bounty_bonus_idr"]),
+    )
+
+
+def _process_checkout(
+    cur: Cursor[dict[str, Any]],
+    payload: PosCheckoutRequest,
+    current_user: dict[str, Any],
+) -> tuple[PosCheckoutResponse, Notices]:
+    """Create one sale inside the caller's transaction. Returns (response, live notices)."""
     normalized_qr = payload.buyer_qr_code.strip().upper()
 
-    with conn.transaction():
-        with conn.cursor() as cur:
-            # 1. Idempotency check using client_tx_id / transaction_uuid
-            cur.execute(
-                "SELECT * FROM public.transactions WHERE client_tx_id = %s LIMIT 1",
-                (payload.client_tx_id,),
-            )
-            existing_tx = cur.fetchone()
-            if existing_tx:
-                cur.execute(
-                    "SELECT * FROM public.event_participants WHERE id = %s",
-                    (existing_tx["participant_id"],),
-                )
-                participant = cur.fetchone()
-                cur.execute(
-                    "SELECT * FROM public.tenant_events WHERE id = %s",
-                    (existing_tx["tenant_event_id"],),
-                )
-                booth = cur.fetchone()
-                if not participant or not booth:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail="Participant or booth record not found for existing transaction.",
-                    )
-                return PosCheckoutResponse(
-                    transaction=TransactionOut.model_validate(attach_transaction_items_one(cur, existing_tx)),
-                    participant=EventParticipantOut.model_validate(participant),
-                    tenant_event=TenantEventOut.model_validate(attach_total_buyers_one(cur, booth)),
-                    unlocked_stamp=None,
-                    hidden_bounty_triggered=bool(existing_tx["hit_hidden_bounty"]),
-                    hidden_bounty_bonus_idr=int(existing_tx["hidden_bounty_bonus_idr"]),
-                )
+    # 1. Event + booth (row-locked, ownership-checked). The booth lock also
+    #    serializes concurrent requests that share a client_tx_id.
+    cur.execute("SELECT * FROM public.events WHERE id = %s", (payload.event_id,))
+    event = cur.fetchone()
+    if not event:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
 
-            # 2. Validate Event, Booth (with ownership check), and Buyer QR Pass (locked FOR UPDATE)
-            cur.execute("SELECT * FROM public.events WHERE id = %s", (payload.event_id,))
-            event = cur.fetchone()
-            if not event:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
-            if event["status"] != "active":
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Event is not active.",
-                )
+    booth_row = fetch_booth_with_owner(cur, payload.tenant_event_id, for_update=True)
+    if not booth_row or str(booth_row["event_id"]) != str(event["id"]):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Booth not found for this event.",
+        )
+    owner_user_id = str(booth_row["owner_user_id"])
+    booth = strip_owner_columns(booth_row)
+    if not is_organizer(current_user) and owner_user_id != str(current_user["id"]):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not own this booth terminal.",
+        )
 
-            booth_row = fetch_booth_with_owner(cur, payload.tenant_event_id, for_update=True)
-            if not booth_row or str(booth_row["event_id"]) != str(event["id"]):
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Booth not found for this event.",
-                )
-            owner_user_id = str(booth_row["owner_user_id"])
-            booth = strip_owner_columns(booth_row)
-            if not is_organizer(current_user) and owner_user_id != str(current_user["id"]):
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="You do not own this booth terminal.",
-                )
+    # 2. Offline-queue replay by client_tx_id / transaction_uuid
+    cur.execute(
+        "SELECT * FROM public.transactions WHERE client_tx_id = %s LIMIT 1",
+        (payload.client_tx_id,),
+    )
+    existing_tx = cur.fetchone()
+    if existing_tx:
+        if str(existing_tx["tenant_event_id"]) != str(booth["id"]):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=CLIENT_TX_ID_REUSED_MESSAGE)
+        return _replay_existing_transaction(cur, existing_tx), []
 
-            cur.execute(
-                """
-                SELECT * FROM public.event_participants
-                WHERE event_id = %s AND UPPER(qr_code) = %s
-                FOR UPDATE
-                """,
-                (payload.event_id, normalized_qr),
-            )
-            participant = cur.fetchone()
-            if not participant:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail=f'Buyer QR "{normalized_qr}" is not registered in this event.',
-                )
+    if event["status"] != "active":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Event is not active.",
+        )
 
-            # 3. Fetch recent transactions & existing booth stamp for Dual-IDR + Cooldown calculation
-            cur.execute(
-                """
-                SELECT * FROM public.transactions
-                WHERE event_id = %s AND participant_id = %s
-                ORDER BY created_at DESC
-                LIMIT 100
-                """,
-                (event["id"], participant["id"]),
-            )
-            recent_participant_txs = cur.fetchall()
+    # 3. Visitor pass (locked FOR UPDATE: serializes this visitor's checkouts)
+    cur.execute(
+        """
+        SELECT * FROM public.event_participants
+        WHERE event_id = %s AND UPPER(qr_code) = %s
+        FOR UPDATE
+        """,
+        (payload.event_id, normalized_qr),
+    )
+    participant = cur.fetchone()
+    if not participant:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=visitor_qr_not_registered(normalized_qr),
+        )
 
-            cur.execute(
-                """
-                SELECT * FROM public.transactions
-                WHERE event_id = %s AND tenant_event_id = %s
-                ORDER BY created_at DESC
-                LIMIT 50
-                """,
-                (event["id"], booth["id"]),
-            )
-            recent_booth_txs = cur.fetchall()
+    # 4. Server-side pricing: catalog prices come from tenant_items, never the client.
+    priced_lines, order_total_idr = price_checkout_lines(
+        cur,
+        brand_id=str(booth["tenant_id"]),
+        lines=payload.items,
+        keypad_amount_idr=payload.actual_amount_idr,
+    )
 
-            cur.execute(
-                """
-                SELECT id FROM public.stamps
-                WHERE event_id = %s
-                  AND participant_id = %s
-                  AND tenant_event_id = %s
-                  AND stamp_type = 'booth'
-                LIMIT 1
-                """,
-                (event["id"], participant["id"], booth["id"]),
-            )
-            existing_booth_stamp = cur.fetchone() is not None
+    # 5. Recent transactions & existing booth stamp for Dual-IDR + cooldown
+    cur.execute(
+        """
+        SELECT * FROM public.transactions
+        WHERE event_id = %s AND participant_id = %s
+        ORDER BY created_at DESC
+        LIMIT 100
+        """,
+        (event["id"], participant["id"]),
+    )
+    recent_participant_txs = cur.fetchall()
 
-            now = datetime.now(timezone.utc)
-            calc = calculate_dual_idr_checkout(
-                actual_amount_idr=payload.actual_amount_idr,
-                event=event,
-                participant=participant,
-                tenant=booth,
-                recent_participant_txs=recent_participant_txs,
-                recent_tenant_txs=recent_booth_txs,
-                existing_booth_stamp=existing_booth_stamp,
-                now=now,
-                cooldown_seconds=settings.pos_cooldown_seconds,
-            )
+    cur.execute(
+        """
+        SELECT * FROM public.transactions
+        WHERE event_id = %s AND tenant_event_id = %s
+        ORDER BY created_at DESC
+        LIMIT 50
+        """,
+        (event["id"], booth["id"]),
+    )
+    recent_booth_txs = cur.fetchall()
 
-            if not calc.allowed:
-                raise HTTPException(
-                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                    detail=calc.block_reason or "COOLDOWN_ACTIVE: Duplicate scan cooldown active.",
-                )
+    cur.execute(
+        """
+        SELECT id FROM public.stamps
+        WHERE event_id = %s
+          AND participant_id = %s
+          AND tenant_event_id = %s
+          AND stamp_type = 'booth'
+        LIMIT 1
+        """,
+        (event["id"], participant["id"], booth["id"]),
+    )
+    existing_booth_stamp = cur.fetchone() is not None
 
-            # 4. Atomic ledger insert: transaction + its keranjang line items + rollups
-            tx_id = str(uuid.uuid4())
-            cur.execute(
-                """
-                INSERT INTO public.transactions (
-                    id, client_tx_id, event_id, participant_id, tenant_event_id,
-                    actual_amount_idr, leaderboard_amount_idr, multiplier_applied,
-                    hit_hidden_bounty, hidden_bounty_bonus_idr, status,
-                    is_flagged, flag_reason, voided_at, voided_by_user_id, created_at
-                )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'completed', %s, %s, NULL, NULL, %s)
-                RETURNING *
-                """,
-                (
-                    tx_id,
-                    payload.client_tx_id,
-                    event["id"],
-                    participant["id"],
-                    booth["id"],
-                    calc.actual_amount_idr,
-                    calc.leaderboard_amount_idr,
-                    calc.multiplier_applied,
-                    calc.hidden_bounty_triggered,
-                    calc.hidden_bounty_bonus_idr,
-                    calc.cooldown.is_flagged,
-                    calc.cooldown.flag_description,
-                    now,
-                ),
-            )
-            new_tx = cur.fetchone()
-            line_items = insert_transaction_items(
-                cur,
-                transaction_id=tx_id,
-                brand_id=str(booth["tenant_id"]),
-                lines=payload.items,
-                actual_amount_idr=calc.actual_amount_idr,
-                created_at=now,
-            )
-            new_tx = {**new_tx, "items": line_items}
+    now = datetime.now(timezone.utc)
+    calc = calculate_dual_idr_checkout(
+        actual_amount_idr=order_total_idr,
+        event=event,
+        participant=participant,
+        tenant=booth,
+        recent_participant_txs=recent_participant_txs,
+        recent_tenant_txs=recent_booth_txs,
+        existing_booth_stamp=existing_booth_stamp,
+        now=now,
+        cooldown_seconds=settings.pos_cooldown_seconds,
+    )
 
-            cur.execute(
-                """
-                UPDATE public.event_participants
-                SET actual_spent_idr = %s,
-                    leaderboard_idr = %s,
-                    streak_expires_at = %s,
-                    updated_at = %s
-                WHERE id = %s
-                RETURNING *
-                """,
-                (
-                    calc.new_participant_actual_spent_idr,
-                    calc.new_participant_leaderboard_idr,
-                    calc.new_streak_expires_at,
-                    now,
-                    participant["id"],
-                ),
-            )
-            updated_participant = cur.fetchone()
+    if not calc.allowed:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=calc.block_reason or "COOLDOWN_ACTIVE: Duplicate scan cooldown active.",
+        )
 
-            unlocked_stamp = None
-            if calc.should_unlock_booth_stamp:
-                cur.execute(
-                    """
-                    INSERT INTO public.stamps (id, event_id, participant_id, tenant_event_id, stamp_type, unlocked_at)
-                    VALUES (%s, %s, %s, %s, 'booth', %s)
-                    ON CONFLICT DO NOTHING
-                    RETURNING *
-                    """,
-                    (str(uuid.uuid4()), event["id"], participant["id"], booth["id"], now),
-                )
-                unlocked_stamp = cur.fetchone()
+    # 6. Atomic ledger insert: transaction + its keranjang line items + rollups
+    tx_id = str(uuid.uuid4())
+    cur.execute(
+        """
+        INSERT INTO public.transactions (
+            id, client_tx_id, event_id, participant_id, tenant_event_id,
+            actual_amount_idr, leaderboard_amount_idr, multiplier_applied,
+            hit_hidden_bounty, hidden_bounty_bonus_idr, status,
+            is_flagged, flag_reason, voided_at, voided_by_user_id, created_at
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'completed', %s, %s, NULL, NULL, %s)
+        RETURNING *
+        """,
+        (
+            tx_id,
+            payload.client_tx_id,
+            event["id"],
+            participant["id"],
+            booth["id"],
+            calc.actual_amount_idr,
+            calc.leaderboard_amount_idr,
+            calc.multiplier_applied,
+            calc.hidden_bounty_triggered,
+            calc.hidden_bounty_bonus_idr,
+            calc.cooldown.is_flagged,
+            calc.cooldown.flag_description,
+            now,
+        ),
+    )
+    new_tx = cur.fetchone()
+    line_items = insert_transaction_items(cur, transaction_id=tx_id, lines=priced_lines, created_at=now)
+    new_tx = {**new_tx, "items": line_items}
 
-            cur.execute(
-                """
-                UPDATE public.tenant_events
-                SET event_sales_idr = event_sales_idr + %s,
-                    unique_stamps_count = unique_stamps_count + %s,
-                    updated_at = %s
-                WHERE id = %s
-                RETURNING *
-                """,
-                (
-                    calc.actual_amount_idr,
-                    1 if unlocked_stamp is not None else 0,
-                    now,
-                    booth["id"],
-                ),
-            )
-            updated_booth = attach_total_buyers_one(cur, cur.fetchone())
+    cur.execute(
+        """
+        UPDATE public.event_participants
+        SET actual_spent_idr = %s,
+            leaderboard_idr = %s,
+            streak_expires_at = %s,
+            updated_at = %s
+        WHERE id = %s
+        RETURNING *
+        """,
+        (
+            calc.new_participant_actual_spent_idr,
+            calc.new_participant_leaderboard_idr,
+            calc.new_streak_expires_at,
+            now,
+            participant["id"],
+        ),
+    )
+    updated_participant = cur.fetchone()
 
-            cur.execute(
-                """
-                UPDATE public.users
-                SET lifetime_actual_spent_idr = lifetime_actual_spent_idr + %s,
-                    updated_at = %s
-                WHERE id = %s
-                """,
-                (calc.actual_amount_idr, now, participant["user_id"]),
-            )
-            cur.execute(
-                """
-                UPDATE public.users
-                SET lifetime_sales_idr = lifetime_sales_idr + %s,
-                    updated_at = %s
-                WHERE id = %s
-                """,
-                (calc.actual_amount_idr, now, owner_user_id),
-            )
+    unlocked_stamp = None
+    if calc.should_unlock_booth_stamp:
+        # uq_stamps_booth_per_participant makes a duplicate stamp impossible even
+        # if two checkouts race; the loser simply gets no row back.
+        cur.execute(
+            """
+            INSERT INTO public.stamps (id, event_id, participant_id, tenant_event_id, stamp_type, unlocked_at)
+            VALUES (%s, %s, %s, %s, 'booth', %s)
+            ON CONFLICT (participant_id, tenant_event_id)
+                WHERE stamp_type = 'booth' AND tenant_event_id IS NOT NULL
+                DO NOTHING
+            RETURNING *
+            """,
+            (str(uuid.uuid4()), event["id"], participant["id"], booth["id"], now),
+        )
+        unlocked_stamp = cur.fetchone()
 
-    return PosCheckoutResponse(
+    cur.execute(
+        """
+        UPDATE public.tenant_events
+        SET event_sales_idr = event_sales_idr + %s,
+            unique_stamps_count = unique_stamps_count + %s,
+            updated_at = %s
+        WHERE id = %s
+        RETURNING *
+        """,
+        (
+            calc.actual_amount_idr,
+            1 if unlocked_stamp is not None else 0,
+            now,
+            booth["id"],
+        ),
+    )
+    updated_booth = attach_total_buyers_one(cur, cur.fetchone())
+
+    cur.execute(
+        """
+        UPDATE public.users
+        SET lifetime_actual_spent_idr = lifetime_actual_spent_idr + %s,
+            updated_at = %s
+        WHERE id = %s
+        """,
+        (calc.actual_amount_idr, now, participant["user_id"]),
+    )
+    cur.execute(
+        """
+        UPDATE public.users
+        SET lifetime_sales_idr = lifetime_sales_idr + %s,
+            updated_at = %s
+        WHERE id = %s
+        """,
+        (calc.actual_amount_idr, now, owner_user_id),
+    )
+
+    response = PosCheckoutResponse(
         transaction=TransactionOut.model_validate(new_tx),
         participant=EventParticipantOut.model_validate(updated_participant),
         tenant_event=TenantEventOut.model_validate(updated_booth),
@@ -287,6 +327,60 @@ def pos_checkout(
         hidden_bounty_triggered=calc.hidden_bounty_triggered,
         hidden_bounty_bonus_idr=calc.hidden_bounty_bonus_idr,
     )
+    notice = {"transaction_id": tx_id, "tenant_event_id": str(booth["id"])}
+    notices: Notices = [("order.created", notice)]
+    if calc.hidden_bounty_triggered:
+        notices.append(("bounty.triggered", notice))
+    return response, notices
+
+
+@router.post("/checkout", response_model=PosCheckoutResponse)
+def pos_checkout(
+    payload: PosCheckoutRequest,
+    current_user: dict[str, Any] = Depends(require_booth),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
+    idempotency_key: Annotated[str | None, Header(alias=IDEMPOTENCY_HEADER)] = None,
+) -> Any:
+    """Create a POS sale.
+
+    `Idempotency-Key` (optional): the first request with a key creates the sale
+    and stores its response in the same transaction; a retry with the same key
+    and body replays that exact response (no second order, no second stamp);
+    the same key with a different body is 409. Failed requests store nothing,
+    so they can be retried with the same key.
+    """
+    key = normalize_idempotency_key(idempotency_key)
+    user_id = str(current_user["id"])
+    request_hash = request_fingerprint(payload) if key else ""
+
+    claim = KeyClaim()
+    notices: Notices = []
+    with conn.transaction():
+        with conn.cursor() as cur:
+            if key:
+                claim = claim_idempotency_key(conn, cur, user_id=user_id, key=key, request_hash=request_hash)
+            if claim.replay is None:
+                response, notices = _process_checkout(cur, payload, current_user)
+                if claim.tracked:
+                    store_idempotent_response(
+                        cur,
+                        user_id=user_id,
+                        key=key,
+                        status_code=status.HTTP_200_OK,
+                        body=response.model_dump(mode="json", by_alias=True),
+                    )
+
+    if claim.replay is not None:
+        return JSONResponse(
+            status_code=claim.replay.status_code,
+            content=claim.replay.body,
+            headers={"Idempotent-Replayed": "true"},
+        )
+
+    commit_and_publish(conn, payload.event_id, notices)
+    if claim.tracked:
+        maybe_purge_expired_keys(conn)
+    return response
 
 
 @router.post("/reverse", response_model=PosReverseResponse)
@@ -296,6 +390,18 @@ def pos_reverse(
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> PosReverseResponse:
     provided_pin = (payload.admin_void_pin or "").strip()
+    is_admin = is_organizer(current_user)
+    # Booth owners always need the PIN; organizers only when they type one.
+    checks_pin = bool(provided_pin) or not is_admin
+    limiter_key = str(current_user["id"])
+    if checks_pin:
+        retry_after = void_pin_limiter.retry_after(limiter_key)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail=void_pin_locked_message(retry_after),
+                headers={"Retry-After": str(retry_after)},
+            )
 
     with conn.transaction():
         with conn.cursor() as cur:
@@ -320,7 +426,6 @@ def pos_reverse(
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booth record not found.")
             owner_user_id = str(booth_row["owner_user_id"])
 
-            is_admin = is_organizer(current_user)
             is_booth_owner = owner_user_id == str(current_user["id"])
             if not is_admin and not is_booth_owner:
                 raise HTTPException(
@@ -328,16 +433,14 @@ def pos_reverse(
                     detail="You do not have permission to void this transaction.",
                 )
 
-            if not is_admin and provided_pin != event["admin_void_pin"]:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="INVALID_VOID_PIN: Invalid Organizer Admin PIN.",
-                )
-            if provided_pin and provided_pin != event["admin_void_pin"]:
-                raise HTTPException(
-                    status_code=status.HTTP_403_FORBIDDEN,
-                    detail="INVALID_VOID_PIN: Invalid Organizer Admin PIN.",
-                )
+            if checks_pin:
+                if not void_pin_matches(provided_pin, event["admin_void_pin"]):
+                    void_pin_limiter.record_failure(limiter_key)
+                    raise HTTPException(
+                        status_code=status.HTTP_403_FORBIDDEN,
+                        detail=INVALID_VOID_PIN_MESSAGE,
+                    )
+                void_pin_limiter.reset(limiter_key)
 
             cur.execute(
                 "SELECT * FROM public.event_participants WHERE id = %s FOR UPDATE",
@@ -460,6 +563,11 @@ def pos_reverse(
                 (reversal.deduct_actual_idr, now, owner_user_id),
             )
 
+    commit_and_publish(
+        conn,
+        tx["event_id"],
+        [("order.voided", {"transaction_id": str(tx["id"]), "tenant_event_id": str(tx["tenant_event_id"])})],
+    )
     return PosReverseResponse(
         transaction=TransactionOut.model_validate(voided_tx),
         participant=EventParticipantOut.model_validate(updated_participant),

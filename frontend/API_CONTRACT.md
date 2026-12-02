@@ -218,6 +218,8 @@ Demo Mode does not change passwords: the client shows a "needs Synced mode" note
 ### `GET /api/events`
 Hydrate events directory, participant passes, booths, catalog items, stamps, transactions, ticket codes, meetup board messages, and public user profiles.
 
+Optional `?event_id=<uuid>` scopes the response to one event (its rows, the brands/menus of its booths, and the users they reference); the Event Hub uses it for live refreshes. Unknown ids return `404`.
+
 Each `Event` includes `meetup_locations`; each `TenantEvent` includes server-computed `total_buyers`; each visible `Transaction` includes its receipt `items` (see *Shared Model Fields*). Non-organizers only receive their own transactions (as buyer or as booth owner), so clients must not derive `total_buyers` from `transactions`.
 
 **Response (`200 OK`):**
@@ -443,10 +445,11 @@ Delete a menu item. Existing receipt lines keep their snapshot; their `tenant_it
 Record a sale at a booth. The transaction and its `transaction_items` are inserted **atomically** in one DB transaction. The cashier cart (keranjang) lives in client state; the client sends it as `items`.
 
 Rules:
-- `client_tx_id` is an idempotency key: replaying it (e.g. offline-queue sync) returns the original transaction and items unchanged.
-- When `items` is non-empty, `sum(unit_price_idr × quantity)` **must equal** `actual_amount_idr`, else `422`. Clients add one ad-hoc line (`tenant_item_id: null`, `"Custom Amount"`) for any keypad / quick-add remainder (see `buildCheckoutItems` in `src/lib/ledgerEngine.ts`).
-- Lines with a `tenant_item_id` must belong to this booth's brand menu, else `422`. Names and prices are snapshotted as sent (what the buyer was charged), so offline replays keep their original prices.
-- `items` omitted / `null` / `[]` stores a single `"Custom Amount"` line for the full amount.
+- **`Idempotency-Key` header (Phase 9, optional, recommended):** a UUID per checkout attempt, reused on retries of the same sale. It is checked and stored in the **same DB transaction** as the order. Same key + same body replays the stored status and JSON (header `Idempotent-Replayed: true`, no second order or stamp); same key + different body is `409`; a failed request stores nothing, so it can be retried with the same key. Keys are per user and expire after 24 hours. Invalid keys (not 1–255 visible ASCII chars) are `400`.
+- `client_tx_id` is still an idempotency key too: replaying it (e.g. offline-queue sync) returns the original transaction and items unchanged. Reusing it at a different booth is `409`.
+- **Server-side pricing (Phase 9):** lines with a `tenant_item_id` are priced from the booth brand's current menu (`tenant_items.price_idr` / `item_name`); client-sent `unit_price_idr`, `item_name` and `actual_amount_idr` are ignored for them. Ad-hoc lines (`tenant_item_id: null`) keep the typed amount. The order total is always the server-computed sum. Catalog items from another brand (or unknown ids) are `422`; a total of zero is `422`.
+- `items` omitted / `null` / `[]` stores a single `"Custom Amount"` line for `actual_amount_idr`.
+- A visitor can hold at most one booth stamp per booth (unique index + `ON CONFLICT DO NOTHING`), even under concurrent checkouts.
 - Minimum stamp spend, 60-minute streak, cooldown, cold-booth and hidden-bounty rules are unchanged.
 - Legacy keys `tenant_id` (booth id) and `item_summary` (`item_id` → `tenant_item_id`) are still accepted, so pre-Phase-1 offline queues replay correctly.
 
@@ -518,6 +521,8 @@ Rules:
 
 ### `POST /api/pos/reverse`
 Void a transaction (Organizer PIN required for booth owners). Only `transactions.status` changes; the receipt `items` are kept unchanged for the audit trail.
+
+The PIN is compared in constant time. After **5 wrong PINs within 60 seconds** a user gets `429` (`VOID_PIN_LOCKED: Too many incorrect Void PIN attempts. Try again in N seconds.`, plus `Retry-After`) until the oldest failure leaves the window. A wrong PIN is `403 INVALID_VOID_PIN: Invalid Organizer Admin PIN.`
 
 **Request Body:**
 ```json
@@ -774,3 +779,58 @@ Dismiss an anti-fraud anomaly flag after organizer review.
   "transaction": { "...Transaction (is_flagged: false)" }
 }
 ```
+
+### `GET /api/organizer/ledger`
+Master Dual-IDR Ledger for `/admin`, newest first, keyset-paginated (Phase 9).
+
+Query: `event_id` (optional), `status` = `all` | `completed` | `voided` | `flagged` (default `all`), `q` (visitor, QR, booth number, brand or event name; max 80 chars), `limit` (1–100, default 25), `cursor` (the previous page's `next_cursor`). An invalid cursor is `400`.
+
+**Response (`200 OK`):**
+```json
+{
+  "entries": [
+    {
+      "transaction": { "...Transaction (with items)" },
+      "event_name": "Comifuro Demo",
+      "booth_number": "A-01",
+      "brand_name": "Kitsune Ink Studio",
+      "visitor_username": "RizkyPratama",
+      "visitor_qr": "EV-9X4K2M"
+    }
+  ],
+  "total_count": 42,
+  "has_more": true,
+  "next_cursor": "eyJ0IjoiMjAyNi0xMi0wMlQwOTo...",
+  "limit": 25
+}
+```
+
+---
+
+## 7. Live Updates (Server-Sent Events)
+
+### `GET /api/events/:eventId/stream`
+`text/event-stream` of lightweight notices for one event. Requires `Authorization: Bearer <token>`; the frontend reads it with `fetch()` streaming (not `EventSource`) so the token never appears in URLs or access logs. Responses carry `Cache-Control: no-cache`, `Connection: keep-alive`, `X-Accel-Buffering: no`, and a `: keep-alive` comment every 15 seconds.
+
+```
+retry: 3000
+: connected
+
+id: 4f1c...
+event: order.created
+data: {"id":"4f1c...","type":"order.created","event_id":"event-uuid","at":"2026-12-02T09:00:00+00:00","transaction_id":"tx-uuid","tenant_event_id":"booth-uuid"}
+
+: keep-alive
+```
+
+| `event` | extra fields | Sent after |
+| --- | --- | --- |
+| `order.created` | `transaction_id`, `tenant_event_id` | a new sale (not replays) |
+| `order.voided` | `transaction_id`, `tenant_event_id` | a void |
+| `bounty.triggered` | `transaction_id`, `tenant_event_id` | a sale that hit a hidden bounty |
+| `bounty.updated` | `tenant_event_ids` | organizer cold/hidden bounty changes |
+| `meetup.created` | `message_id`, `message_type` | a meetup post or announcement |
+| `meetup.closed` | `message_id` | a meetup closed early |
+| `meetup.updated` | `message_id` | interest toggled |
+
+Payloads carry ids only (no amounts or names); clients refetch through the normal privacy-aware endpoints. Notices are broadcast only after the write commits. The hub is in-process: run a single API worker, or put a shared broker behind it before scaling out.

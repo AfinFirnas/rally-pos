@@ -9,6 +9,7 @@ import React, {
 import { buildEventBooths, findUserBooth } from '../lib/booths';
 import { isMerchant } from '../lib/roles';
 import { offlineQueue, type SyncOutcome } from '../lib/offlineQueue';
+import { mergeEventMeetups, mergeEventScope } from '../lib/eventScope';
 import {
   API_BASE_URL,
   ApiHttpError,
@@ -145,6 +146,10 @@ export interface AppContextValue {
   // Dataset State & Sync Utilities
   updateDataset: (updater: (prev: ClientDataset) => ClientDataset) => void;
   refreshDataset: () => Promise<void>;
+  /** Live refresh of one event's rows only (orders, booths, stamps, meetups). */
+  refreshEventScope: (eventId: string) => Promise<void>;
+  /** Live refresh of one event's meetup feed only. */
+  refreshEventMeetups: (eventId: string) => Promise<void>;
   triggerManualSync: () => Promise<void>;
   resetDemoState: () => void;
 }
@@ -220,6 +225,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, []);
 
+  const refreshEventScope = useCallback(async (eventId: string) => {
+    const res = await apiClient.getEventScope(eventId);
+    if (apiClient.isFallbackActive()) return; // Demo Mode already holds the local truth
+    setDataset((prev) => mergeEventScope(prev, eventId, res));
+  }, []);
+
+  const refreshEventMeetups = useCallback(async (eventId: string) => {
+    const res = await apiClient.getEventMeetups(eventId);
+    if (apiClient.isFallbackActive()) return;
+    setDataset((prev) => mergeEventMeetups(prev, eventId, res.messages));
+  }, []);
+
   // Bootstrap session & events on initial mount
   useEffect(() => {
     let mounted = true;
@@ -266,14 +283,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const syncTransactionHandler = useCallback(
     async (queued: OfflineQueuedTransaction): Promise<SyncOutcome> => {
       try {
-        await apiClient.processPosCheckout({
-          client_tx_id: queued.clientTxId,
-          event_id: queued.eventId,
-          tenant_event_id: queued.tenantEventId,
-          buyer_qr_code: queued.buyerQrCode,
-          actual_amount_idr: queued.actualAmountIdr,
-          items: queued.items.length > 0 ? queued.items : null,
-        });
+        await apiClient.processPosCheckout(
+          {
+            client_tx_id: queued.clientTxId,
+            event_id: queued.eventId,
+            tenant_event_id: queued.tenantEventId,
+            buyer_qr_code: queued.buyerQrCode,
+            actual_amount_idr: queued.actualAmountIdr,
+            items: queued.items.length > 0 ? queued.items : null,
+          },
+          // Stable per queued sale, so every sync retry is the same attempt.
+          { idempotencyKey: queued.clientTxId }
+        );
         setIsFallbackMode(apiClient.isFallbackActive());
         return { outcome: 'synced' };
       } catch (err) {
@@ -727,6 +748,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       getBoothForEvent,
       updateDataset,
       refreshDataset,
+      refreshEventScope,
+      refreshEventMeetups,
       triggerManualSync,
       resetDemoState,
     }),
@@ -759,6 +782,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       getBoothForEvent,
       updateDataset,
       refreshDataset,
+      refreshEventScope,
+      refreshEventMeetups,
       triggerManualSync,
       resetDemoState,
     ]

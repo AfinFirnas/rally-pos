@@ -24,6 +24,8 @@ interface EventLeaderboardPanelProps {
   event: Event;
   dataset: ClientDataset;
   currentParticipantId?: string | null;
+  /** Bumped by live updates to refetch standings without clearing them. */
+  refreshToken?: number;
 }
 
 function formatMaskedDisplayName(username: string): string {
@@ -50,6 +52,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
   event,
   dataset,
   currentParticipantId,
+  refreshToken = 0,
 }) => {
   const [privacyMask, setPrivacyMask] = useState(false);
   const [tvMode, setTvMode] = useState(false);
@@ -75,9 +78,13 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
 
   const [remoteEntries, setRemoteEntries] = useState<LeaderboardEntry[] | null>(null);
 
+  // Only a different event clears the standings; live refreshes swap them in place.
+  useEffect(() => {
+    setRemoteEntries(null);
+  }, [event.id]);
+
   useEffect(() => {
     let active = true;
-    setRemoteEntries(null);
     void apiClient
       .getEventLeaderboard(event.id)
       .then((res) => {
@@ -91,7 +98,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
     return () => {
       active = false;
     };
-  }, [event.id]);
+  }, [event.id, refreshToken]);
 
   const userMap = useMemo(
     () => new Map(dataset.users.map((u) => [u.id, leaderboardHandle(u)])),
