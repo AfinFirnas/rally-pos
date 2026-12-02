@@ -6,7 +6,7 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import JSONResponse
-from psycopg import Connection, Cursor
+from psycopg import Connection, Cursor, errors as pg_errors
 
 from ..config import settings
 from ..database import get_db
@@ -19,7 +19,7 @@ from ..idempotency import (
     request_fingerprint,
     store_idempotent_response,
 )
-from ..ledger import calculate_dual_idr_checkout, evaluate_void_reversal
+from ..ledger import calculate_dual_idr_checkout, evaluate_void_reversal, validate_anti_fraud_and_cooldown
 from ..live_events import commit_and_publish
 from ..roles import is_organizer
 from ..schemas import (
@@ -47,6 +47,7 @@ from ..void_guard import (
     void_pin_locked_message,
     void_pin_matches,
 )
+from ..walkup import claim_expiry, migration_006_missing, new_claim_token
 
 router = APIRouter(prefix="/api/pos", tags=["pos"])
 
@@ -62,29 +63,150 @@ def visitor_qr_not_registered(normalized_qr: str) -> str:
 def _replay_existing_transaction(
     cur: Cursor[dict[str, Any]], existing_tx: dict[str, Any]
 ) -> PosCheckoutResponse:
-    cur.execute(
-        "SELECT * FROM public.event_participants WHERE id = %s",
-        (existing_tx["participant_id"],),
-    )
-    participant = cur.fetchone()
+    participant = None
+    if existing_tx.get("participant_id") is not None:
+        cur.execute(
+            "SELECT * FROM public.event_participants WHERE id = %s",
+            (existing_tx["participant_id"],),
+        )
+        participant = cur.fetchone()
     cur.execute(
         "SELECT * FROM public.tenant_events WHERE id = %s",
         (existing_tx["tenant_event_id"],),
     )
     booth = cur.fetchone()
-    if not participant or not booth:
+    if not booth or (existing_tx.get("participant_id") is not None and not participant):
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Participant or booth record not found for existing transaction.",
         )
+    tx_out = TransactionOut.model_validate(attach_transaction_items_one(cur, existing_tx))
+    # Only the booth that made the sale gets here, so an unclaimed walk-up
+    # replay may hand its current claim token back to the same POS.
+    unclaimed = participant is None and existing_tx.get("claim_token") is not None
     return PosCheckoutResponse(
-        transaction=TransactionOut.model_validate(attach_transaction_items_one(cur, existing_tx)),
-        participant=EventParticipantOut.model_validate(participant),
+        transaction=tx_out,
+        participant=EventParticipantOut.model_validate(participant) if participant else None,
         tenant_event=TenantEventOut.model_validate(attach_total_buyers_one(cur, booth)),
         unlocked_stamp=None,
         hidden_bounty_triggered=bool(existing_tx["hit_hidden_bounty"]),
         hidden_bounty_bonus_idr=int(existing_tx["hidden_bounty_bonus_idr"]),
+        claim_token=existing_tx["claim_token"] if unclaimed else None,
+        claim_expires_at=tx_out.claim_expires_at if unclaimed else None,
     )
+
+
+def _process_walk_up_checkout(
+    cur: Cursor[dict[str, Any]],
+    *,
+    payload: PosCheckoutRequest,
+    event: dict[str, Any],
+    booth: dict[str, Any],
+    owner_user_id: str,
+) -> tuple[PosCheckoutResponse, Notices]:
+    """A sale without a visitor: book it on the booth now, credit a visitor on claim.
+
+    Same server-side pricing and terminal anti-fraud flags as a direct sale.
+    Leaderboard IDR, multipliers, Hidden Bounty and the booth stamp belong to
+    a visitor, so POST /api/orders/claim applies them.
+    """
+    priced_lines, order_total_idr = price_checkout_lines(
+        cur,
+        brand_id=str(booth["tenant_id"]),
+        lines=payload.items,
+        keypad_amount_idr=payload.actual_amount_idr,
+    )
+    cur.execute(
+        """
+        SELECT * FROM public.transactions
+        WHERE event_id = %s AND tenant_event_id = %s
+        ORDER BY created_at DESC
+        LIMIT 50
+        """,
+        (event["id"], booth["id"]),
+    )
+    recent_booth_txs = cur.fetchall()
+
+    now = datetime.now(timezone.utc)
+    fraud = validate_anti_fraud_and_cooldown(
+        tenant_event_id=str(booth["id"]),
+        actual_amount_idr=order_total_idr,
+        recent_participant_txs=[],
+        recent_tenant_txs=recent_booth_txs,
+        now=now,
+        cooldown_seconds=0,
+    )
+
+    tx_id = str(uuid.uuid4())
+    claim_token = new_claim_token()
+    try:
+        cur.execute(
+            """
+            INSERT INTO public.transactions (
+                id, client_tx_id, event_id, participant_id, tenant_event_id,
+                actual_amount_idr, leaderboard_amount_idr, multiplier_applied,
+                hit_hidden_bounty, hidden_bounty_bonus_idr, status,
+                is_flagged, flag_reason, voided_at, voided_by_user_id,
+                claim_token, claim_expires_at, claimed_at, created_at
+            )
+            VALUES (%s, %s, %s, NULL, %s, %s, %s, 1.00, FALSE, 0, 'completed',
+                    %s, %s, NULL, NULL, %s, %s, NULL, %s)
+            RETURNING *
+            """,
+            (
+                tx_id,
+                payload.client_tx_id,
+                event["id"],
+                booth["id"],
+                order_total_idr,
+                order_total_idr,
+                fraud.is_flagged,
+                fraud.flag_description,
+                claim_token,
+                claim_expiry(now),
+                now,
+            ),
+        )
+    except (pg_errors.UndefinedColumn, pg_errors.NotNullViolation) as exc:
+        raise migration_006_missing() from exc
+    new_tx = cur.fetchone()
+    line_items = insert_transaction_items(cur, transaction_id=tx_id, lines=priced_lines, created_at=now)
+    new_tx = {**new_tx, "items": line_items}
+
+    cur.execute(
+        """
+        UPDATE public.tenant_events
+        SET event_sales_idr = event_sales_idr + %s,
+            updated_at = %s
+        WHERE id = %s
+        RETURNING *
+        """,
+        (order_total_idr, now, booth["id"]),
+    )
+    updated_booth = attach_total_buyers_one(cur, cur.fetchone())
+    cur.execute(
+        """
+        UPDATE public.users
+        SET lifetime_sales_idr = lifetime_sales_idr + %s,
+            updated_at = %s
+        WHERE id = %s
+        """,
+        (order_total_idr, now, owner_user_id),
+    )
+
+    tx_out = TransactionOut.model_validate(new_tx)
+    response = PosCheckoutResponse(
+        transaction=tx_out,
+        participant=None,
+        tenant_event=TenantEventOut.model_validate(updated_booth),
+        unlocked_stamp=None,
+        hidden_bounty_triggered=False,
+        hidden_bounty_bonus_idr=0,
+        claim_token=claim_token,
+        claim_expires_at=tx_out.claim_expires_at,
+    )
+    notice = {"transaction_id": tx_id, "tenant_event_id": str(booth["id"])}
+    return response, [("order.created", notice)]
 
 
 def _process_checkout(
@@ -93,7 +215,7 @@ def _process_checkout(
     current_user: dict[str, Any],
 ) -> tuple[PosCheckoutResponse, Notices]:
     """Create one sale inside the caller's transaction. Returns (response, live notices)."""
-    normalized_qr = payload.buyer_qr_code.strip().upper()
+    normalized_qr = (payload.buyer_qr_code or "").strip().upper()
 
     # 1. Event + booth (row-locked, ownership-checked). The booth lock also
     #    serializes concurrent requests that share a client_tx_id.
@@ -131,6 +253,12 @@ def _process_checkout(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Event is not active.",
+        )
+
+    # No visitor scanned or selected: walk-up sale with a Claim Receipt QR.
+    if not normalized_qr:
+        return _process_walk_up_checkout(
+            cur, payload=payload, event=event, booth=booth, owner_user_id=owner_user_id
         )
 
     # 3. Visitor pass (locked FOR UPDATE: serializes this visitor's checkouts)
@@ -442,38 +570,43 @@ def pos_reverse(
                     )
                 void_pin_limiter.reset(limiter_key)
 
-            cur.execute(
-                "SELECT * FROM public.event_participants WHERE id = %s FOR UPDATE",
-                (tx["participant_id"],),
-            )
-            participant = cur.fetchone()
-            if not participant:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="Participant record not found.",
+            # An unclaimed walk-up sale has no visitor: only booth totals move.
+            participant = None
+            participant_txs: list[dict[str, Any]] = []
+            booth_stamp = None
+            if tx.get("participant_id") is not None:
+                cur.execute(
+                    "SELECT * FROM public.event_participants WHERE id = %s FOR UPDATE",
+                    (tx["participant_id"],),
                 )
+                participant = cur.fetchone()
+                if not participant:
+                    raise HTTPException(
+                        status_code=status.HTTP_404_NOT_FOUND,
+                        detail="Participant record not found.",
+                    )
 
-            cur.execute(
-                """
-                SELECT * FROM public.transactions
-                WHERE event_id = %s AND participant_id = %s
-                """,
-                (tx["event_id"], tx["participant_id"]),
-            )
-            participant_txs = cur.fetchall()
+                cur.execute(
+                    """
+                    SELECT * FROM public.transactions
+                    WHERE event_id = %s AND participant_id = %s
+                    """,
+                    (tx["event_id"], tx["participant_id"]),
+                )
+                participant_txs = cur.fetchall()
 
-            cur.execute(
-                """
-                SELECT * FROM public.stamps
-                WHERE event_id = %s
-                  AND participant_id = %s
-                  AND tenant_event_id = %s
-                  AND stamp_type = 'booth'
-                LIMIT 1
-                """,
-                (tx["event_id"], tx["participant_id"], tx["tenant_event_id"]),
-            )
-            booth_stamp = cur.fetchone()
+                cur.execute(
+                    """
+                    SELECT * FROM public.stamps
+                    WHERE event_id = %s
+                      AND participant_id = %s
+                      AND tenant_event_id = %s
+                      AND stamp_type = 'booth'
+                    LIMIT 1
+                    """,
+                    (tx["event_id"], tx["participant_id"], tx["tenant_event_id"]),
+                )
+                booth_stamp = cur.fetchone()
 
             reversal = evaluate_void_reversal(
                 tx_to_void=tx,
@@ -503,23 +636,25 @@ def pos_reverse(
             )
             voided_tx = attach_transaction_items_one(cur, cur.fetchone())
 
-            cur.execute(
-                """
-                UPDATE public.event_participants
-                SET actual_spent_idr = GREATEST(0, actual_spent_idr - %s),
-                    leaderboard_idr = GREATEST(0, leaderboard_idr - %s),
-                    updated_at = %s
-                WHERE id = %s
-                RETURNING *
-                """,
-                (
-                    reversal.deduct_actual_idr,
-                    reversal.deduct_leaderboard_idr,
-                    now,
-                    participant["id"],
-                ),
-            )
-            updated_participant = cur.fetchone()
+            updated_participant = None
+            if participant is not None:
+                cur.execute(
+                    """
+                    UPDATE public.event_participants
+                    SET actual_spent_idr = GREATEST(0, actual_spent_idr - %s),
+                        leaderboard_idr = GREATEST(0, leaderboard_idr - %s),
+                        updated_at = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (
+                        reversal.deduct_actual_idr,
+                        reversal.deduct_leaderboard_idr,
+                        now,
+                        participant["id"],
+                    ),
+                )
+                updated_participant = cur.fetchone()
 
             reversed_stamp_id: str | None = None
             if reversal.should_reverse_booth_stamp and booth_stamp:
@@ -544,15 +679,16 @@ def pos_reverse(
             )
             updated_booth = attach_total_buyers_one(cur, cur.fetchone())
 
-            cur.execute(
-                """
-                UPDATE public.users
-                SET lifetime_actual_spent_idr = GREATEST(0, lifetime_actual_spent_idr - %s),
-                    updated_at = %s
-                WHERE id = %s
-                """,
-                (reversal.deduct_actual_idr, now, participant["user_id"]),
-            )
+            if participant is not None:
+                cur.execute(
+                    """
+                    UPDATE public.users
+                    SET lifetime_actual_spent_idr = GREATEST(0, lifetime_actual_spent_idr - %s),
+                        updated_at = %s
+                    WHERE id = %s
+                    """,
+                    (reversal.deduct_actual_idr, now, participant["user_id"]),
+                )
             cur.execute(
                 """
                 UPDATE public.users
@@ -570,7 +706,7 @@ def pos_reverse(
     )
     return PosReverseResponse(
         transaction=TransactionOut.model_validate(voided_tx),
-        participant=EventParticipantOut.model_validate(updated_participant),
+        participant=EventParticipantOut.model_validate(updated_participant) if updated_participant else None,
         tenant_event=TenantEventOut.model_validate(updated_booth),
         reversed_stamp_id=reversed_stamp_id,
         deduct_actual_idr=reversal.deduct_actual_idr,

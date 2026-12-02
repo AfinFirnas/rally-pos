@@ -20,6 +20,7 @@ from psycopg import Cursor
 
 from .schemas import LedgerEntryOut, LedgerPageResponse, LedgerStatusFilter, TransactionOut
 from .tenant_stats import attach_transaction_items
+from .walkup import UNCLAIMED_LABEL, WALK_UP_LABEL
 
 LEDGER_DEFAULT_LIMIT = 25
 LEDGER_MAX_LIMIT = 100
@@ -30,9 +31,12 @@ _FROM = """
     JOIN public.events e ON e.id = t.event_id
     JOIN public.tenant_events te ON te.id = t.tenant_event_id
     JOIN public.tenants tn ON tn.id = te.tenant_id
-    JOIN public.event_participants p ON p.id = t.participant_id
-    JOIN public.users u ON u.id = p.user_id
+    LEFT JOIN public.event_participants p ON p.id = t.participant_id
+    LEFT JOIN public.users u ON u.id = p.user_id
 """
+# Unclaimed walk-up sales (participant_id NULL) still appear, labeled.
+_VISITOR_USERNAME = f"COALESCE(u.username, '{WALK_UP_LABEL}')"
+_VISITOR_QR = f"COALESCE(p.qr_code, '{UNCLAIMED_LABEL}')"
 
 
 def encode_cursor(created_at: datetime, tx_id: Any) -> str:
@@ -88,7 +92,7 @@ def fetch_ledger_page(
     if term:
         pattern = f"%{_escape_like(term)}%"
         where.append(
-            "(u.username ILIKE %s OR p.qr_code ILIKE %s OR tn.brand_name ILIKE %s"
+            f"({_VISITOR_USERNAME} ILIKE %s OR {_VISITOR_QR} ILIKE %s OR tn.brand_name ILIKE %s"
             " OR te.booth_number ILIKE %s OR e.name ILIKE %s)"
         )
         params.extend([pattern] * 5)
@@ -111,8 +115,9 @@ def fetch_ledger_page(
                e.name AS ledger_event_name,
                te.booth_number AS ledger_booth_number,
                tn.brand_name AS ledger_brand_name,
-               u.username AS ledger_visitor_username,
-               p.qr_code AS ledger_visitor_qr
+               {_VISITOR_USERNAME} AS ledger_visitor_username,
+               {_VISITOR_QR} AS ledger_visitor_qr,
+               (t.participant_id IS NULL) AS ledger_is_walk_up
         {_FROM}
         {page_sql}
         ORDER BY t.created_at DESC, t.id DESC
@@ -135,6 +140,7 @@ def fetch_ledger_page(
             brand_name=row["ledger_brand_name"],
             visitor_username=row["ledger_visitor_username"],
             visitor_qr=row["ledger_visitor_qr"],
+            is_walk_up=bool(row["ledger_is_walk_up"]),
         )
         for row in rows
     ]

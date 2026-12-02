@@ -411,7 +411,19 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
           </button>
         </form>
 
-        <QrisImageSettings tenantId={brandId} />
+        <QrisImageSettings
+          tenantId={brandId}
+          qrisPayload={dataset.tenants.find((t) => t.id === brandId)?.qris_payload ?? null}
+          onSavePayload={async (payload) => {
+            const { tenant: updatedBrand, tenant_event: updatedBooth } =
+              await apiClient.updateBoothProfile(booth.id, { qris_payload: payload });
+            onDatasetChange((prev) => ({
+              ...prev,
+              tenants: upsertById(prev.tenants, updatedBrand),
+              tenant_events: upsertById(prev.tenant_events, updatedBooth),
+            }));
+          }}
+        />
       </section>
 
       {/* Right: Quick-Tap Merchandise Items CRUD */}

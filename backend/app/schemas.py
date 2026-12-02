@@ -240,6 +240,8 @@ class TenantOut(ApiBaseModel):
     brand_name: str
     description: str = ""
     default_stamp_image_url: str | None = None
+    # Phase 10: static EMVCo QRIS string (None until set / before migration 006).
+    qris_payload: str | None = None
     created_at: str
     updated_at: str
 
@@ -356,10 +358,18 @@ class TransactionItemOut(ApiBaseModel):
 
 
 class TransactionOut(ApiBaseModel):
+    """A sale. participant_id is None for an unclaimed walk-up sale.
+
+    The claim token itself is never part of this model: transactions reach
+    every viewer allowed to see them, and the token is a bearer secret that
+    only the booth's POS response (PosCheckoutResponse / RevokeClaimResponse)
+    carries.
+    """
+
     id: str
     client_tx_id: str | None = None
     event_id: str
-    participant_id: str
+    participant_id: str | None = None
     tenant_event_id: str
     actual_amount_idr: int
     leaderboard_amount_idr: int
@@ -372,6 +382,9 @@ class TransactionOut(ApiBaseModel):
     items: list[TransactionItemOut] = Field(default_factory=list)
     voided_at: str | None = None
     voided_by_user_id: str | None = None
+    # Phase 10 walk-up claim window (None for regular sales).
+    claim_expires_at: str | None = None
+    claimed_at: str | None = None
     created_at: str
 
     @field_validator(
@@ -386,7 +399,7 @@ class TransactionOut(ApiBaseModel):
     def _coerce_float(cls, v: Any) -> float:
         return float(v)
 
-    @field_validator("voided_at", "created_at", mode="before")
+    @field_validator("voided_at", "claim_expires_at", "claimed_at", "created_at", mode="before")
     @classmethod
     def _coerce_dates(cls, v: Any) -> Any:
         return _to_iso(v) if v is not None else None
@@ -626,6 +639,9 @@ class UpdateBoothProfileRequest(BaseModel):
     default_stamp_image_url: str | None = None
     booth_number: str | None = Field(default=None, min_length=1, max_length=20)
     stamp_image_url: str | None = None
+    # Brand-level static EMVCo QRIS string; "" or null removes it. Validated
+    # (TLV + Tag 63 CRC-16 + Tag 59) before it is stored.
+    qris_payload: str | None = Field(default=None, max_length=600)
 
 
 class TenantEnvelope(BaseModel):
@@ -720,7 +736,13 @@ class PosCheckoutRequest(BaseModel):
     # Legacy clients/offline queues sent the per-event booth id as tenant_id;
     # migration 001 kept those ids as tenant_events.id, so both names work.
     tenant_event_id: str = Field(validation_alias=AliasChoices("tenant_event_id", "tenant_id"))
-    buyer_qr_code: str = Field(min_length=4, max_length=32)
+    # Omitted / null / blank = walk-up sale: no visitor yet, the response
+    # carries a single-use claim_token for the Claim Receipt QR.
+    buyer_qr_code: str | None = Field(
+        default=None,
+        max_length=32,
+        validation_alias=AliasChoices("buyer_qr_code", "visitor_code"),
+    )
     # Keypad amount for sales without line items. With items, the server prices
     # every catalog line from tenant_items and computes the total itself, so
     # this value (and client unit prices for catalog lines) is never trusted.
@@ -732,11 +754,15 @@ class PosCheckoutRequest(BaseModel):
 
 class PosCheckoutResponse(BaseModel):
     transaction: TransactionOut
-    participant: EventParticipantOut
+    # None for a walk-up sale (no visitor until the receipt is claimed).
+    participant: EventParticipantOut | None = None
     tenant_event: TenantEventOut
     unlocked_stamp: StampOut | None = None
     hidden_bounty_triggered: bool
     hidden_bounty_bonus_idr: int
+    # Walk-up sales only: the Claim Receipt QR secret and when it stops working.
+    claim_token: str | None = None
+    claim_expires_at: str | None = None
 
 
 class PosReverseRequest(BaseModel):
@@ -746,7 +772,8 @@ class PosReverseRequest(BaseModel):
 
 class PosReverseResponse(BaseModel):
     transaction: TransactionOut
-    participant: EventParticipantOut
+    # None when an unclaimed walk-up sale is voided.
+    participant: EventParticipantOut | None = None
     tenant_event: TenantEventOut
     reversed_stamp_id: str | None = None
     deduct_actual_idr: int
@@ -947,7 +974,11 @@ LedgerStatusFilter = Literal["all", "completed", "voided", "flagged"]
 
 
 class LedgerEntryOut(BaseModel):
-    """One ledger row: the transaction plus the labels the /admin table shows."""
+    """One ledger row: the transaction plus the labels the /admin table shows.
+
+    Unclaimed walk-up sales have no visitor: visitor_username is "Walk-Up",
+    visitor_qr is "Unclaimed" and is_walk_up is True.
+    """
 
     transaction: TransactionOut
     event_name: str
@@ -955,6 +986,7 @@ class LedgerEntryOut(BaseModel):
     brand_name: str
     visitor_username: str
     visitor_qr: str
+    is_walk_up: bool = False
 
 
 class LedgerPageResponse(BaseModel):
@@ -963,3 +995,45 @@ class LedgerPageResponse(BaseModel):
     has_more: bool
     next_cursor: str | None = None
     limit: int
+
+
+# ============================================================================
+# WALK-UP CLAIM RECEIPTS (PHASE 10)
+# ============================================================================
+
+
+class ClaimOrderRequest(BaseModel):
+    # Any malformed value simply matches no order (404), never a 422.
+    claim_token: str = Field(min_length=1, max_length=128)
+
+
+class ClaimOrderResponse(BaseModel):
+    """A claimed walk-up receipt, as the visitor who claimed it sees it."""
+
+    transaction: TransactionOut
+    participant: EventParticipantOut
+    event_id: str
+    event_name: str
+    tenant_event_id: str
+    booth_number: str
+    brand_name: str
+    unlocked_stamp: StampOut | None = None
+    # True when the visitor already owned a stamp for this booth.
+    already_had_stamp: bool = False
+    stamp_min_spend_idr: int
+    hidden_bounty_triggered: bool = False
+    hidden_bounty_bonus_idr: int = 0
+    # False when the same visitor re-opens a receipt they already claimed.
+    newly_claimed: bool = True
+
+
+class RevokeClaimResponse(BaseModel):
+    """The order is a walk-up sale again, with a fresh 3-minute claim token."""
+
+    transaction: TransactionOut
+    tenant_event: TenantEventOut
+    claim_token: str
+    claim_expires_at: str
+    # The visitor whose claim was removed (balances already reduced), if any.
+    participant: EventParticipantOut | None = None
+    reversed_stamp_id: str | None = None

@@ -5,7 +5,7 @@
 -- FRESH INSTALLS ONLY. This file describes the current schema for an empty
 -- database. Databases created from the pre-Phase-1 schema must be upgraded with
 -- sql/migrations/001_phase1_tenant_events_and_tx_items.sql and then
--- sql/migrations/002_phase2_user_types_and_roles.sql, then 003, 004 and 005, instead
+-- sql/migrations/002_phase2_user_types_and_roles.sql, then 003, 004, 005 and 006, instead
 -- (re-running this file does NOT reshape existing tables).
 --
 -- Role model (Phase 2):
@@ -210,6 +210,13 @@ CREATE TABLE IF NOT EXISTS public.tenants (
         CHECK (char_length(btrim(brand_name)) > 0),
     description TEXT NOT NULL DEFAULT '',
     default_stamp_image_url TEXT,
+    -- Phase 10 (migration 006): static EMVCo QRIS string. The POS builds the
+    -- dynamic code (Tag 01 = 12, Tag 54 = cart total) from it on the device.
+    qris_payload TEXT
+        CONSTRAINT chk_tenants_qris_payload CHECK (
+            qris_payload IS NULL
+            OR (char_length(qris_payload) BETWEEN 12 AND 512 AND qris_payload LIKE '000201%')
+        ),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -314,7 +321,8 @@ CREATE TABLE IF NOT EXISTS public.transactions (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
     client_tx_id TEXT UNIQUE,
     event_id UUID NOT NULL REFERENCES public.events (id) ON DELETE CASCADE,
-    participant_id UUID NOT NULL REFERENCES public.event_participants (id) ON DELETE RESTRICT,
+    -- NULL for an unclaimed walk-up sale (Phase 10, migration 006).
+    participant_id UUID REFERENCES public.event_participants (id) ON DELETE RESTRICT,
     tenant_event_id UUID NOT NULL REFERENCES public.tenant_events (id) ON DELETE CASCADE,
     actual_amount_idr BIGINT NOT NULL
         CHECK (actual_amount_idr > 0),
@@ -331,8 +339,26 @@ CREATE TABLE IF NOT EXISTS public.transactions (
     flag_reason TEXT,
     voided_at TIMESTAMPTZ,
     voided_by_user_id UUID REFERENCES public.users (id) ON DELETE SET NULL,
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    -- Walk-up Claim Receipt (Phase 10, migration 006): single-use URL-safe
+    -- token, valid until claim_expires_at; claimed_at is set when a visitor
+    -- binds the sale to their pass.
+    claim_token TEXT,
+    claim_expires_at TIMESTAMPTZ,
+    claimed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_transactions_walkup_claimable
+        CHECK (
+            participant_id IS NOT NULL
+            OR (claim_token IS NOT NULL AND claim_expires_at IS NOT NULL)
+        ),
+    CONSTRAINT chk_transactions_claimed_has_visitor
+        CHECK (claimed_at IS NULL OR participant_id IS NOT NULL)
 );
+
+-- Unique among issued claim tokens only (regular sales carry none).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_transactions_claim_token
+    ON public.transactions (claim_token)
+    WHERE claim_token IS NOT NULL;
 
 CREATE INDEX IF NOT EXISTS idx_transactions_cooldown
     ON public.transactions (event_id, participant_id, tenant_event_id, created_at DESC)

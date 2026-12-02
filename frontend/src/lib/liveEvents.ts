@@ -7,6 +7,8 @@
 export type LiveEventType =
   | 'order.created'
   | 'order.voided'
+  | 'order.claimed'
+  | 'order.claim_revoked'
   | 'bounty.triggered'
   | 'bounty.updated'
   | 'meetup.created'
@@ -23,11 +25,19 @@ export interface LiveEvent {
   tenant_event_ids?: string[];
   message_id?: string;
   message_type?: string;
+  /** order.claimed / order.claim_revoked (Phase 10). */
+  order_id?: string;
+  booth_id?: string;
+  /** Public leaderboard handle of the claimer ("Anonymous" if opted out). */
+  visitor_username?: string;
+  claimed_at?: string;
 }
 
 const KNOWN_TYPES: ReadonlySet<string> = new Set<LiveEventType>([
   'order.created',
   'order.voided',
+  'order.claimed',
+  'order.claim_revoked',
   'bounty.triggered',
   'bounty.updated',
   'meetup.created',
@@ -53,6 +63,8 @@ export function refreshPlanFor(type: LiveEventType): LiveRefreshPlan {
   switch (type) {
     case 'order.created':
     case 'order.voided':
+    case 'order.claimed':
+    case 'order.claim_revoked':
     case 'bounty.triggered':
       return { eventData: true, meetups: false, leaderboard: true };
     case 'bounty.updated':

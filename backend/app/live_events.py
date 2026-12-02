@@ -4,14 +4,20 @@ Mutating endpoints publish small typed notices AFTER their transaction commits:
 
     order.created     {transaction_id, tenant_event_id}
     order.voided      {transaction_id, tenant_event_id}
+    order.claimed     {transaction_id, tenant_event_id, order_id, booth_id,
+                       visitor_username, claimed_at}
+    order.claim_revoked {transaction_id, tenant_event_id, order_id, booth_id}
     bounty.triggered  {transaction_id, tenant_event_id}
     bounty.updated    {tenant_event_ids}
     meetup.created    {message_id, message_type}
     meetup.closed     {message_id}
     meetup.updated    {message_id}
 
-Payloads carry ids only, never amounts or names: every subscriber of an event
-receives them, and clients refetch through the normal privacy-aware endpoints.
+Payloads carry ids only, never amounts: every subscriber of an event receives
+them, and clients refetch through the normal privacy-aware endpoints. The one
+name is order.claimed's visitor_username, which is the public leaderboard
+handle ("Anonymous" for visitors who opted out), so the booth can spot a
+sniped Claim QR at once.
 
 The hub lives in one process. Running several API workers needs a shared
 broker (e.g. PostgreSQL LISTEN/NOTIFY or Redis) behind the same interface.
@@ -47,6 +53,8 @@ LIVE_EVENT_TYPES = frozenset(
     {
         "order.created",
         "order.voided",
+        "order.claimed",
+        "order.claim_revoked",
         "bounty.triggered",
         "bounty.updated",
         "meetup.created",

@@ -15,6 +15,7 @@ import {
   ApiHttpError,
   apiClient,
   isRemoteApiConfigured,
+  DEMO_STORE_KEY,
   loadClientDataset,
   saveClientDataset,
   setLocalSessionUserId,
@@ -202,6 +203,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     },
     [isDemoMode]
   );
+
+  // Demo Mode: another tab changed the local store (e.g. a visitor claimed a
+  // walk-up receipt there), so reload it instead of saving a stale copy over it.
+  useEffect(() => {
+    if (!isDemoMode || typeof window === 'undefined') return undefined;
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === DEMO_STORE_KEY) setDataset(loadClientDataset());
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [isDemoMode]);
 
   // Hydrate events & participant state via REST API client (with automatic local fallback)
   const refreshDataset = useCallback(async () => {

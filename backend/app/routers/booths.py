@@ -9,6 +9,7 @@ from psycopg import Connection, errors as pg_errors
 
 from ..database import get_db
 from ..media import MIGRATION_004_MISSING
+from ..qris import QrisError, clean_qris_payload
 from ..roles import is_organizer
 from ..schemas import (
     BoothAnalyticsResponse,
@@ -32,6 +33,7 @@ from ..tenant_stats import (
     is_booth_number_violation,
     strip_owner_columns,
 )
+from ..walkup import migration_006_missing
 
 # Per-event booth endpoints (keyed by tenant_events.id)
 router = APIRouter(prefix="/api/booths", tags=["booths"])
@@ -139,16 +141,28 @@ def update_booth_profile(
     clean_booth_number = payload.booth_number.strip().upper() if payload.booth_number is not None else None
     now = datetime.now(timezone.utc)
 
+    # qris_payload is only written when sent, so other profile edits keep
+    # working on databases without migration 006.
+    qris_assignment = ""
+    qris_params: tuple[Any, ...] = ()
+    if "qris_payload" in sent:
+        try:
+            qris_params = (clean_qris_payload(payload.qris_payload),)
+        except QrisError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        qris_assignment = "qris_payload = %s,"
+
     try:
         with conn.transaction():
             with conn.cursor() as cur:
                 # Brand-level (global) fields
                 cur.execute(
-                    """
+                    f"""
                     UPDATE public.tenants
                     SET brand_name = COALESCE(%s, brand_name),
                         description = COALESCE(%s, description),
                         default_stamp_image_url = CASE WHEN %s THEN %s ELSE default_stamp_image_url END,
+                        {qris_assignment}
                         updated_at = %s
                     WHERE id = %s
                     RETURNING *
@@ -158,6 +172,7 @@ def update_booth_profile(
                         payload.description.strip() if payload.description is not None else None,
                         "default_stamp_image_url" in sent,
                         (payload.default_stamp_image_url or "").strip() or None,
+                        *qris_params,
                         now,
                         booth["tenant_id"],
                     ),
@@ -183,6 +198,8 @@ def update_booth_profile(
                     ),
                 )
                 updated = attach_total_buyers_one(cur, cur.fetchone())
+    except pg_errors.UndefinedColumn as exc:
+        raise migration_006_missing() from exc
     except pg_errors.UniqueViolation as exc:
         if is_booth_number_violation(exc) and clean_booth_number:
             raise booth_number_taken(clean_booth_number) from exc

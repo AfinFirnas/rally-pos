@@ -91,8 +91,10 @@ export function computeBoothAnalytics(
   const totalSalesIdr = completed.reduce((sum, tx) => sum + tx.actual_amount_idr, 0);
   const totalOrders = completed.length;
 
+  // Unclaimed walk-up sales count as orders but not as (repeat) buyers.
   const ordersPerBuyer = new Map<string, number>();
   for (const tx of completed) {
+    if (tx.participant_id === null) continue;
     ordersPerBuyer.set(tx.participant_id, (ordersPerBuyer.get(tx.participant_id) ?? 0) + 1);
   }
   const totalBuyers = ordersPerBuyer.size;

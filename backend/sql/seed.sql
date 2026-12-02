@@ -332,4 +332,10 @@ INSERT INTO public.event_chat_messages (id, event_id, sender_user_id, sender_use
 INSERT INTO public.event_chat_messages (id, event_id, sender_user_id, sender_username, sender_role, message_type, announcement_text, target_character, target_location, target_activity, interested_user_ids, is_pinned, created_at) VALUES ('90000000-0000-4000-8000-000000000006', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000206', 'YukiTanaka', 'buyer', 'looking_for', NULL, 'Luffy Gear 5', 'Main Stage', 'Merch Trade', ARRAY['20000000-0000-4000-8000-000000000207']::UUID[], FALSE, '2025-05-17T12:05:00.000Z') ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.event_chat_messages (id, event_id, sender_user_id, sender_username, sender_role, message_type, announcement_text, target_character, target_location, target_activity, interested_user_ids, is_pinned, created_at) VALUES ('90000000-0000-4000-8000-000000000007', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000106', 'ShibuyaVinyl', 'merchant', 'looking_for', NULL, 'Bocchi / Kessoku Band', 'Booth C-09 (Shibuya Vinyl & Pins)', 'Hangout', ARRAY['20000000-0000-4000-8000-000000000204', '20000000-0000-4000-8000-000000000212']::UUID[], FALSE, '2025-05-17T12:28:00.000Z') ON CONFLICT (id) DO NOTHING;
 
+-- 12. PHASE 10 DEMO QRIS: synthetic static EMVCo QRIS (valid CRC-16) for
+--     Kitsune Ink Studio (booth A-01), so the POS can show a dynamic Tag-54 code.
+UPDATE public.tenants
+SET qris_payload = '00020101021126620016ID.RALLYPOS.DEMO01189360000000000000010209RPDEMOA010303UMI51440014ID.CO.QRIS.WWW0215ID10250000000010303UMI5204594553033605802ID5918KITSUNE INK STUDIO6007JAKARTA61051011062070703A0163047A2D'
+WHERE id = '31000000-0000-4000-8000-000000000001' AND qris_payload IS NULL;
+
 COMMIT;
