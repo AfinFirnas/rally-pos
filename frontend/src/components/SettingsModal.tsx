@@ -157,7 +157,7 @@ function AppearanceSetting() {
         <p className="text-sm font-semibold text-ink">Sky Theme</p>
       </div>
       <p className="mt-0.5 text-xs text-ink-dim">
-        Pick the sky behind every screen. Cards and prices stay on solid surfaces.
+        Pick the sky behind every screen.
       </p>
       <div className="mt-3 grid grid-cols-2 gap-3" role="radiogroup" aria-label="Sky theme">
         {THEMES.map((t) => {
@@ -182,14 +182,11 @@ function AppearanceSetting() {
               />
               <span className="flex min-w-0 flex-1 flex-col justify-center">
                 <span className="truncate text-xs font-semibold text-ink">{t.label}</span>
-                <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                  <span className="font-mono text-[11px] tabular-nums text-ink-muted">{t.skyTime}</span>
-                  {t.isDefault && (
-                    <span className="rounded border border-line px-1 text-[10px] font-medium leading-4 text-ink-dim">
-                      Default
-                    </span>
-                  )}
-                </span>
+                {t.isDefault && (
+                  <span className="mt-1 self-start rounded border border-line px-1 text-[10px] font-medium leading-4 text-ink-muted">
+                    Default
+                  </span>
+                )}
               </span>
               {active && (
                 <span

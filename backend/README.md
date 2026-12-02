@@ -125,6 +125,14 @@ pg_dump -U postgres -d rallypos -Fc -f rallypos_before_007.dump
 psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\007_phase11_reusable_tenant.sql
 ```
 
+#### Event date, time & location (migration 008)
+
+Adds nullable `events.start_date` / `end_date` (`DATE`; `end_date` only for multi-day events), `event_time` and `venue_location` (free text), shown on `/events` cards and in `/admin`. It is additive and idempotent, and fills sample values for Comifuro Demo, Creators Super Fest 2024 and a locally created `kyuufest` only where the columns are still `NULL`. Events without these fields keep working before it runs; sending them returns `503` until it is applied:
+
+```powershell
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\008_event_schedule_location.sql
+```
+
 > **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
 
 ### 5. Start the Development Server

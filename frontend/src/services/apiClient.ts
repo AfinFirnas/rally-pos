@@ -37,6 +37,11 @@ import {
   getMeetupStatus,
 } from '../lib/meetupTimers';
 import { isAcceptableSquareImageUrl } from '../lib/squareImage';
+import {
+  normalizeEventSchedule,
+  type EventSchedule,
+  type EventScheduleInput,
+} from '../lib/eventSchedule';
 import { isServerSetupMessage, toUserFacingMessage } from '../lib/userFacingError';
 import { SseParser, toLiveEvent, type LiveEvent } from '../lib/liveEvents';
 import {
@@ -136,9 +141,30 @@ export interface EventsBootstrapResponse {
   users: User[];
 }
 
+const SCHEDULE_KEYS = ['start_date', 'end_date', 'event_time', 'venue_location'] as const;
+
+/**
+ * Demo stores saved before migration 008 lack schedule fields: seeded events
+ * get the seed's values (like the migration's backfill), others stay unset.
+ */
+function backfillDemoEventSchedule(event: Event): Event {
+  const seedEvent = DEMO_SEED_DATA.events.find((e) => e.id === event.id);
+  if (!seedEvent) return event;
+  const next = { ...event };
+  for (const key of SCHEDULE_KEYS) {
+    if (next[key] === undefined) next[key] = seedEvent[key] ?? null;
+  }
+  return next;
+}
+
 function normalizeEventMeetupLocations(event: Event): Event {
+  // Servers before migration 008 omit the schedule fields: treat as unset.
+  const schedule = Object.fromEntries(
+    SCHEDULE_KEYS.map((key) => [key, event[key] ?? null])
+  ) as Pick<Event, (typeof SCHEDULE_KEYS)[number]>;
   return {
     ...event,
+    ...schedule,
     meetup_locations: Array.isArray(event.meetup_locations)
       ? event.meetup_locations
       : [...DEFAULT_MEETUP_LOCATIONS],
@@ -528,7 +554,7 @@ export function loadLocalDataset(): DemoSeedDataset {
     const transactions = (parsed.transactions ?? []).map(normalizeTransaction);
     const normalized: DemoSeedDataset = {
       ...parsed,
-      events: parsed.events.map(normalizeEventMeetupLocations),
+      events: parsed.events.map((e) => normalizeEventMeetupLocations(backfillDemoEventSchedule(e))),
       transactions,
       // total_buyers is derived; always recompute it from local transactions.
       tenant_events: withTotalBuyers(parsed.tenant_events, transactions),
@@ -2949,14 +2975,22 @@ export const apiClient = {
       hidden_bounty_bonus_idr?: number;
       venue_zones?: string[];
       meetup_locations?: string[];
-    },
+    } & EventScheduleInput,
     createdByUserId?: string
   ): Promise<{ event: Event }> {
+    let schedule: EventSchedule;
+    try {
+      schedule = normalizeEventSchedule(payload);
+    } catch (err) {
+      // Same 422 the backend returns for a bad date range / overlong text.
+      throw new ApiHttpError(err instanceof Error ? err.message : 'Invalid event schedule.', 422);
+    }
+    const body = { ...payload, ...schedule };
     const response = await requestWithFallback<{ event: Event }>(
       '/api/organizer/events',
       {
         method: 'POST',
-        body: JSON.stringify(payload),
+        body: JSON.stringify(body),
       },
       () =>
         mutateLocalDataset((prev) => {
@@ -2979,6 +3013,7 @@ export const apiClient = {
             meetup_locations:
               payload.meetup_locations ?? [...DEFAULT_MEETUP_LOCATIONS],
             event_date: nowIso,
+            ...schedule,
             started_at: null,
             ended_at: null,
             created_by: createdByUserId ?? getLocalSessionUserId(),

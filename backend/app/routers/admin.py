@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from psycopg import Connection
+from psycopg import Connection, errors as pg_errors
 
 from ..database import get_db
 from ..live_events import commit_and_publish
@@ -29,6 +29,7 @@ from ..schemas import (
     TransactionEnvelope,
     TransactionOut,
     UpdateEventRequest,
+    check_event_date_range,
     UpdateEventStatusRequest,
     UpdateEventStatusResponse,
     EventChatMessageOut,
@@ -42,6 +43,17 @@ from ..tenant_stats import attach_total_buyers, attach_total_buyers_one, attach_
 router = APIRouter(prefix="/api/organizer", tags=["organizer"])
 
 
+SCHEDULE_COLUMNS = ("start_date", "end_date", "event_time", "venue_location")
+MIGRATION_008_MISSING = (
+    "Event date, time and location are not available yet: "
+    "apply sql/migrations/008_event_schedule_location.sql."
+)
+
+
+def _migration_008_missing() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_008_MISSING)
+
+
 @router.post("/events", response_model=EventEnvelope, status_code=status.HTTP_201_CREATED)
 def create_event(
     payload: CreateEventRequest,
@@ -51,36 +63,42 @@ def create_event(
     now = datetime.now(timezone.utc)
     zones = payload.venue_zones or ["Main Stage", "Photo Zone A", "Photo Zone B", "Cosplay Lounge"]
 
-    with conn.transaction():
-        with conn.cursor() as cur:
-            cur.execute(
-                """
-                INSERT INTO public.events (
-                    id, name, description, status, min_stamp_spend_idr,
-                    admin_void_pin, cold_bounty_multiplier, hidden_bounty_bonus_idr,
-                    venue_zones, meetup_locations, event_date, started_at, ended_at, created_by,
-                    created_at, updated_at
-                )
-                VALUES (%s, %s, %s, 'draft', %s, %s, %s, %s, %s, %s, %s, NULL, NULL, %s, %s, %s)
-                RETURNING *
-                """,
-                (
-                    str(uuid.uuid4()),
-                    payload.name.strip(),
-                    payload.description.strip(),
-                    payload.min_stamp_spend_idr,
-                    payload.admin_void_pin.strip(),
-                    payload.cold_bounty_multiplier,
-                    payload.hidden_bounty_bonus_idr,
-                    zones,
-                    payload.meetup_locations,
-                    now,
-                    current_user["id"],
-                    now,
-                    now,
-                ),
-            )
-            event = cur.fetchone()
+    row: dict[str, Any] = {
+        "id": str(uuid.uuid4()),
+        "name": payload.name.strip(),
+        "description": payload.description.strip(),
+        "status": "draft",
+        "min_stamp_spend_idr": payload.min_stamp_spend_idr,
+        "admin_void_pin": payload.admin_void_pin.strip(),
+        "cold_bounty_multiplier": payload.cold_bounty_multiplier,
+        "hidden_bounty_bonus_idr": payload.hidden_bounty_bonus_idr,
+        "venue_zones": zones,
+        "meetup_locations": payload.meetup_locations,
+        "event_date": now,
+        "started_at": None,
+        "ended_at": None,
+        "created_by": current_user["id"],
+        "created_at": now,
+        "updated_at": now,
+    }
+    # Schedule columns are only written when set, so a database without
+    # migration 008 still accepts events created without them.
+    for col in SCHEDULE_COLUMNS:
+        value = getattr(payload, col)
+        if value is not None:
+            row[col] = value
+
+    insert_sql = (
+        f"INSERT INTO public.events ({', '.join(row)}) "
+        f"VALUES ({', '.join(['%s'] * len(row))}) RETURNING *"
+    )
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute(insert_sql, tuple(row.values()))
+                event = cur.fetchone()
+    except pg_errors.UndefinedColumn as exc:
+        raise _migration_008_missing() from exc
 
     return EventEnvelope(event=EventOut.model_validate(event))
 
@@ -93,30 +111,52 @@ def update_event(
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> EventEnvelope:
     now = datetime.now(timezone.utc)
-    with conn.transaction():
-        with conn.cursor() as cur:
-            cur.execute(
-                "SELECT * FROM public.events WHERE id = %s FOR UPDATE",
-                (event_id,),
-            )
-            existing = cur.fetchone()
-            if not existing:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
+    sent = payload.model_fields_set
+    updates: dict[str, Any] = {}
+    if payload.meetup_locations is not None:
+        updates["meetup_locations"] = payload.meetup_locations
+    for col in SCHEDULE_COLUMNS:
+        if col in sent:
+            updates[col] = getattr(payload, col)
 
-            if payload.meetup_locations is None:
-                return EventEnvelope(event=EventOut.model_validate(existing))
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT * FROM public.events WHERE id = %s FOR UPDATE",
+                    (event_id,),
+                )
+                existing = cur.fetchone()
+                if not existing:
+                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
+                if not updates:
+                    return EventEnvelope(event=EventOut.model_validate(existing))
 
-            cur.execute(
-                """
-                UPDATE public.events
-                SET meetup_locations = %s,
-                    updated_at = %s
-                WHERE id = %s
-                RETURNING *
-                """,
-                (payload.meetup_locations, now, event_id),
-            )
-            updated_event = cur.fetchone()
+                if "start_date" in updates or "end_date" in updates:
+                    start = updates.get("start_date", existing.get("start_date"))
+                    end = updates.get("end_date", existing.get("end_date"))
+                    try:
+                        check_event_date_range(start, end)
+                    except ValueError as exc:
+                        raise HTTPException(
+                            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)
+                        ) from exc
+                    if end is not None and end == start:
+                        updates["end_date"] = None
+
+                assignments = ", ".join(f"{col} = %s" for col in updates)
+                cur.execute(
+                    f"""
+                    UPDATE public.events
+                    SET {assignments}, updated_at = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (*updates.values(), now, event_id),
+                )
+                updated_event = cur.fetchone()
+    except pg_errors.UndefinedColumn as exc:
+        raise _migration_008_missing() from exc
 
     return EventEnvelope(event=EventOut.model_validate(updated_event))
 

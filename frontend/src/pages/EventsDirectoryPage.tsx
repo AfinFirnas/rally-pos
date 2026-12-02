@@ -14,6 +14,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { listDemoTickets } from '../lib/demoTickets';
 import { EventCheckInModal } from '../components/EventCheckInModal';
+import { EventScheduleMeta } from '../components/EventScheduleMeta';
 import { JoinBoothModal } from '../components/JoinBoothModal';
 import { findUserBrands } from '../lib/booths';
 import { formatIdr } from '../lib/ledgerEngine';
@@ -125,6 +126,7 @@ export const EventsDirectoryPage: React.FC = () => {
           </div>
 
           <h2 className="mt-2 text-xl font-semibold text-ink">{ev.name}</h2>
+          <EventScheduleMeta event={ev} className="mt-1.5" />
           <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{ev.description}</p>
 
           <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-line bg-recess p-3 text-xs tabular-nums">

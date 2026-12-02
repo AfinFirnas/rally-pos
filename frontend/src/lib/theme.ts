@@ -14,7 +14,6 @@ export interface ThemeMeta {
   id: ThemeId;
   label: string;
   /** Sky time the palette is sampled from (HH:MM). */
-  skyTime: string;
   /** Top-to-bottom gradient stops, used for picker swatches. */
   stops: readonly [string, string, string, string];
   /** Page canvas color, mirrored to <meta name="theme-color">. */
@@ -32,7 +31,6 @@ export const THEMES: readonly ThemeMeta[] = [
   {
     id: 'dawn',
     label: 'Astronomical Dawn',
-    skyTime: '04:58',
     stops: ['#0B1026', '#1B2350', '#3A3F7A', '#6E5A93'],
     canvas: '#0B1026',
     colorScheme: 'dark',
@@ -41,7 +39,6 @@ export const THEMES: readonly ThemeMeta[] = [
   {
     id: 'midnight',
     label: 'Midnight',
-    skyTime: '23:30',
     stops: ['#04060F', '#0A1024', '#14213F', '#22355E'],
     canvas: '#04060F',
     colorScheme: 'dark',
@@ -49,7 +46,6 @@ export const THEMES: readonly ThemeMeta[] = [
   {
     id: 'sunset',
     label: 'Sunset Fire',
-    skyTime: '18:22',
     stops: ['#2B1B4A', '#8A2F5E', '#E8554A', '#FFB45E'],
     canvas: '#160E26',
     colorScheme: 'dark',
@@ -57,7 +53,6 @@ export const THEMES: readonly ThemeMeta[] = [
   {
     id: 'morning',
     label: 'Morning Haze',
-    skyTime: '08:30',
     stops: ['#8FB8E0', '#BFD6EC', '#E8EEF3', '#F7EFE2'],
     canvas: '#F7EFE2',
     colorScheme: 'light',

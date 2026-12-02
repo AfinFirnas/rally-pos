@@ -69,6 +69,11 @@ export interface CreateEventPayload {
   hidden_bounty_bonus_idr?: number;
   venue_zones?: string[];
   meetup_locations: string[];
+  /** Migration 008: ISO dates; end_date only for multi-day events. */
+  start_date?: string;
+  end_date?: string;
+  event_time?: string;
+  venue_location?: string;
 }
 
 /** Phase 11: one-time, account-level Tenant brand (no event / booth / ticket). */

@@ -30,6 +30,7 @@ import {
 } from 'lucide-react';
 import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import { useApp } from '../context/AppContext';
+import { EventScheduleMeta } from '../components/EventScheduleMeta';
 import { formatIdr, parseIdrInput } from '../lib/ledgerEngine';
 import { buildBoothMap, buildEventBooths, isOrganizerOwnedBooth, upsertById } from '../lib/booths';
 import { pickDefaultAdminEventId } from '../lib/adminDefaults';
@@ -95,6 +96,10 @@ export const AdminCommandPage: React.FC = () => {
   const [newEventDesc, setNewEventDesc] = useState('');
   const [newEventMinSpend, setNewEventMinSpend] = useState('20000');
   const [newEventPin, setNewEventPin] = useState('123456');
+  const [newEventStartDate, setNewEventStartDate] = useState('');
+  const [newEventEndDate, setNewEventEndDate] = useState('');
+  const [newEventTime, setNewEventTime] = useState('');
+  const [newEventVenue, setNewEventVenue] = useState('');
   const [newMeetupLocations, setNewMeetupLocations] = useState<string[]>([
     ...DEFAULT_MEETUP_LOCATIONS,
   ]);
@@ -408,6 +413,14 @@ export const AdminCommandPage: React.FC = () => {
       setErrorMsg('Global Void Admin PIN must be at least 4 characters.');
       return;
     }
+    if (newEventEndDate && !newEventStartDate) {
+      setErrorMsg('Add a start date before the end date.');
+      return;
+    }
+    if (newEventStartDate && newEventEndDate && newEventEndDate < newEventStartDate) {
+      setErrorMsg('End date cannot be before the start date.');
+      return;
+    }
 
     setCreatingEvent(true);
     setErrorMsg(null);
@@ -419,11 +432,19 @@ export const AdminCommandPage: React.FC = () => {
         min_stamp_spend_idr: minSpend,
         admin_void_pin: cleanPin,
         meetup_locations: newMeetupLocations,
+        start_date: newEventStartDate || undefined,
+        end_date: newEventEndDate || undefined,
+        event_time: newEventTime.trim() || undefined,
+        venue_location: newEventVenue.trim() || undefined,
       });
       setSelectedEventId(newEvent.id);
       setTicketCtaEventId(newEvent.id);
       setNewEventName('');
       setNewEventDesc('');
+      setNewEventStartDate('');
+      setNewEventEndDate('');
+      setNewEventTime('');
+      setNewEventVenue('');
       setNewMeetupLocations([...DEFAULT_MEETUP_LOCATIONS]);
       setNewMeetupLocationInput('');
       await soundFeedback.playSuccessChime(false);
@@ -1590,9 +1611,82 @@ export const AdminCommandPage: React.FC = () => {
                 rows={2}
                 value={newEventDesc}
                 onChange={(e) => setNewEventDesc(e.target.value)}
-                placeholder="Convention theme, venue & stamp rally rules..."
+                placeholder="Convention theme & stamp rally rules..."
                 className="w-full rounded-xl border border-line-strong bg-recess px-3.5 py-2 text-sm text-ink"
               />
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div>
+                <label
+                  htmlFor="new-event-start-date"
+                  className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-soft"
+                >
+                  Date
+                </label>
+                <input
+                  id="new-event-start-date"
+                  type="date"
+                  value={newEventStartDate}
+                  onChange={(e) => {
+                    setNewEventStartDate(e.target.value);
+                    if (newEventEndDate && e.target.value && newEventEndDate < e.target.value) {
+                      setNewEventEndDate('');
+                    }
+                  }}
+                  className="w-full rounded-xl border border-line-strong bg-recess px-3 py-2 text-xs text-ink"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="new-event-end-date"
+                  className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-soft"
+                >
+                  End Date <span className="font-normal normal-case tracking-normal text-ink-muted">(multi-day)</span>
+                </label>
+                <input
+                  id="new-event-end-date"
+                  type="date"
+                  value={newEventEndDate}
+                  min={newEventStartDate || undefined}
+                  disabled={!newEventStartDate}
+                  onChange={(e) => setNewEventEndDate(e.target.value)}
+                  className="w-full rounded-xl border border-line-strong bg-recess px-3 py-2 text-xs text-ink disabled:opacity-50"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="new-event-time"
+                  className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-soft"
+                >
+                  Time
+                </label>
+                <input
+                  id="new-event-time"
+                  type="text"
+                  maxLength={60}
+                  value={newEventTime}
+                  onChange={(e) => setNewEventTime(e.target.value)}
+                  placeholder="e.g. 10:00 – 18:00 WIB"
+                  className="w-full rounded-xl border border-line-strong bg-recess px-3 py-2 text-xs text-ink"
+                />
+              </div>
+              <div>
+                <label
+                  htmlFor="new-event-venue"
+                  className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-soft"
+                >
+                  Location / Venue
+                </label>
+                <input
+                  id="new-event-venue"
+                  type="text"
+                  maxLength={160}
+                  value={newEventVenue}
+                  onChange={(e) => setNewEventVenue(e.target.value)}
+                  placeholder="e.g. ICE BSD City"
+                  className="w-full rounded-xl border border-line-strong bg-recess px-3 py-2 text-xs text-ink"
+                />
+              </div>
             </div>
             <section className="space-y-2 rounded-xl border border-line bg-recess/60 p-3">
               <h3 className="text-xs font-bold uppercase tracking-wider text-ink">
@@ -1715,6 +1809,7 @@ export const AdminCommandPage: React.FC = () => {
                           {ev.status}
                         </span>
                       </div>
+                      <EventScheduleMeta event={ev} className="mt-1" />
                       <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink-muted">
                         Min Stamp: {formatIdr(ev.min_stamp_spend_idr)} &middot; {ticketCount}{' '}
                         {ticketCount === 1 ? 'ticket' : 'tickets'} &middot; Void PIN:

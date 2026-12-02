@@ -645,10 +645,16 @@ Create a new draft convention event.
   "description": "Live Dual-IDR POS & Stamp Rally event.",
   "min_stamp_spend_idr": 20000,
   "admin_void_pin": "123456",
-  "meetup_locations": ["Main Stage", "West Atrium", "Food Court"]
+  "meetup_locations": ["Main Stage", "West Atrium", "Food Court"],
+  "start_date": "2026-11-14",
+  "end_date": "2026-11-15",
+  "event_time": "10:00 – 18:00 WIB",
+  "venue_location": "ICE BSD City, Hall 5–7"
 }
 ```
 `meetup_locations` is optional (defaults listed under *Shared Model Fields*). When provided it is validated like the PATCH below.
+
+**Schedule & venue (migration 008), all optional:** `start_date` / `end_date` are ISO dates (`YYYY-MM-DD`); `end_date` is only for multi-day events, needs a `start_date` on or before it, and is stored as `null` when equal to it. `event_time` (max 60 chars) and `venue_location` (max 160 chars) are free text, whitespace-collapsed; blank means "not set". Violations return `422`. Every `Event` response carries the four fields (`null` when unset). Sending them before migration 008 is applied returns `503`.
 
 **Response (`201 Created` / `200 OK`):**
 ```json
@@ -658,7 +664,7 @@ Create a new draft convention event.
 ```
 
 ### `PATCH /api/organizer/events/:eventId`
-Partially update an event's configuration. Organizer only. Currently supports `meetup_locations`.
+Partially update an event's configuration. Organizer only. Supports `meetup_locations` and the schedule fields `start_date`, `end_date`, `event_time`, `venue_location` (written only when sent; `null` / `""` clears; the date range is checked against the stored values).
 
 **Request Body:**
 ```json

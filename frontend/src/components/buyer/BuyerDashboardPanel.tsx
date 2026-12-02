@@ -319,7 +319,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
                 className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-line-strong bg-recess/90 px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-accent-400 hover:bg-raised"
               >
                 <ScanLine className="h-3.5 w-3.5 text-brand-highlight" aria-hidden="true" />
-                <span>Scan Receipt QR</span>
+                <span>Scan QR</span>
               </button>
             </div>
           </div>

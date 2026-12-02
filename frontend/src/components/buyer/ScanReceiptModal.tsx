@@ -41,8 +41,8 @@ const ScanReceiptBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     <ModalShell
       isOpen
       onClose={onClose}
-      title="Scan Receipt QR"
-      subtitle="Point your camera at the Claim QR the booth shows after payment."
+      title="Scan Claim Receipt QR"
+      subtitle="Point your camera at the Claim Receipt QR the booth shows after payment."
       icon={<ScanLine className="h-4 w-4" />}
     >
       <QrCameraScanner onDecode={openClaim} className="aspect-square max-h-[48vh] w-full" />

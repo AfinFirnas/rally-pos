@@ -100,6 +100,14 @@ export interface Event {
   venue_zones: string[];
   meetup_locations: string[];
   event_date: string | null;
+  /** Migration 008: first day, ISO "YYYY-MM-DD" (null = not announced). */
+  start_date?: string | null;
+  /** Last day for multi-day conventions; null for single-day events. */
+  end_date?: string | null;
+  /** Free text, e.g. "10:00 – 18:00 WIB". */
+  event_time?: string | null;
+  /** Free text, e.g. "ICE BSD City, Hall 5–7". */
+  venue_location?: string | null;
   started_at: string | null;
   ended_at: string | null;
   created_by: string | null;
