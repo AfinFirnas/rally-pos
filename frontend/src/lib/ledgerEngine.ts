@@ -668,7 +668,8 @@ export function computeLeaderboardStanding(
 
 /**
  * Distinct buyers (participants) with at least one completed sale at a booth
- * (tenant_events.id). Voided transactions are excluded, matching the server.
+ * (tenant_events.id). Voided transactions and unclaimed walk-up sales are
+ * excluded, matching the server's COUNT(DISTINCT participant_id).
  */
 export function countTotalBuyers(
   transactions: readonly Pick<Transaction, 'tenant_event_id' | 'participant_id' | 'status'>[],
@@ -676,7 +677,7 @@ export function countTotalBuyers(
 ): number {
   const buyers = new Set<string>();
   for (const tx of transactions) {
-    if (tx.tenant_event_id === tenantEventId && tx.status === 'completed') {
+    if (tx.tenant_event_id === tenantEventId && tx.status === 'completed' && tx.participant_id !== null) {
       buyers.add(tx.participant_id);
     }
   }
@@ -690,7 +691,7 @@ export function withTotalBuyers<T extends Omit<TenantEvent, 'total_buyers'>>(
 ): (T & { total_buyers: number })[] {
   const buyersByBooth = new Map<string, Set<string>>();
   for (const tx of transactions) {
-    if (tx.status !== 'completed') continue;
+    if (tx.status !== 'completed' || tx.participant_id === null) continue;
     const buyers = buyersByBooth.get(tx.tenant_event_id) ?? new Set<string>();
     buyers.add(tx.participant_id);
     buyersByBooth.set(tx.tenant_event_id, buyers);

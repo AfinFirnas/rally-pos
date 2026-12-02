@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
   CheckCircle2,
@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { type DemoPresetRole, useApp } from '../context/AppContext';
 import { soundFeedback } from '../lib/soundFeedback';
+import { safeRedirectPath } from '../lib/walkUp';
 
 export const AuthPage: React.FC = () => {
   const {
@@ -26,6 +27,9 @@ export const AuthPage: React.FC = () => {
     loginWithDemoAccount,
   } = useApp();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  // Same-app deep link to return to after sign-in (e.g. /claim/<token>).
+  const afterAuthPath = safeRedirectPath(searchParams.get('redirect')) ?? '/events';
 
   const [mode, setMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
@@ -39,7 +43,7 @@ export const AuthPage: React.FC = () => {
   const [submitting, setSubmitting] = useState(false);
 
   if (currentUser) {
-    return <Navigate to="/events" replace />;
+    return <Navigate to={afterAuthPath} replace />;
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -66,7 +70,7 @@ export const AuthPage: React.FC = () => {
       } else {
         await loginWithEmail({ email, password });
       }
-      navigate('/events');
+      navigate(afterAuthPath, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed.');
     } finally {
@@ -80,7 +84,7 @@ export const AuthPage: React.FC = () => {
     try {
       await soundFeedback.unlockAudioContext();
       await loginWithDemoAccount(chosenPreset);
-      navigate('/events');
+      navigate(afterAuthPath, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to launch Interactive Demo Preview.');
     } finally {
@@ -264,6 +268,12 @@ export const AuthPage: React.FC = () => {
                 ? 'Sign in with your email and password to open your Event Hubs.'
                 : 'Your Display Name appears on event leaderboards and the meetup board.'}
             </p>
+
+            {afterAuthPath.startsWith('/claim/') && (
+              <p className="mt-3 rounded-xl bg-accent-soft px-3.5 py-2 text-xs font-semibold text-accent-strong">
+                Sign in or create an account to claim your receipt. You&apos;ll go straight back to it.
+              </p>
+            )}
 
             {error && (
               <div

@@ -127,7 +127,7 @@ export const GlobalProfilePage: React.FC = () => {
     }
 
     const userCompletedTxs = dataset.transactions.filter(
-      (t) => participantIds.has(t.participant_id) && t.status === 'completed'
+      (t) => t.participant_id !== null && participantIds.has(t.participant_id) && t.status === 'completed'
     );
     if (userCompletedTxs.some((t) => t.multiplier_applied > 1.0 || t.hit_hidden_bounty)) {
       earnedBadgeSet.add('Bounty Hunter');

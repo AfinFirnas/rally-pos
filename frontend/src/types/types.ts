@@ -136,6 +136,12 @@ export interface Tenant {
   brand_name: string;
   description: string;
   default_stamp_image_url: string | null;
+  /**
+   * Phase 10: the brand's STATIC EMVCo QRIS string (validated CRC-16). The POS
+   * builds a dynamic code with the cart total from it. Missing / null = only
+   * the device-local QRIS image (if any) is shown.
+   */
+  qris_payload?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -218,7 +224,8 @@ export interface Transaction {
   id: string;
   client_tx_id: string | null;
   event_id: string;
-  participant_id: string;
+  /** null = unclaimed walk-up sale (Phase 10): no visitor until the Claim QR is scanned. */
+  participant_id: string | null;
   tenant_event_id: string;
   actual_amount_idr: number;
   leaderboard_amount_idr: number;
@@ -232,6 +239,14 @@ export interface Transaction {
   items: TransactionItem[];
   voided_at: string | null;
   voided_by_user_id: string | null;
+  /** Walk-up claim window (Phase 10); absent / null for regular sales. */
+  claim_expires_at?: string | null;
+  claimed_at?: string | null;
+  /**
+   * Demo Mode only: the local store keeps the walk-up claim secret here. The
+   * live API never sends it inside a transaction (only in the POS response).
+   */
+  claim_token?: string | null;
   created_at: string;
 }
 

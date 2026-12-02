@@ -521,6 +521,16 @@ const BRAND_ID_BY_OWNER = new Map<string, string>([
   [USER_IDS.MERCHANT_08, BRAND_IDS.RETRO_ARCADE],
 ]);
 
+/**
+ * Synthetic static EMVCo QRIS (valid CRC-16/CCITT-FALSE) for Kitsune Ink
+ * Studio, so Demo Mode booth A-01 shows a dynamic Tag-54 QRIS. Not a real
+ * merchant account. Same value as backend/sql/seed.sql and migration 006.
+ */
+export const DEMO_STATIC_QRIS_PAYLOAD =
+  '00020101021126620016ID.RALLYPOS.DEMO01189360000000000000010209RPDEMOA010303UMI51440014ID.CO.QRIS.WWW0215ID10250000000010303UMI5204594553033605802ID5918KITSUNE INK STUDIO6007JAKARTA61051011062070703A0163047A2D';
+
+const QRIS_PAYLOAD_BY_BRAND = new Map<string, string>([[BRAND_IDS.KITSUNE, DEMO_STATIC_QRIS_PAYLOAD]]);
+
 const BRAND_ID_BY_BOOTH = new Map<string, string>(
   TENANT_BLUEPRINTS.map((tb) => {
     const id = BRAND_ID_BY_OWNER.get(tb.user_id);
@@ -548,6 +558,7 @@ const SEED_TENANTS: Tenant[] = [
       brand_name: latest.booth_name,
       description: latest.description,
       default_stamp_image_url: latest.stamp_image_url || null,
+      qris_payload: QRIS_PAYLOAD_BY_BRAND.get(id) ?? null,
       created_at: booths[0].created_at,
       updated_at: latest.created_at,
     };
@@ -1583,6 +1594,7 @@ for (const tx of SEED_TRANSACTIONS) {
   if (tx.status !== 'completed') continue;
   const minSpend = eventMinSpendMap.get(tx.event_id) ?? 20000;
   if (tx.actual_amount_idr < minSpend) continue;
+  if (tx.participant_id === null) continue; // unclaimed walk-up: no visitor, no stamp
 
   const key = `${tx.participant_id}::${tx.tenant_event_id}`;
   if (seenBoothStamps.has(key)) continue;
@@ -1606,14 +1618,16 @@ const tenantStampCountMap = new Map<string, number>();
 
 for (const tx of SEED_TRANSACTIONS) {
   if (tx.status !== 'completed') continue;
-  participantActualMap.set(
-    tx.participant_id,
-    (participantActualMap.get(tx.participant_id) ?? 0) + tx.actual_amount_idr
-  );
-  participantLeaderboardMap.set(
-    tx.participant_id,
-    (participantLeaderboardMap.get(tx.participant_id) ?? 0) + tx.leaderboard_amount_idr
-  );
+  if (tx.participant_id !== null) {
+    participantActualMap.set(
+      tx.participant_id,
+      (participantActualMap.get(tx.participant_id) ?? 0) + tx.actual_amount_idr
+    );
+    participantLeaderboardMap.set(
+      tx.participant_id,
+      (participantLeaderboardMap.get(tx.participant_id) ?? 0) + tx.leaderboard_amount_idr
+    );
+  }
   tenantSalesMap.set(
     tx.tenant_event_id,
     (tenantSalesMap.get(tx.tenant_event_id) ?? 0) + tx.actual_amount_idr
@@ -2056,7 +2070,10 @@ export function verifySeedIntegrity(dataset: DemoSeedDataset = DEMO_SEED_DATA): 
   }
 
   for (const tx of dataset.transactions) {
-    if (!participantById.has(tx.participant_id)) {
+    if (tx.participant_id === null) {
+      // Walk-up sale: valid only while it carries a claim window.
+      if (!tx.claim_expires_at) issues.push(`Walk-up transaction ${tx.id} has no claim window`);
+    } else if (!participantById.has(tx.participant_id)) {
       issues.push(`Orphan transaction participant_id: ${tx.participant_id}`);
     }
     if (!boothById.has(tx.tenant_event_id)) {
@@ -2067,14 +2084,16 @@ export function verifySeedIntegrity(dataset: DemoSeedDataset = DEMO_SEED_DATA): 
       issues.push(`Transaction ${tx.id} line items total ${itemsTotal} !== ${tx.actual_amount_idr}`);
     }
     if (tx.status === 'completed') {
-      actualByParticipant.set(
-        tx.participant_id,
-        (actualByParticipant.get(tx.participant_id) ?? 0) + tx.actual_amount_idr
-      );
-      lbByParticipant.set(
-        tx.participant_id,
-        (lbByParticipant.get(tx.participant_id) ?? 0) + tx.leaderboard_amount_idr
-      );
+      if (tx.participant_id !== null) {
+        actualByParticipant.set(
+          tx.participant_id,
+          (actualByParticipant.get(tx.participant_id) ?? 0) + tx.actual_amount_idr
+        );
+        lbByParticipant.set(
+          tx.participant_id,
+          (lbByParticipant.get(tx.participant_id) ?? 0) + tx.leaderboard_amount_idr
+        );
+      }
       salesByBooth.set(
         tx.tenant_event_id,
         (salesByBooth.get(tx.tenant_event_id) ?? 0) + tx.actual_amount_idr

@@ -34,6 +34,7 @@ import { formatIdr, parseIdrInput } from '../lib/ledgerEngine';
 import { buildBoothMap, buildEventBooths, isOrganizerOwnedBooth, upsertById } from '../lib/booths';
 import { pickDefaultAdminEventId } from '../lib/adminDefaults';
 import { TransactionItemsList } from '../components/TransactionItemsList';
+import { UNCLAIMED_LABEL, WALK_UP_LABEL } from '../lib/walkUp';
 import { soundFeedback } from '../lib/soundFeedback';
 import { apiClient, LEDGER_DEFAULT_LIMIT, type LedgerEntry } from '../services/apiClient';
 import type {
@@ -226,8 +227,9 @@ export const AdminCommandPage: React.FC = () => {
       .map((tx) => {
         const ev = eventMap.get(tx.event_id);
         const booth = boothMap.get(tx.tenant_event_id);
-        const part = participantMap.get(tx.participant_id);
+        const part = tx.participant_id ? participantMap.get(tx.participant_id) : undefined;
         const buyer = part ? userMap.get(part.user_id) : undefined;
+        const isWalkUp = tx.participant_id === null;
         return {
           tx,
           eventName: ev?.name ?? 'Event',
@@ -236,8 +238,8 @@ export const AdminCommandPage: React.FC = () => {
           itemsLabel: tx.items
             .map((line) => `${line.quantity}x ${line.item_name_snapshot} @ ${line.unit_price_idr}`)
             .join('; '),
-          buyerUsername: buyer?.username ?? 'Visitor',
-          buyerQr: part?.qr_code ?? '-',
+          buyerUsername: isWalkUp ? WALK_UP_LABEL : buyer?.username ?? 'Visitor',
+          buyerQr: isWalkUp ? UNCLAIMED_LABEL : part?.qr_code ?? '-',
         };
       })
       .filter((row) => {
@@ -749,9 +751,11 @@ export const AdminCommandPage: React.FC = () => {
         transactions: prev.transactions.map((item) =>
           item.id === reverseRes.transaction.id ? reverseRes.transaction : item
         ),
-        event_participants: prev.event_participants.map((p) =>
-          p.id === reverseRes.participant.id ? reverseRes.participant : p
-        ),
+        event_participants: reverseRes.participant
+          ? prev.event_participants.map((p) =>
+              p.id === reverseRes.participant!.id ? reverseRes.participant! : p
+            )
+          : prev.event_participants,
         tenant_events: upsertById(prev.tenant_events, reverseRes.tenant_event),
         stamps: reverseRes.reversed_stamp_id
           ? prev.stamps.filter((s) => s.id !== reverseRes.reversed_stamp_id)
@@ -1128,10 +1132,11 @@ export const AdminCommandPage: React.FC = () => {
               <div className="mt-4 space-y-2.5">
                 {flaggedTransactions.map((tx) => {
                   const booth = boothMap.get(tx.tenant_event_id);
-                  const part = liveDataset.event_participants.find(
-                    (p) => p.id === tx.participant_id
-                  );
+                  const part = tx.participant_id
+                    ? liveDataset.event_participants.find((p) => p.id === tx.participant_id)
+                    : undefined;
                   const buyer = part ? userMap.get(part.user_id) : undefined;
+                  const walkUp = tx.participant_id === null;
                   return (
                     <div
                       key={tx.id}
@@ -1140,7 +1145,9 @@ export const AdminCommandPage: React.FC = () => {
                       <div>
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="font-bold text-ink">
-                            {buyer?.username ?? 'Visitor'} ({part?.qr_code ?? '-'})
+                            {walkUp
+                              ? `${WALK_UP_LABEL} (${UNCLAIMED_LABEL})`
+                              : `${buyer?.username ?? 'Visitor'} (${part?.qr_code ?? '-'})`}
                           </span>
                           <span className="text-ink-muted">&rarr;</span>
                           <span className="font-semibold text-brand-highlight">

@@ -30,6 +30,8 @@ import { GlobalProfilePage } from './pages/GlobalProfilePage';
 import { EventsDirectoryPage } from './pages/EventsDirectoryPage';
 import { EventHubPage } from './pages/EventHubPage';
 import { AdminCommandPage } from './pages/AdminCommandPage';
+import { ClaimReceiptPage } from './pages/ClaimReceiptPage';
+import { authPathFor } from './lib/walkUp';
 import { formatIdr } from './lib/ledgerEngine';
 import { isMerchant, isOrganizer } from './lib/roles';
 
@@ -361,6 +363,7 @@ const RequireAuth: React.FC<{
   requireAdmin?: boolean;
 }> = ({ children, requireAdmin = false }) => {
   const { currentUser, isLoading } = useApp();
+  const location = useLocation();
   if (isLoading) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center text-sm text-ink-muted">
@@ -369,7 +372,9 @@ const RequireAuth: React.FC<{
     );
   }
   if (!currentUser) {
-    return <Navigate to="/auth" replace />;
+    // Keep deep links (e.g. /claim/<token>) through login / sign-up.
+    const target = `${location.pathname}${location.search}`;
+    return <Navigate to={target === '/' ? '/auth' : authPathFor(target)} replace />;
   }
   if (requireAdmin && !isOrganizer(currentUser)) {
     return <Navigate to="/events" replace />;
@@ -434,6 +439,14 @@ export const App: React.FC = () => {
               element={
                 <RequireAuth>
                   <LeaderboardShortcutRedirect />
+                </RequireAuth>
+              }
+            />
+            <Route
+              path="/claim/:token"
+              element={
+                <RequireAuth>
+                  <ClaimReceiptPage />
                 </RequireAuth>
               }
             />

@@ -8,8 +8,22 @@ import {
   evaluateVoidReversal,
   formatIdr,
   generateCryptographicQrCode,
+  validateAntiFraudAndCooldown,
   withTotalBuyers,
 } from '../lib/ledgerEngine';
+import { normalizeQrisInput, parseQris } from '../lib/qris';
+import {
+  CLAIM_EXPIRED_MESSAGE,
+  CLAIM_NOT_FOUND_MESSAGE,
+  CLAIM_TAKEN_MESSAGE,
+  CLAIM_TTL_SECONDS,
+  CLAIM_VOIDED_MESSAGE,
+  NOT_WALK_UP_MESSAGE,
+  UNCLAIMED_LABEL,
+  WALK_UP_LABEL,
+  checkInRequiredMessage,
+} from '../lib/walkUp';
+import { publishLiveEvent } from '../lib/liveEventBus';
 import {
   leaderboardAvatar,
   leaderboardHandle,
@@ -84,7 +98,7 @@ export const API_BASE_URL = RAW_API_BASE_URL.trim().replace(/\/+$/, '');
 export const isRemoteApiConfigured = Boolean(API_BASE_URL);
 
 const AUTH_TOKEN_KEY = 'rallypos_auth_token_v1';
-const DEMO_STORE_KEY = 'rallypos_demo_dataset_v1';
+export const DEMO_STORE_KEY = 'rallypos_demo_dataset_v1';
 const DEMO_SESSION_USER_ID_KEY = 'rallypos_demo_session_user_id_v1';
 const TICKET_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
 
@@ -249,6 +263,8 @@ export interface UpdateBoothProfileRequest {
   default_stamp_image_url?: string | null;
   booth_number?: string;
   stamp_image_url?: string | null;
+  /** Brand-level static EMVCo QRIS string; "" / null removes it. */
+  qris_payload?: string | null;
 }
 
 export interface BoothEnvelope {
@@ -260,7 +276,8 @@ export interface PosCheckoutRequest {
   client_tx_id: string;
   event_id: string;
   tenant_event_id: string;
-  buyer_qr_code: string;
+  /** Omitted / null / blank = walk-up sale (response carries a claim_token). */
+  buyer_qr_code?: string | null;
   actual_amount_idr: number;
   /** Keranjang lines; must add up to actual_amount_idr. Empty/null = "Custom Amount". */
   items: CheckoutItemInput[] | null;
@@ -268,11 +285,41 @@ export interface PosCheckoutRequest {
 
 export interface PosCheckoutResponse {
   transaction: Transaction;
-  participant: EventParticipant;
+  /** null for a walk-up sale. */
+  participant: EventParticipant | null;
   tenant_event: TenantEvent;
   unlocked_stamp: Stamp | null;
   hidden_bounty_triggered: boolean;
   hidden_bounty_bonus_idr: number;
+  /** Walk-up sales only: Claim Receipt QR secret and its expiry. */
+  claim_token?: string | null;
+  claim_expires_at?: string | null;
+}
+
+export interface ClaimOrderResponse {
+  transaction: Transaction;
+  participant: EventParticipant;
+  event_id: string;
+  event_name: string;
+  tenant_event_id: string;
+  booth_number: string;
+  brand_name: string;
+  unlocked_stamp: Stamp | null;
+  already_had_stamp: boolean;
+  stamp_min_spend_idr: number;
+  hidden_bounty_triggered: boolean;
+  hidden_bounty_bonus_idr: number;
+  /** false when the same visitor re-opens a receipt they already claimed. */
+  newly_claimed: boolean;
+}
+
+export interface RevokeClaimResponse {
+  transaction: Transaction;
+  tenant_event: TenantEvent;
+  claim_token: string;
+  claim_expires_at: string;
+  participant: EventParticipant | null;
+  reversed_stamp_id: string | null;
 }
 
 export interface PosCheckoutOptions {
@@ -291,6 +338,8 @@ export interface LedgerEntry {
   brand_name: string;
   visitor_username: string;
   visitor_qr: string;
+  /** Unclaimed walk-up sale ("Walk-Up" / "Unclaimed"). */
+  is_walk_up?: boolean;
 }
 
 export type LedgerStatusFilter = 'all' | 'completed' | 'voided' | 'flagged';
@@ -321,7 +370,8 @@ export interface PosReverseRequest {
 
 export interface PosReverseResponse {
   transaction: Transaction;
-  participant: EventParticipant;
+  /** null when an unclaimed walk-up sale is voided. */
+  participant: EventParticipant | null;
   tenant_event: TenantEvent;
   reversed_stamp_id: string | null;
   deduct_actual_idr: number;
@@ -469,7 +519,12 @@ export function saveLocalDataset(dataset: DemoSeedDataset): void {
 /** The Demo Mode store as the UI sees it: users hydrated with their roles. */
 export function toClientDataset(dataset: DemoSeedDataset): ClientDataset {
   const { user_types: _types, user_role_assignments: assignments, ...rest } = dataset;
-  return { ...rest, users: dataset.users.map((u) => toApiUser(u, assignments)) };
+  return {
+    ...rest,
+    // Like the live API, the UI never holds walk-up claim secrets.
+    transactions: dataset.transactions.map((tx) => (tx.claim_token ? withoutClaimToken(tx) : tx)),
+    users: dataset.users.map((u) => toApiUser(u, assignments)),
+  };
 }
 
 export function loadClientDataset(): ClientDataset {
@@ -483,8 +538,15 @@ export function loadClientDataset(): ClientDataset {
  */
 export function saveClientDataset(dataset: ClientDataset): void {
   const stored = loadLocalDataset();
+  // Walk-up claim secrets live only in the store: keep them (the UI copy has none).
+  const storedTokens = new Map(
+    stored.transactions.filter((tx) => tx.claim_token).map((tx) => [tx.id, tx.claim_token])
+  );
   saveLocalDataset({
     ...dataset,
+    transactions: dataset.transactions.map((tx) =>
+      storedTokens.has(tx.id) && !tx.claim_token ? { ...tx, claim_token: storedTokens.get(tx.id) } : tx
+    ),
     users: dataset.users.map(toUserRecord),
     user_types: stored.user_types,
     user_role_assignments: stored.user_role_assignments,
@@ -641,6 +703,44 @@ async function requestWithFallback<T>(
   return (await response.json()) as T;
 }
 
+/** 24 random bytes as URL-safe base64 (32 chars), like secrets.token_urlsafe(24). */
+function createClaimToken(): string {
+  const bytes = new Uint8Array(24);
+  globalThis.crypto.getRandomValues(bytes);
+  let binary = '';
+  for (const b of bytes) binary += String.fromCharCode(b);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function mergeFlagReasons(existing: string | null, extra: string | null): string | null {
+  const parts: string[] = [];
+  for (const text of [existing, extra]) {
+    for (const part of (text ?? '').split('; ')) {
+      const clean = part.trim();
+      if (clean && !parts.includes(clean)) parts.push(clean);
+    }
+  }
+  return parts.length > 0 ? parts.join('; ') : null;
+}
+
+/** Demo Mode live notice: this tab + the other tabs of this browser. */
+function publishDemoLiveEvent(
+  type: LiveEvent['type'],
+  eventId: string,
+  data: Partial<LiveEvent>
+): void {
+  publishLiveEvent(
+    { id: createUuid(), type, event_id: eventId, at: new Date().toISOString(), ...data },
+    { crossTab: true }
+  );
+}
+
+/** The local store keeps claim_token; the UI-facing copy never needs it. */
+function withoutClaimToken(tx: Transaction): Transaction {
+  const { claim_token: _secret, ...rest } = tx;
+  return rest;
+}
+
 function generateTicketCode(role: TicketRoleType, existingSet: Set<string>): string {
   const suffix = role === 'merchant' ? 'SLR' : 'BYR';
   const cryptoApi = globalThis.crypto;
@@ -705,14 +805,18 @@ export function buildLocalLedgerPage(
     if (query.status === 'voided' && tx.status !== 'voided') continue;
     if (query.status === 'flagged' && !tx.is_flagged) continue;
     const booth = boothMap.get(tx.tenant_event_id);
-    const participant = participantsById.get(tx.participant_id);
+    const isWalkUp = tx.participant_id === null;
+    const participant = tx.participant_id ? participantsById.get(tx.participant_id) : undefined;
     const entry: LedgerEntry = {
-      transaction: normalizeTransaction(tx),
+      transaction: normalizeTransaction(withoutClaimToken(tx)),
       event_name: eventsById.get(tx.event_id)?.name ?? 'Event',
       booth_number: booth?.booth_number ?? '-',
       brand_name: booth?.brand_name ?? 'Booth',
-      visitor_username: (participant && usersById.get(participant.user_id)?.username) || 'Visitor',
-      visitor_qr: participant?.qr_code ?? '-',
+      visitor_username: isWalkUp
+        ? WALK_UP_LABEL
+        : (participant && usersById.get(participant.user_id)?.username) || 'Visitor',
+      visitor_qr: isWalkUp ? UNCLAIMED_LABEL : participant?.qr_code ?? '-',
+      is_walk_up: isWalkUp,
     };
     if (
       term &&
@@ -1608,8 +1712,19 @@ export const apiClient = {
             throw new ApiHttpError('You already have another brand with this name.', 409);
           }
 
+          let qrisPayload = brand.qris_payload ?? null;
+          if (payload.qris_payload !== undefined) {
+            const raw = normalizeQrisInput(payload.qris_payload ?? '');
+            if (raw) {
+              const parsed = parseQris(raw);
+              if (!parsed.ok) throw new ApiHttpError(parsed.error, 422);
+            }
+            qrisPayload = raw || null;
+          }
+
           const updatedBrand: Tenant = {
             ...brand,
+            qris_payload: qrisPayload,
             brand_name: brandName ?? brand.brand_name,
             description: payload.description?.trim() ?? brand.description,
             default_stamp_image_url:
@@ -1776,28 +1891,31 @@ export const apiClient = {
         headers,
       },
       () =>
-        mutateLocalDataset((prev) => {
+        mutateLocalDataset<PosCheckoutResponse>((prev) => {
           // Idempotent check for offline-synced client_tx_id
           const existingTx = prev.transactions.find(
             (tx) => tx.client_tx_id && tx.client_tx_id === payload.client_tx_id
           );
           if (existingTx) {
-            const participant = prev.event_participants.find(
-              (p) => p.id === existingTx.participant_id
-            );
+            const participant = existingTx.participant_id
+              ? prev.event_participants.find((p) => p.id === existingTx.participant_id)
+              : null;
             const booth = prev.tenant_events.find((te) => te.id === existingTx.tenant_event_id);
-            if (!participant || !booth) {
+            if (!booth || (existingTx.participant_id && !participant)) {
               throw new Error('Participant or booth record not found.');
             }
+            const unclaimed = !participant && Boolean(existingTx.claim_token);
             return {
               next: prev,
               result: {
-                transaction: existingTx,
-                participant,
+                transaction: withoutClaimToken(existingTx),
+                participant: participant ?? null,
                 tenant_event: booth,
                 unlocked_stamp: null,
                 hidden_bounty_triggered: existingTx.hit_hidden_bounty,
                 hidden_bounty_bonus_idr: existingTx.hidden_bounty_bonus_idr,
+                claim_token: unclaimed ? existingTx.claim_token ?? null : null,
+                claim_expires_at: unclaimed ? existingTx.claim_expires_at ?? null : null,
               },
             };
           }
@@ -1812,7 +1930,83 @@ export const apiClient = {
           if (!booth) throw new Error('Booth not found for this event.');
           const brand = prev.tenants.find((t) => t.id === booth.tenant_id);
 
-          const normalizedQr = payload.buyer_qr_code.trim().toUpperCase();
+          const normalizedQr = (payload.buyer_qr_code ?? '').trim().toUpperCase();
+          if (!normalizedQr) {
+            // Walk-up sale: book it on the booth, credit a visitor when claimed.
+            const priced = priceCheckoutLines(
+              payload.items ?? [],
+              prev.tenant_items,
+              booth.tenant_id,
+              payload.actual_amount_idr
+            );
+            const nowMs = Date.now();
+            const fraud = validateAntiFraudAndCooldown({
+              participantId: '',
+              tenantEventId: booth.id,
+              actualAmountIdr: priced.totalIdr,
+              recentParticipantTransactions: [],
+              recentTenantTransactions: prev.transactions.filter(
+                (tx) => tx.event_id === event.id && tx.tenant_event_id === booth.id
+              ),
+              now: nowMs,
+              options: { cooldownSeconds: 0 },
+            });
+            const nowIso = new Date(nowMs).toISOString();
+            const txId = createUuid();
+            const claimToken = createClaimToken();
+            const claimExpiresAt = new Date(nowMs + CLAIM_TTL_SECONDS * 1000).toISOString();
+            const walkUpTx: Transaction = {
+              id: txId,
+              client_tx_id: payload.client_tx_id,
+              event_id: event.id,
+              participant_id: null,
+              tenant_event_id: booth.id,
+              actual_amount_idr: priced.totalIdr,
+              leaderboard_amount_idr: priced.totalIdr,
+              multiplier_applied: 1,
+              hit_hidden_bounty: false,
+              hidden_bounty_bonus_idr: 0,
+              status: 'completed',
+              is_flagged: fraud.isFlagged,
+              flag_reason: fraud.flagDescription,
+              items: toTransactionItems(txId, priced.lines, nowIso),
+              voided_at: null,
+              voided_by_user_id: null,
+              claim_token: claimToken,
+              claim_expires_at: claimExpiresAt,
+              claimed_at: null,
+              created_at: nowIso,
+            };
+            const nextTransactions = [walkUpTx, ...prev.transactions];
+            const updatedBooth: TenantEvent = {
+              ...booth,
+              event_sales_idr: booth.event_sales_idr + priced.totalIdr,
+              total_buyers: countTotalBuyers(nextTransactions, booth.id),
+              updated_at: nowIso,
+            };
+            return {
+              next: {
+                ...prev,
+                transactions: nextTransactions,
+                tenant_events: upsertById(prev.tenant_events, updatedBooth),
+                users: prev.users.map((u) =>
+                  brand && u.id === brand.owner_user_id
+                    ? { ...u, lifetime_sales_idr: u.lifetime_sales_idr + priced.totalIdr }
+                    : u
+                ),
+              },
+              result: {
+                transaction: withoutClaimToken(walkUpTx),
+                participant: null,
+                tenant_event: updatedBooth,
+                unlocked_stamp: null,
+                hidden_bounty_triggered: false,
+                hidden_bounty_bonus_idr: 0,
+                claim_token: claimToken,
+                claim_expires_at: claimExpiresAt,
+              },
+            };
+          }
           const participant = prev.event_participants.find(
             (p) =>
               p.event_id === payload.event_id &&
@@ -1993,26 +2187,32 @@ export const apiClient = {
             demoVoidPinLimiter.reset(limiterKey);
           }
 
-          const participant = prev.event_participants.find(
-            (p) => p.id === tx.participant_id
-          );
+          // An unclaimed walk-up sale has no visitor: only booth totals move.
+          const participant = tx.participant_id
+            ? prev.event_participants.find((p) => p.id === tx.participant_id) ?? null
+            : null;
           const booth = prev.tenant_events.find((te) => te.id === tx.tenant_event_id);
-          if (!participant || !booth) {
+          if (!booth || (tx.participant_id && !participant)) {
             throw new Error('Participant or booth record not found.');
           }
+          const brand = prev.tenants.find((t) => t.id === booth.tenant_id);
 
-          const participantTxs = prev.transactions.filter(
-            (item) =>
-              item.event_id === tx.event_id &&
-              item.participant_id === tx.participant_id
-          );
-          const boothStamp = prev.stamps.find(
-            (s) =>
-              s.event_id === tx.event_id &&
-              s.participant_id === tx.participant_id &&
-              s.tenant_event_id === tx.tenant_event_id &&
-              s.stamp_type === 'booth'
-          );
+          const participantTxs = participant
+            ? prev.transactions.filter(
+                (item) =>
+                  item.event_id === tx.event_id &&
+                  item.participant_id === tx.participant_id
+              )
+            : [];
+          const boothStamp = participant
+            ? prev.stamps.find(
+                (s) =>
+                  s.event_id === tx.event_id &&
+                  s.participant_id === tx.participant_id &&
+                  s.tenant_event_id === tx.tenant_event_id &&
+                  s.stamp_type === 'booth'
+              )
+            : undefined;
 
           const reversal = evaluateVoidReversal({
             transactionToVoid: tx,
@@ -2034,18 +2234,20 @@ export const apiClient = {
             voided_by_user_id: currentUserId ?? null,
           };
 
-          const updatedParticipant: EventParticipant = {
-            ...participant,
-            actual_spent_idr: Math.max(
-              0,
-              participant.actual_spent_idr - reversal.deductActualIdr
-            ),
-            leaderboard_idr: Math.max(
-              0,
-              participant.leaderboard_idr - reversal.deductLeaderboardIdr
-            ),
-            updated_at: nowIso,
-          };
+          const updatedParticipant: EventParticipant | null = participant
+            ? {
+                ...participant,
+                actual_spent_idr: Math.max(
+                  0,
+                  participant.actual_spent_idr - reversal.deductActualIdr
+                ),
+                leaderboard_idr: Math.max(
+                  0,
+                  participant.leaderboard_idr - reversal.deductLeaderboardIdr
+                ),
+                updated_at: nowIso,
+              }
+            : null;
 
           const nextTransactions = prev.transactions.map((item) =>
             item.id === tx.id ? voidedTx : item
@@ -2068,19 +2270,39 @@ export const apiClient = {
           const next: DemoSeedDataset = {
             ...prev,
             transactions: nextTransactions,
-            event_participants: prev.event_participants.map((p) =>
-              p.id === participant.id ? updatedParticipant : p
-            ),
+            event_participants: updatedParticipant
+              ? prev.event_participants.map((p) =>
+                  p.id === updatedParticipant.id ? updatedParticipant : p
+                )
+              : prev.event_participants,
             tenant_events: upsertById(prev.tenant_events, updatedBooth),
             stamps: reversedStampId
               ? prev.stamps.filter((s) => s.id !== reversedStampId)
               : prev.stamps,
+            users: prev.users.map((u) => {
+              if (participant && u.id === participant.user_id) {
+                return {
+                  ...u,
+                  lifetime_actual_spent_idr: Math.max(
+                    0,
+                    u.lifetime_actual_spent_idr - reversal.deductActualIdr
+                  ),
+                };
+              }
+              if (brand && u.id === brand.owner_user_id) {
+                return {
+                  ...u,
+                  lifetime_sales_idr: Math.max(0, u.lifetime_sales_idr - reversal.deductActualIdr),
+                };
+              }
+              return u;
+            }),
           };
 
           return {
             next,
             result: {
-              transaction: voidedTx,
+              transaction: withoutClaimToken(voidedTx),
               participant: updatedParticipant,
               tenant_event: updatedBooth,
               reversed_stamp_id: reversedStampId,
@@ -2089,6 +2311,307 @@ export const apiClient = {
             },
           };
         })
+    );
+  },
+
+  // --------------------------------------------------------------------------
+  // WALK-UP CLAIM RECEIPTS (Phase 10)
+  // --------------------------------------------------------------------------
+
+  /**
+   * Bind an unclaimed walk-up sale to the signed-in visitor's pass.
+   * 404 unknown · 409 claimed by someone else · 410 expired / voided ·
+   * 428 no pass for the event yet (token not consumed).
+   */
+  async claimOrder(claimToken: string, userId?: string): Promise<ClaimOrderResponse> {
+    return requestWithFallback<ClaimOrderResponse>(
+      '/api/orders/claim',
+      { method: 'POST', body: JSON.stringify({ claim_token: claimToken }) },
+      () => {
+        type ClaimMutation = {
+          response: ClaimOrderResponse;
+          notice: { eventId: string; data: Partial<LiveEvent> } | null;
+        };
+        const result = mutateLocalDataset<ClaimMutation>((prev) => {
+          const me = userId ?? getLocalSessionUserId();
+          if (!me) throw new ApiHttpError('Please sign in to claim this receipt.', 401);
+          const token = claimToken.trim();
+          const tx = token ? prev.transactions.find((t) => t.claim_token === token) : undefined;
+          if (!tx) throw new ApiHttpError(CLAIM_NOT_FOUND_MESSAGE, 404);
+          const event = prev.events.find((e) => e.id === tx.event_id);
+          const booth = prev.tenant_events.find((te) => te.id === tx.tenant_event_id);
+          const brand = booth ? prev.tenants.find((t) => t.id === booth.tenant_id) : undefined;
+          if (!event || !booth) throw new ApiHttpError(CLAIM_NOT_FOUND_MESSAGE, 404);
+          if (tx.status === 'voided') throw new ApiHttpError(CLAIM_VOIDED_MESSAGE, 410);
+
+          const receipt = (
+            claimed: Transaction,
+            participant: EventParticipant,
+            unlocked: Stamp | null,
+            alreadyHad: boolean,
+            newly: boolean
+          ): ClaimOrderResponse => ({
+            transaction: withoutClaimToken(claimed),
+            participant,
+            event_id: event.id,
+            event_name: event.name,
+            tenant_event_id: booth.id,
+            booth_number: booth.booth_number,
+            brand_name: brand?.brand_name ?? 'Booth',
+            unlocked_stamp: unlocked,
+            already_had_stamp: alreadyHad,
+            stamp_min_spend_idr: event.min_stamp_spend_idr,
+            hidden_bounty_triggered: claimed.hit_hidden_bounty,
+            hidden_bounty_bonus_idr: claimed.hidden_bounty_bonus_idr,
+            newly_claimed: newly,
+          });
+
+          if (tx.participant_id) {
+            const owner = prev.event_participants.find((p) => p.id === tx.participant_id);
+            if (owner && owner.user_id === me) {
+              const stamp =
+                prev.stamps.find(
+                  (s) =>
+                    s.participant_id === owner.id &&
+                    s.tenant_event_id === booth.id &&
+                    s.stamp_type === 'booth'
+                ) ?? null;
+              return { next: prev, result: { response: receipt(tx, owner, stamp, false, false), notice: null } };
+            }
+            throw new ApiHttpError(CLAIM_TAKEN_MESSAGE, 409);
+          }
+          if (!tx.claim_expires_at || Date.parse(tx.claim_expires_at) <= Date.now()) {
+            throw new ApiHttpError(CLAIM_EXPIRED_MESSAGE, 410);
+          }
+          const participant = prev.event_participants.find(
+            (p) => p.event_id === event.id && p.user_id === me
+          );
+          if (!participant) throw new ApiHttpError(checkInRequiredMessage(event.name), 428);
+
+          const existingStamp = prev.stamps.some(
+            (s) =>
+              s.event_id === event.id &&
+              s.participant_id === participant.id &&
+              s.tenant_event_id === booth.id &&
+              s.stamp_type === 'booth'
+          );
+          // Credit as of the moment of sale; no cooldown (the sale already happened).
+          const calc = calculateDualIdrCheckout({
+            actualAmountIdr: tx.actual_amount_idr,
+            event,
+            participant,
+            booth,
+            recentParticipantTransactions: prev.transactions.filter(
+              (t) => t.event_id === event.id && t.participant_id === participant.id
+            ),
+            recentTenantTransactions: [],
+            existingBoothStamp: existingStamp,
+            now: Date.parse(tx.created_at),
+            options: { cooldownSeconds: 0 },
+          });
+
+          const nowIso = new Date().toISOString();
+          const claimed: Transaction = {
+            ...tx,
+            participant_id: participant.id,
+            claimed_at: nowIso,
+            leaderboard_amount_idr: calc.leaderboardAmountIdr,
+            multiplier_applied: calc.multiplierApplied,
+            hit_hidden_bounty: calc.hiddenBounty.triggered,
+            hidden_bounty_bonus_idr: calc.hiddenBounty.bonusIdr,
+            is_flagged: tx.is_flagged || calc.cooldown.isFlagged,
+            flag_reason: mergeFlagReasons(tx.flag_reason, calc.cooldown.flagDescription),
+          };
+          const updatedParticipant: EventParticipant = {
+            ...participant,
+            actual_spent_idr: participant.actual_spent_idr + calc.actualAmountIdr,
+            leaderboard_idr: participant.leaderboard_idr + calc.leaderboardAmountIdr,
+            streak_expires_at: calc.newStreakExpiresAt,
+            updated_at: nowIso,
+          };
+          const unlocked: Stamp | null = calc.shouldUnlockBoothStamp
+            ? {
+                id: createUuid(),
+                event_id: event.id,
+                participant_id: participant.id,
+                tenant_event_id: booth.id,
+                stamp_type: 'booth',
+                unlocked_at: nowIso,
+              }
+            : null;
+          const nextTransactions = prev.transactions.map((t) => (t.id === tx.id ? claimed : t));
+          const updatedBooth: TenantEvent = {
+            ...booth,
+            unique_stamps_count: booth.unique_stamps_count + (unlocked ? 1 : 0),
+            total_buyers: countTotalBuyers(nextTransactions, booth.id),
+            updated_at: nowIso,
+          };
+          const meRecord = prev.users.find((u) => u.id === me);
+          return {
+            next: {
+              ...prev,
+              transactions: nextTransactions,
+              event_participants: prev.event_participants.map((p) =>
+                p.id === participant.id ? updatedParticipant : p
+              ),
+              tenant_events: upsertById(prev.tenant_events, updatedBooth),
+              stamps: unlocked ? [...prev.stamps, unlocked] : prev.stamps,
+              users: prev.users.map((u) =>
+                u.id === me
+                  ? { ...u, lifetime_actual_spent_idr: u.lifetime_actual_spent_idr + calc.actualAmountIdr }
+                  : u
+              ),
+            },
+            result: {
+              response: receipt(claimed, updatedParticipant, unlocked, existingStamp, true),
+              notice: {
+                eventId: event.id,
+                data: {
+                  transaction_id: tx.id,
+                  tenant_event_id: booth.id,
+                  order_id: tx.id,
+                  booth_id: booth.id,
+                  visitor_username: leaderboardHandle(meRecord),
+                  claimed_at: nowIso,
+                } as Partial<LiveEvent>,
+              },
+            },
+          };
+        });
+        if (result.notice) publishDemoLiveEvent('order.claimed', result.notice.eventId, result.notice.data);
+        return result.response;
+      }
+    );
+  },
+
+  /**
+   * Booth owner / organizer: undo a (sniped) walk-up claim, reverse the
+   * visitor's credit and booth stamp, and get a fresh 3-minute claim token.
+   * Also re-issues an expired, never-claimed Claim QR.
+   */
+  async revokeOrderClaim(orderId: string, actorUserId?: string): Promise<RevokeClaimResponse> {
+    return requestWithFallback<RevokeClaimResponse>(
+      `/api/orders/${encodeURIComponent(orderId)}/revoke-claim`,
+      { method: 'POST' },
+      () => {
+        const result = mutateLocalDataset<{ eventId: string; response: RevokeClaimResponse }>((prev) => {
+          const tx = prev.transactions.find((t) => t.id === orderId);
+          if (!tx) throw new ApiHttpError('Order not found.', 404);
+          const booth = prev.tenant_events.find((te) => te.id === tx.tenant_event_id);
+          const brand = booth ? prev.tenants.find((t) => t.id === booth.tenant_id) : undefined;
+          const event = prev.events.find((e) => e.id === tx.event_id);
+          if (!booth || !event) throw new ApiHttpError('Order not found.', 404);
+
+          const actorId = actorUserId ?? getLocalSessionUserId();
+          const actor = actorId ? prev.users.find((u) => u.id === actorId) : undefined;
+          const actorIsOrganizer = actor ? isOrganizer(hydrateUser(prev, actor)) : false;
+          if (!actorIsOrganizer && brand?.owner_user_id !== actorId) {
+            throw new ApiHttpError("You do not have permission to manage this booth's orders.", 403);
+          }
+          if (!tx.claim_token) throw new ApiHttpError(NOT_WALK_UP_MESSAGE, 409);
+          if (tx.status === 'voided') throw new ApiHttpError(CLAIM_VOIDED_MESSAGE, 410);
+
+          const nowMs = Date.now();
+          const nowIso = new Date(nowMs).toISOString();
+          let next: DemoSeedDataset = prev;
+          let updatedParticipant: EventParticipant | null = null;
+          let reversedStampId: string | null = null;
+          let uniqueStampsDelta = 0;
+
+          const participant = tx.participant_id
+            ? prev.event_participants.find((p) => p.id === tx.participant_id)
+            : undefined;
+          if (participant) {
+            const boothStamp = prev.stamps.find(
+              (s) =>
+                s.participant_id === participant.id &&
+                s.tenant_event_id === booth.id &&
+                s.stamp_type === 'booth'
+            );
+            const reversal = evaluateVoidReversal({
+              transactionToVoid: tx,
+              eventMinStampSpendIdr: event.min_stamp_spend_idr,
+              participantRemainingTransactions: prev.transactions.filter(
+                (t) => t.event_id === event.id && t.participant_id === participant.id
+              ),
+              participantHasBoothStamp: Boolean(boothStamp),
+            });
+            if (reversal.shouldReverseBoothStamp && boothStamp) {
+              reversedStampId = boothStamp.id;
+              uniqueStampsDelta = -1;
+            }
+            updatedParticipant = {
+              ...participant,
+              actual_spent_idr: Math.max(0, participant.actual_spent_idr - reversal.deductActualIdr),
+              leaderboard_idr: Math.max(0, participant.leaderboard_idr - reversal.deductLeaderboardIdr),
+              updated_at: nowIso,
+            };
+            const changed = updatedParticipant;
+            next = {
+              ...next,
+              event_participants: next.event_participants.map((p) => (p.id === changed.id ? changed : p)),
+              stamps: reversedStampId ? next.stamps.filter((s) => s.id !== reversedStampId) : next.stamps,
+              users: next.users.map((u) =>
+                u.id === participant.user_id
+                  ? {
+                      ...u,
+                      lifetime_actual_spent_idr: Math.max(
+                        0,
+                        u.lifetime_actual_spent_idr - reversal.deductActualIdr
+                      ),
+                    }
+                  : u
+              ),
+            };
+          }
+
+          const claimToken = createClaimToken();
+          const reissued: Transaction = {
+            ...tx,
+            participant_id: null,
+            claimed_at: null,
+            claim_token: claimToken,
+            claim_expires_at: new Date(nowMs + CLAIM_TTL_SECONDS * 1000).toISOString(),
+            leaderboard_amount_idr: tx.actual_amount_idr,
+            multiplier_applied: 1,
+            hit_hidden_bounty: false,
+            hidden_bounty_bonus_idr: 0,
+          };
+          const nextTransactions = next.transactions.map((t) => (t.id === tx.id ? reissued : t));
+          const updatedBooth: TenantEvent = {
+            ...booth,
+            unique_stamps_count: Math.max(0, booth.unique_stamps_count + uniqueStampsDelta),
+            total_buyers: countTotalBuyers(nextTransactions, booth.id),
+            updated_at: nowIso,
+          };
+          next = {
+            ...next,
+            transactions: nextTransactions,
+            tenant_events: upsertById(next.tenant_events, updatedBooth),
+          };
+          return {
+            next,
+            result: {
+              eventId: event.id,
+              response: {
+                transaction: withoutClaimToken(reissued),
+                tenant_event: updatedBooth,
+                claim_token: claimToken,
+                claim_expires_at: reissued.claim_expires_at as string,
+                participant: updatedParticipant,
+                reversed_stamp_id: reversedStampId,
+              },
+            },
+          };
+        });
+        publishDemoLiveEvent('order.claim_revoked', result.eventId, {
+          transaction_id: orderId,
+          tenant_event_id: result.response.tenant_event.id,
+          order_id: orderId,
+          booth_id: result.response.tenant_event.id,
+        });
+        return result.response;
+      }
     );
   },
 

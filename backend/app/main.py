@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse
 
 from .config import settings
 from .database import check_database_health, close_pool, init_pool
-from .routers import admin, auth, booths, events, leaderboard, live, meetups, pos
+from .routers import admin, auth, booths, events, leaderboard, live, meetups, orders, pos
 
 
 @asynccontextmanager
@@ -83,6 +83,7 @@ app.include_router(live.router)
 app.include_router(events.router)
 app.include_router(leaderboard.router)
 app.include_router(pos.router)
+app.include_router(orders.router)
 app.include_router(booths.router)
 app.include_router(booths.tenants_router)
 app.include_router(meetups.router)

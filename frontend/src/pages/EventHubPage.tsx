@@ -33,6 +33,7 @@ import { isOrganizer } from '../lib/roles';
 import { countActiveMeetups } from '../lib/meetupTimers';
 import { useNow } from '../lib/useNow';
 import { useEventLiveStream } from '../lib/useEventLiveStream';
+import { publishLiveEvent } from '../lib/liveEventBus';
 import {
   EMPTY_REFRESH_PLAN,
   mergeRefreshPlans,
@@ -142,7 +143,11 @@ export const EventHubPage: React.FC = () => {
   );
 
   useEventLiveStream(eventId, Boolean(currentUser) && !isDemoMode, {
-    onEvent: (notice) => scheduleLiveRefresh(refreshPlanFor(notice.type)),
+    onEvent: (notice) => {
+      // Fan out to in-page listeners (e.g. the POS Claim Receipt modal).
+      publishLiveEvent(notice);
+      scheduleLiveRefresh(refreshPlanFor(notice.type));
+    },
     onResync: () => scheduleLiveRefresh({ eventData: true, meetups: true, leaderboard: true }),
   });
 

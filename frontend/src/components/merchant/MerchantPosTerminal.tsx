@@ -24,6 +24,7 @@ import {
   ShieldAlert,
   ShoppingCart,
   Smartphone,
+  UserCheck,
   X,
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
@@ -64,6 +65,10 @@ import { voidErrorForDisplay } from '../../lib/voidPinGuard';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { readPreference, usePosPreference } from '../../lib/posPreferences';
 import { apiClient } from '../../services/apiClient';
+import { subscribeLiveEvents } from '../../lib/liveEventBus';
+import { UNCLAIMED_LABEL, WALK_UP_LABEL } from '../../lib/walkUp';
+import { QrisPaymentPanel } from './QrisPaymentPanel';
+import { ClaimReceiptModal, type WalkUpClaimState } from './ClaimReceiptModal';
 import type {
   CheckoutItemInput,
   ClientDataset,
@@ -81,6 +86,9 @@ interface MerchantPosTerminalProps {
   dataset: ClientDataset;
   onDatasetChange: (updater: (prev: ClientDataset) => ClientDataset) => void;
 }
+
+/** Idempotency fingerprint "participant" for a sale with no visitor. */
+const WALK_UP_FINGERPRINT_ID = 'walk-up';
 
 type WorkspaceTab = 'catalog' | 'keypad';
 
@@ -243,6 +251,23 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     () => (confirmStep === 'qris' ? loadQrisImage(booth.tenant_id) : null),
     [confirmStep, booth.tenant_id]
   );
+  const brandQrisPayload = useMemo(
+    () => dataset.tenants.find((t) => t.id === booth.tenant_id)?.qris_payload ?? null,
+    [dataset.tenants, booth.tenant_id]
+  );
+
+  // Walk-up Claim Receipt QR (modal) + "Claimed by" toast when it was closed.
+  const [walkUpClaim, setWalkUpClaim] = useState<WalkUpClaimState | null>(null);
+  const [claimModalOpen, setClaimModalOpen] = useState(false);
+  const [claimBusy, setClaimBusy] = useState(false);
+  const [claimError, setClaimError] = useState<string | null>(null);
+  const [claimToast, setClaimToast] = useState<{ transactionId: string; username: string } | null>(
+    null
+  );
+  const claimModalOpenRef = useRef(false);
+  claimModalOpenRef.current = claimModalOpen;
+  const walkUpClaimRef = useRef<WalkUpClaimState | null>(null);
+  walkUpClaimRef.current = walkUpClaim;
 
   const terminalRef = useRef<HTMLDivElement>(null);
   const terminalHeight = useViewportFillHeight(terminalRef, MIN_TERMINAL_HEIGHT_PX);
@@ -356,8 +381,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     [selectedBuyerGuardrail]
   );
 
+  const isWalkUp = !selectedParticipant;
   const canCharge =
-    Boolean(selectedParticipant) &&
     cartTotal > 0 &&
     !checkoutBusy &&
     !isCashShort &&
@@ -571,10 +596,213 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     };
   }, [stopCameraScanner]);
 
+  /**
+   * Walk-up sale: no visitor selected. The server prices it and issues a
+   * single-use Claim Receipt token (3 min); the stamp and Dual-IDR credit wait
+   * for a visitor to claim it. Online only: an offline sale can't get a token.
+   */
+  const handleWalkUpCheckout = useCallback(async () => {
+    if (cartTotal <= 0 || checkoutBusy) return;
+    const checkoutItems = toCheckoutItems(cart);
+    const chargeIdr = cartTotalIdr(checkoutItems);
+    const tenderNote =
+      tenderMethod === 'cash'
+        ? cashSelection.kind === 'exact'
+          ? ' • Cash (uang pas)'
+          : ` • Cash ${formatIdr(cashTenderedIdr)}, kembalian ${formatIdr(cashChange.changeIdr)}`
+        : ' • QRIS';
+
+    const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+    if (!isOnline) {
+      await soundFeedback.playErrorTone();
+      triggerBorderFlash('crimson');
+      setLastReceiptBanner({
+        type: 'error',
+        title: 'Walk-up sales need a connection',
+        detail:
+          'A Claim QR can only be issued online. Select the visitor to queue this sale offline, or retry when Wi-Fi returns.',
+      });
+      return;
+    }
+
+    setCheckoutBusy(true);
+    setLookupError(null);
+    await soundFeedback.unlockAudioContext();
+    try {
+      const attempt = resolveCheckoutAttempt(
+        pendingCheckoutRef.current,
+        {
+          eventId: event.id,
+          tenantEventId: booth.id,
+          participantId: WALK_UP_FINGERPRINT_ID,
+          items: checkoutItems,
+        },
+        generateClientTxId
+      );
+      pendingCheckoutRef.current = attempt;
+
+      const res = await apiClient.processPosCheckout(
+        {
+          client_tx_id: attempt.clientTxId,
+          event_id: event.id,
+          tenant_event_id: booth.id,
+          buyer_qr_code: null,
+          actual_amount_idr: chargeIdr,
+          items: checkoutItems,
+        },
+        { idempotencyKey: attempt.idempotencyKey }
+      );
+
+      onDatasetChange((prev) => {
+        const isReplay = prev.transactions.some((tx) => tx.id === res.transaction.id);
+        return {
+          ...prev,
+          transactions: [
+            res.transaction,
+            ...prev.transactions.filter((tx) => tx.id !== res.transaction.id),
+          ],
+          tenant_events: upsertById(prev.tenant_events, res.tenant_event),
+          users: isReplay
+            ? prev.users
+            : prev.users.map((u) =>
+                u.id === booth.owner_user_id
+                  ? {
+                      ...u,
+                      lifetime_sales_idr: u.lifetime_sales_idr + res.transaction.actual_amount_idr,
+                    }
+                  : u
+              ),
+        };
+      });
+
+      await soundFeedback.playSuccessChime();
+      triggerBorderFlash('emerald');
+      if (res.claim_token && res.claim_expires_at) {
+        setWalkUpClaim({
+          transactionId: res.transaction.id,
+          token: res.claim_token,
+          expiresAt: res.claim_expires_at,
+          amountIdr: res.transaction.actual_amount_idr,
+          claimedBy: null,
+        });
+        setClaimError(null);
+        setClaimToast(null);
+        setClaimModalOpen(true);
+      }
+      setLastReceiptBanner({
+        type: 'success',
+        title: `Walk-Up Sale: ${formatIdr(res.transaction.actual_amount_idr)}`,
+        detail: `${res.claim_token ? 'Claim QR ready for the buyer' : 'Already claimed'}${tenderNote}`,
+      });
+      pendingCheckoutRef.current = null;
+      setCart([]);
+      setKeypadDraftIdr(0);
+      setTenderMethod(readPreference('defaultPaymentMethod'));
+      setCashSelection({ kind: 'exact' });
+    } catch (err) {
+      await soundFeedback.playErrorTone();
+      triggerBorderFlash('crimson');
+      setLastReceiptBanner({
+        type: 'error',
+        title: 'Checkout Rejected',
+        detail: err instanceof Error ? err.message : 'Unable to process transaction.',
+      });
+    } finally {
+      setCheckoutBusy(false);
+    }
+  }, [
+    cart,
+    cartTotal,
+    checkoutBusy,
+    tenderMethod,
+    cashSelection.kind,
+    cashChange,
+    cashTenderedIdr,
+    event.id,
+    booth.id,
+    booth.owner_user_id,
+    triggerBorderFlash,
+    onDatasetChange,
+  ]);
+
+  /**
+   * Undo a claim (wrong person scanned) or re-issue an expired QR: the order
+   * becomes an unclaimed walk-up again with a fresh 3-minute token.
+   */
+  const handleRevokeClaim = useCallback(
+    async (transactionId: string) => {
+      setClaimBusy(true);
+      setClaimError(null);
+      try {
+        const res = await apiClient.revokeOrderClaim(transactionId, currentUser?.id);
+        const revokedParticipant = res.participant;
+        onDatasetChange((prev) => ({
+          ...prev,
+          transactions: prev.transactions.map((tx) =>
+            tx.id === res.transaction.id ? res.transaction : tx
+          ),
+          event_participants: revokedParticipant
+            ? prev.event_participants.map((p) =>
+                p.id === revokedParticipant.id ? revokedParticipant : p
+              )
+            : prev.event_participants,
+          tenant_events: upsertById(prev.tenant_events, res.tenant_event),
+          stamps: res.reversed_stamp_id
+            ? prev.stamps.filter((s) => s.id !== res.reversed_stamp_id)
+            : prev.stamps,
+        }));
+        setWalkUpClaim({
+          transactionId: res.transaction.id,
+          token: res.claim_token,
+          expiresAt: res.claim_expires_at,
+          amountIdr: res.transaction.actual_amount_idr,
+          claimedBy: null,
+        });
+        setClaimToast(null);
+        setClaimModalOpen(true);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Could not revoke the claim.';
+        if (claimModalOpenRef.current) {
+          setClaimError(message);
+        } else {
+          setLastReceiptBanner({ type: 'error', title: 'Revoke Failed', detail: message });
+        }
+      } finally {
+        setClaimBusy(false);
+      }
+    },
+    [currentUser?.id, onDatasetChange]
+  );
+
+  // Live "Claimed by @username" for this booth's walk-up receipts.
+  useEffect(
+    () =>
+      subscribeLiveEvents((notice) => {
+        if (notice.type !== 'order.claimed') return;
+        const boothId = notice.booth_id ?? notice.tenant_event_id;
+        if (boothId !== booth.id) return;
+        const orderId = notice.order_id ?? notice.transaction_id;
+        if (!orderId) return;
+        const username = notice.visitor_username || 'a visitor';
+        const current = walkUpClaimRef.current;
+        if (current && current.transactionId === orderId) {
+          setWalkUpClaim({ ...current, claimedBy: username });
+          if (claimModalOpenRef.current) return;
+        }
+        setClaimToast({ transactionId: orderId, username });
+        void soundFeedback.playTapTick();
+      }),
+    [booth.id]
+  );
+
   // Complete Dual-IDR Checkout (Online RPC / Demo Engine + IndexedDB Offline Queue)
   const handleCompleteCheckout = useCallback(async () => {
     setConfirmStep(null);
-    if (!selectedParticipant || cartTotal <= 0 || checkoutBusy) return;
+    if (cartTotal <= 0 || checkoutBusy) return;
+    if (!selectedParticipant) {
+      await handleWalkUpCheckout();
+      return;
+    }
 
     // The receipt is exactly the cart: line subtotals always equal the charge.
     const checkoutItems = toCheckoutItems(cart);
@@ -690,7 +918,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           ...prev.transactions.filter((tx) => tx.id !== checkoutRes.transaction.id),
         ],
         event_participants: prev.event_participants.map((p) =>
-          p.id === checkoutRes.participant.id ? checkoutRes.participant : p
+          checkoutRes.participant && p.id === checkoutRes.participant.id ? checkoutRes.participant : p
         ),
         tenant_events: upsertById(prev.tenant_events, checkoutRes.tenant_event),
         stamps: checkoutRes.unlocked_stamp
@@ -855,6 +1083,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     }
   }, [
     selectedParticipant,
+    handleWalkUpCheckout,
     cart,
     cartTotal,
     checkoutBusy,
@@ -905,7 +1134,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         }
         return;
       }
-      if (voidTargetTx || hiddenBountyAlert) return;
+      if (voidTargetTx || hiddenBountyAlert || claimModalOpen) return;
 
       if (SHOW_POS_KEYPAD && /^[0-9]$/.test(e.key)) {
         e.preventDefault();
@@ -940,6 +1169,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     canCharge,
     voidTargetTx,
     hiddenBountyAlert,
+    claimModalOpen,
     confirmStep,
   ]);
 
@@ -965,7 +1195,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           tx.id === reverseRes.transaction.id ? reverseRes.transaction : tx
         ),
         event_participants: prev.event_participants.map((p) =>
-          p.id === reverseRes.participant.id ? reverseRes.participant : p
+          reverseRes.participant && p.id === reverseRes.participant.id ? reverseRes.participant : p
         ),
         tenant_events: upsertById(prev.tenant_events, reverseRes.tenant_event),
         stamps: reverseRes.reversed_stamp_id
@@ -1035,6 +1265,41 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             onClick={() => setLastReceiptBanner(null)}
             className="rounded p-1 text-ink-muted hover:bg-raised hover:text-ink"
             aria-label="Dismiss notification"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+      )}
+
+      {/* "Claimed by" toast (Claim QR modal was closed) with a Revoke action */}
+      {claimToast && (
+        <div
+          role="status"
+          className={`fixed right-4 z-40 flex w-[min(24rem,calc(100vw-2rem))] items-start justify-between gap-3 rounded-xl border border-money/40 bg-overlay/95 px-4 py-3 text-xs text-ink shadow-2xl backdrop-blur ${
+            lastReceiptBanner ? 'top-44' : 'top-20'
+          }`}
+        >
+          <div className="min-w-0">
+            <p className="inline-flex items-center gap-1.5 text-sm font-semibold text-money">
+              <UserCheck className="h-4 w-4" aria-hidden="true" />
+              Claimed by @{claimToast.username}
+            </p>
+            <p className="text-ink-muted">Walk-up receipt bound to their pass.</p>
+            <button
+              type="button"
+              disabled={claimBusy}
+              onClick={() => void handleRevokeClaim(claimToast.transactionId)}
+              className="mt-1.5 inline-flex items-center gap-1 rounded-md border border-line-strong px-2 py-1 text-[11px] font-semibold text-ink hover:bg-raised"
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              {claimBusy ? 'Revoking…' : 'Revoke'}
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={() => setClaimToast(null)}
+            className="rounded p-1 text-ink-muted hover:bg-raised hover:text-ink"
+            aria-label="Dismiss claim notification"
           >
             <X className="h-4 w-4" />
           </button>
@@ -1298,8 +1563,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                       setManualQuery(e.target.value);
                       setLookupError(null);
                     }}
-                    aria-label="Find visitor"
-                    placeholder="Visitor: username or EV-XXXXXX..."
+                    aria-label="Find visitor (optional)"
+                    placeholder="Visitor (optional): username or EV-XXXXXX..."
                     className="tm-input min-h-[40px] w-full bg-recess py-2 pl-9 pr-3 text-xs sm:min-h-0"
                   />
                   {/* Results overlay the cart instead of pushing it down */}
@@ -1372,6 +1637,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               </div>
             </div>
 
+            {isWalkUp && !manualQuery.trim() && !scannerActive && (
+              <p className="mt-1 flex items-center gap-1 text-[11px] text-ink-muted">
+                <QrCode className="h-3 w-3" aria-hidden="true" />
+                Walk-up sale · Claim QR shown after payment
+              </p>
+            )}
             {lookupError && <p className="mt-1 text-xs font-medium text-danger">{lookupError}</p>}
             {cameraError && (
               <div className="mt-2 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-ink">
@@ -1610,13 +1881,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           >
             {checkoutBusy
               ? 'Processing...'
-              : !selectedParticipant
-                ? 'Scan or Select Visitor to Charge'
-                : cartTotal === 0
-                  ? 'Add Items to Charge'
-                  : isCashShort
-                    ? 'Cash received is short'
-                    : `Charge ${formatIdr(cartTotal)} • ${tenderMethod === 'cash' ? 'Cash' : 'QRIS'}`}
+              : cartTotal === 0
+                ? 'Add Items to Charge'
+                : isCashShort
+                  ? 'Cash received is short'
+                  : `${
+                      selectedParticipant ? `Charge @${selectedParticipantUsername}` : 'Charge Walk-Up'
+                    } · ${formatIdr(cartTotal)} • ${tenderMethod === 'cash' ? 'Cash' : 'QRIS'}`}
           </button>
         </section>
       </div>
@@ -1641,11 +1912,21 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             </p>
           ) : (
             boothTransactions.slice(0, 20).map((tx) => {
-              const part = eventParticipants.find((p) => p.id === tx.participant_id);
+              const part = tx.participant_id
+                ? eventParticipants.find((p) => p.id === tx.participant_id)
+                : undefined;
+              const isUnclaimedWalkUp = tx.participant_id === null;
+              const isClaimedWalkUp = Boolean(tx.claimed_at) && !isUnclaimedWalkUp;
               const buyerLabel = part
                 ? userNameMap.get(part.user_id) ?? part.qr_code
-                : 'Visitor';
+                : isUnclaimedWalkUp
+                  ? WALK_UP_LABEL
+                  : 'Visitor';
               const isVoided = tx.status === 'voided';
+              const canReopenClaimQr =
+                isUnclaimedWalkUp &&
+                walkUpClaim?.transactionId === tx.id &&
+                Date.parse(walkUpClaim.expiresAt) > nowMs;
 
               // Below sm the card is a 2x2 grid (the wrappers use `contents`):
               //   identity · total  /  items + time · Void.
@@ -1674,6 +1955,16 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                       {part && (
                         <span className="max-w-full truncate rounded border border-line bg-raised px-1 font-mono text-[10px] text-ink-dim sm:border-0 sm:bg-transparent sm:px-0">
                           {part.qr_code}
+                        </span>
+                      )}
+                      {isUnclaimedWalkUp && (
+                        <span className="rounded border border-line bg-raised px-1.5 py-0.5 text-[10px] font-semibold text-ink-muted">
+                          {UNCLAIMED_LABEL}
+                        </span>
+                      )}
+                      {isClaimedWalkUp && (
+                        <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-strong">
+                          Walk-Up · Claimed
                         </span>
                       )}
                       {tx.multiplier_applied > 1 && !isVoided && (
@@ -1726,6 +2017,33 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                       {formatIdr(tx.actual_amount_idr)}
                     </span>
 
+                    {!isVoided && (isUnclaimedWalkUp || isClaimedWalkUp) && (
+                      <button
+                        type="button"
+                        disabled={claimBusy}
+                        onClick={() => {
+                          if (canReopenClaimQr) {
+                            setClaimError(null);
+                            setClaimModalOpen(true);
+                          } else {
+                            void handleRevokeClaim(tx.id);
+                          }
+                        }}
+                        className="col-start-1 row-start-3 inline-flex items-center gap-1 justify-self-start rounded-lg border border-line-strong bg-transparent px-2 py-1 text-[11px] font-semibold text-ink-muted transition hover:bg-raised hover:text-ink disabled:opacity-60 sm:justify-self-auto"
+                      >
+                        {isUnclaimedWalkUp ? (
+                          <>
+                            <QrCode className="h-3 w-3" />
+                            {canReopenClaimQr ? 'Show Claim QR' : 'Re-issue QR'}
+                          </>
+                        ) : (
+                          <>
+                            <RotateCcw className="h-3 w-3" />
+                            Revoke claim
+                          </>
+                        )}
+                      </button>
+                    )}
                     {!isVoided && (
                       <button
                         type="button"
@@ -1776,7 +2094,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       )}
 
       {/* Charge confirmation: "Awaiting QRIS Payment" or cash high-value check */}
-      {confirmStep && selectedParticipant && (
+      {confirmStep && (
         <div
           className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
           role="dialog"
@@ -1808,13 +2126,16 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             <p className="mt-1.5 text-xs text-ink-muted">
               {confirmStep === 'qris' ? (
                 <>
-                  Ask <strong>{selectedParticipantUsername}</strong> to scan and pay the exact
-                  amount. Confirm only after the payment shows as received.
+                  Ask{' '}
+                  <strong>{selectedParticipant ? selectedParticipantUsername : 'the walk-up buyer'}</strong>{' '}
+                  to scan and pay. Confirm only after the payment shows as received.
+                  {isWalkUp && ' Their Claim QR appears next.'}
                 </>
               ) : (
                 <>
                   This sale is at or above {formatIdr(HIGH_VALUE_CONFIRM_IDR)}. Check the cart with{' '}
-                  <strong>{selectedParticipantUsername}</strong> before charging.
+                  <strong>{selectedParticipant ? selectedParticipantUsername : 'the walk-up buyer'}</strong>{' '}
+                  before charging.
                 </>
               )}
             </p>
@@ -1823,18 +2144,14 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               {formatIdr(cartTotal)}
             </p>
 
-            {confirmStep === 'qris' &&
-              (qrisImageUrl ? (
-                <img
-                  src={qrisImageUrl}
-                  alt={`${booth.brand_name} QRIS code`}
-                  className="mx-auto mt-3 max-h-56 rounded-xl bg-white p-2"
-                />
-              ) : (
-                <p className="mt-2 rounded-lg border border-warning-500/30 bg-warning-500/10 px-2.5 py-1.5 text-center text-xs font-medium text-warning-200">
-                  Show your QRIS standee. Add a QRIS image in Booth Setup to display it here.
-                </p>
-              ))}
+            {confirmStep === 'qris' && (
+              <QrisPaymentPanel
+                staticPayload={brandQrisPayload}
+                imageUrl={qrisImageUrl}
+                amountIdr={cartTotal}
+                brandName={booth.brand_name}
+              />
+            )}
 
             <ul className="mt-3 max-h-36 space-y-0.5 overflow-y-auto rounded-xl border border-line bg-recess p-2.5 text-[11px] text-ink-muted">
               {cart.map((line) => (
@@ -1900,6 +2217,20 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           </div>
         </div>
       )}
+
+      <ClaimReceiptModal
+        claim={walkUpClaim}
+        isOpen={claimModalOpen}
+        busy={claimBusy}
+        error={claimError}
+        onDone={() => {
+          setClaimModalOpen(false);
+          setClaimError(null);
+        }}
+        onRevoke={() => {
+          if (walkUpClaim) void handleRevokeClaim(walkUpClaim.transactionId);
+        }}
+      />
 
       {/* Hourly Hidden Bounty Celebratory Alert Modal */}
       {hiddenBountyAlert && (
