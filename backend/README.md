@@ -116,6 +116,15 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\005_phase9_bac
 
 It prints `Migration 005 verified: ...`.
 
+#### Reusable Tenant profile (migration 007)
+
+Phase 11 makes the Tenant brand account-level: `POST /api/tenants` creates it with no event, booth or ticket code, and each event booth is joined later via `POST /api/events/{event_id}/link-booth`. The migration only adds the optional `tenants.social_handle` column (additive, idempotent; no existing row changes). Name-only profiles work before it runs; sending a social handle returns `503` until it is applied. Back up first, then:
+
+```powershell
+pg_dump -U postgres -d rallypos -Fc -f rallypos_before_007.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\007_phase11_reusable_tenant.sql
+```
+
 > **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
 
 ### 5. Start the Development Server

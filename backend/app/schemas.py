@@ -242,6 +242,8 @@ class TenantOut(ApiBaseModel):
     default_stamp_image_url: str | None = None
     # Phase 10: static EMVCo QRIS string (None until set / before migration 006).
     qris_payload: str | None = None
+    # Phase 11: optional Instagram / X handle or portfolio link (migration 007).
+    social_handle: str | None = None
     created_at: str
     updated_at: str
 
@@ -606,6 +608,56 @@ class LinkBoothRequest(BaseModel):
     )
 
 
+SOCIAL_HANDLE_MAX_LENGTH = 120
+
+
+def normalize_social_handle(raw: str | None) -> str | None:
+    """Trim a social / portfolio handle; blank means "not set"."""
+    value = " ".join((raw or "").split())
+    if not value:
+        return None
+    if len(value) > SOCIAL_HANDLE_MAX_LENGTH:
+        raise ValueError(f"Social / portfolio handle must be at most {SOCIAL_HANDLE_MAX_LENGTH} characters.")
+    return value
+
+
+class CreateTenantProfileRequest(BaseModel):
+    """Phase 11: one-time, account-level Tenant brand. No event, booth or ticket.
+
+    Booths are added per event later with POST /api/events/{event_id}/link-booth,
+    which reuses this brand's menu and QRIS.
+    """
+
+    brand_name: str = Field(
+        min_length=2,
+        max_length=100,
+        validation_alias=AliasChoices("brand_name", "booth_name"),
+    )
+    description: str | None = Field(
+        default=None,
+        max_length=500,
+        validation_alias=AliasChoices("description", "brand_description", "bio"),
+    )
+    # Static EMVCo QRIS string; validated (TLV + CRC + Tag 59) before it is stored.
+    qris_payload: str | None = Field(default=None, max_length=600)
+    social_handle: str | None = Field(default=None, max_length=200)
+
+    @field_validator("brand_name", mode="before")
+    @classmethod
+    def _clean_brand_name(cls, v: Any) -> Any:
+        return " ".join(v.split()) if isinstance(v, str) else v
+
+    @field_validator("social_handle", mode="after")
+    @classmethod
+    def _clean_social_handle(cls, v: str | None) -> str | None:
+        return normalize_social_handle(v)
+
+
+class TenantProfileResponse(BaseModel):
+    user: UserOut
+    tenant: TenantOut
+
+
 class LinkBoothResponse(BaseModel):
     user: UserOut
     tenant: TenantOut
@@ -642,6 +694,13 @@ class UpdateBoothProfileRequest(BaseModel):
     # Brand-level static EMVCo QRIS string; "" or null removes it. Validated
     # (TLV + Tag 63 CRC-16 + Tag 59) before it is stored.
     qris_payload: str | None = Field(default=None, max_length=600)
+    # Brand-level social / portfolio handle; "" or null removes it (migration 007).
+    social_handle: str | None = Field(default=None, max_length=200)
+
+    @field_validator("social_handle", mode="after")
+    @classmethod
+    def _clean_social_handle(cls, v: str | None) -> str | None:
+        return normalize_social_handle(v)
 
 
 class TenantEnvelope(BaseModel):

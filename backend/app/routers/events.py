@@ -469,6 +469,20 @@ def _execute_check_in(
 
         # Merchant ticket: register this event's booth for the caller's global brand.
         tenant_event = fetch_user_booth(cur, event_id=event_id, user_id=user_id, for_update=True)
+        if (
+            require_merchant_role
+            and tenant_event is not None
+            and str(ticket["claimed_by_user_id"] or "") != user_id
+        ):
+            # Join as Booth with a second, unused booth code: keep that code free
+            # for another tenant instead of silently claiming it.
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f'You already have booth {tenant_event["booth_number"]} at {event["name"]}. '
+                    "Open the Event Hub to manage it."
+                ),
+            )
         brand: dict[str, Any] | None = None
         is_new_tenant_event = False
         is_new_brand = False

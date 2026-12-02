@@ -6,7 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { buildEventBooths, findUserBooth } from '../lib/booths';
+import { buildEventBooths, findUserBooth, upsertById } from '../lib/booths';
 import { isMerchant } from '../lib/roles';
 import { offlineQueue, type SyncOutcome } from '../lib/offlineQueue';
 import { mergeEventMeetups, mergeEventScope } from '../lib/eventScope';
@@ -71,13 +71,22 @@ export interface CreateEventPayload {
   meetup_locations: string[];
 }
 
-/** brandName / bio only create a brand when the user has none yet (otherwise it is reused). */
-export interface BecomeMerchantPayload {
-  brandName?: string;
+/** Phase 11: one-time, account-level Tenant brand (no event / booth / ticket). */
+export interface CreateTenantProfilePayload {
+  brandName: string;
   bio?: string;
-  ticketUid: string;
+  /** Static EMVCo QRIS string; can also be added later in Booth Setup. */
+  qrisPayload?: string;
+  socialHandle?: string;
+}
+
+/** Phase 11: check an existing Tenant brand into one event as a booth. */
+export interface JoinEventAsBoothPayload {
   eventId: string;
-  boothNumber?: string;
+  ticketUid: string;
+  boothNumber: string;
+  /** Which of the user's brands to use; defaults to the most recently updated one. */
+  tenantId?: string;
 }
 
 export interface JoinEventResult {
@@ -133,8 +142,11 @@ export interface AppContextValue {
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   createEvent: (payload: CreateEventPayload) => Promise<Event>;
   updateEventMeetupLocations: (eventId: string, locations: string[]) => Promise<Event>;
-  becomeMerchant: (
-    payload: BecomeMerchantPayload
+  /** Create the user's reusable Tenant brand; unlocks the Visitor / Tenant switcher. */
+  createTenantProfile: (payload: CreateTenantProfilePayload) => Promise<{ user: User; tenant: Tenant }>;
+  /** Link the user's Tenant brand (menu + QRIS) to one event as a booth. */
+  joinEventAsBooth: (
+    payload: JoinEventAsBoothPayload
   ) => Promise<{ user: User; tenant: Tenant; tenantEvent: TenantEvent }>;
 
   // Event & Ticket Gate Actions
@@ -646,37 +658,76 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [currentUser, refreshDataset, setActiveEventId]
   );
 
-  const becomeMerchant = useCallback(
+  const createTenantProfile = useCallback(
     async ({
       brandName,
       bio,
-      ticketUid,
+      qrisPayload,
+      socialHandle,
+    }: CreateTenantProfilePayload): Promise<{ user: User; tenant: Tenant }> => {
+      if (!currentUser) {
+        throw new Error('Authentication required.');
+      }
+      const cleanBrand = brandName.trim();
+      if (cleanBrand.length < 2) {
+        throw new Error('Brand / Booth name must be at least 2 characters.');
+      }
+
+      const res = await apiClient.createTenantProfile(
+        {
+          brand_name: cleanBrand,
+          description: bio?.trim() || undefined,
+          qris_payload: qrisPayload?.trim() || undefined,
+          social_handle: socialHandle?.trim() || undefined,
+        },
+        currentUser.id
+      );
+      setIsFallbackMode(apiClient.isFallbackActive());
+
+      if (apiClient.isFallbackActive()) {
+        setDataset(loadClientDataset());
+      } else {
+        // No event scope yet: merge the new brand + upgraded user in place.
+        updateDataset((prev) => ({
+          ...prev,
+          tenants: upsertById(prev.tenants, res.tenant),
+          users: prev.users.map((u) => (u.id === res.user.id ? res.user : u)),
+        }));
+      }
+      return res;
+    },
+    [currentUser, updateDataset]
+  );
+
+  const joinEventAsBooth = useCallback(
+    async ({
       eventId,
+      ticketUid,
       boothNumber,
-    }: BecomeMerchantPayload): Promise<{ user: User; tenant: Tenant; tenantEvent: TenantEvent }> => {
+      tenantId,
+    }: JoinEventAsBoothPayload): Promise<{ user: User; tenant: Tenant; tenantEvent: TenantEvent }> => {
       if (!currentUser) {
         throw new Error('Authentication required.');
       }
 
-      const cleanBrand = (brandName ?? '').trim();
-      const cleanBio = (bio ?? '').trim();
       const normalizedCode = ticketUid.trim().toUpperCase();
-      const hasBrand = dataset.tenants.some((t) => t.owner_user_id === currentUser.id);
-
-      if (!hasBrand && cleanBrand.length < 2) {
-        throw new Error('Brand / Booth name must be at least 2 characters.');
+      const cleanBoothNumber = boothNumber.trim().toUpperCase();
+      if (!dataset.tenants.some((t) => t.owner_user_id === currentUser.id)) {
+        throw new Error('Create your Tenant profile first (Register as Tenant).');
       }
       if (!normalizedCode) {
-        throw new Error('Please enter a valid Booth Event Ticket Code.');
+        throw new Error('Please enter your Booth Event Ticket Code.');
+      }
+      if (!cleanBoothNumber) {
+        throw new Error('Please enter your Booth No.');
       }
 
       const res = await apiClient.linkBooth(
         eventId,
         {
           uid_code: normalizedCode,
-          booth_number: boothNumber,
-          brand_name: cleanBrand || undefined,
-          brand_description: cleanBio || undefined,
+          booth_number: cleanBoothNumber,
+          tenant_id: tenantId,
         },
         currentUser.id
       );
@@ -753,7 +804,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changePassword,
       createEvent,
       updateEventMeetupLocations,
-      becomeMerchant,
+      createTenantProfile,
+      joinEventAsBooth,
       setActiveEventId,
       joinEventWithTicketUid,
       getParticipantForEvent,
@@ -787,7 +839,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changePassword,
       createEvent,
       updateEventMeetupLocations,
-      becomeMerchant,
+      createTenantProfile,
+      joinEventAsBooth,
       setActiveEventId,
       joinEventWithTicketUid,
       getParticipantForEvent,

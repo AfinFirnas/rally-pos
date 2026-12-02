@@ -14,7 +14,10 @@ import {
 import { useApp } from '../context/AppContext';
 import { listDemoTickets } from '../lib/demoTickets';
 import { EventCheckInModal } from '../components/EventCheckInModal';
+import { JoinBoothModal } from '../components/JoinBoothModal';
+import { findUserBrands } from '../lib/booths';
 import { formatIdr } from '../lib/ledgerEngine';
+import { isMerchant } from '../lib/roles';
 import type { Event } from '../types/types';
 
 export const EventsDirectoryPage: React.FC = () => {
@@ -24,10 +27,20 @@ export const EventsDirectoryPage: React.FC = () => {
     getParticipantForEvent,
     getBoothForEvent,
     setActiveEventId,
+    activeViewMode,
   } = useApp();
   const navigate = useNavigate();
 
   const [checkInTargetEvent, setCheckInTargetEvent] = useState<Event | null>(null);
+  const [boothTargetEvent, setBoothTargetEvent] = useState<Event | null>(null);
+
+  // Phase 11: a Tenant brand is account-level; each event booth is joined here.
+  const hasTenantBrand = useMemo(
+    () =>
+      Boolean(currentUser && isMerchant(currentUser) && findUserBrands(dataset, currentUser.id).length > 0),
+    [currentUser, dataset]
+  );
+  const tenantMode = activeViewMode === 'merchant';
 
   const { activeEvents, archivedEvents } = useMemo(() => {
     const live = dataset.events.filter((e) => e.status === 'active');
@@ -40,6 +53,8 @@ export const EventsDirectoryPage: React.FC = () => {
       archivedEvents: dataset.events.filter((e) => e.status === 'archived'),
     };
   }, [dataset.events, getParticipantForEvent, getBoothForEvent]);
+
+  const hasLiveBooth = activeEvents.some((e) => Boolean(getBoothForEvent(e.id)));
 
   // Only advertise demo codes that can still be claimed at a live event.
   const claimableDemoCodes = useMemo(
@@ -72,6 +87,7 @@ export const EventsDirectoryPage: React.FC = () => {
       : [];
 
     const totalStampSlots = eventBooths.length + 1;
+    const canJoinAsBooth = hasTenantBrand && ev.status === 'active' && !booth;
 
     return (
       <article
@@ -155,7 +171,19 @@ export const EventsDirectoryPage: React.FC = () => {
           )}
         </div>
 
-        <div className="mt-5">
+        <div className="mt-5 space-y-2">
+          {canJoinAsBooth && (
+            <button
+              type="button"
+              onClick={() => setBoothTargetEvent(ev)}
+              className={`${
+                tenantMode ? 'tm-btn-primary' : 'tm-btn-ghost'
+              } min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm`}
+            >
+              <Store className="h-4 w-4" aria-hidden="true" />
+              <span>Join as Booth</span>
+            </button>
+          )}
           {isJoined ? (
             <button
               type="button"
@@ -198,11 +226,18 @@ export const EventsDirectoryPage: React.FC = () => {
           <h1 className="mt-1 text-2xl font-semibold text-ink sm:text-3xl">
             Events &amp; Stamp Rallies
           </h1>
-          <p className="mt-1 text-sm text-ink-muted">
-            Check in with your Event Ticket Code to unlock your{' '}
-            <span className="font-mono text-ink">EV-XXXXXX</span> Visitor Checkout QR
-            and Stamp #1.
-          </p>
+          {tenantMode ? (
+            <p className="mt-1 text-sm text-ink-muted">
+              Join a live event as a booth with your Booth Event Ticket Code. One Tenant brand can
+              run booths at many events.
+            </p>
+          ) : (
+            <p className="mt-1 text-sm text-ink-muted">
+              Check in with your Event Ticket Code to unlock your{' '}
+              <span className="font-mono text-ink">EV-XXXXXX</span> Visitor Checkout QR
+              and Stamp #1.
+            </p>
+          )}
         </div>
 
         {claimableDemoCodes.length > 0 && (
@@ -223,6 +258,26 @@ export const EventsDirectoryPage: React.FC = () => {
           </div>
         )}
       </div>
+
+      {/* Tenant mode with no booth at any live event yet */}
+      {tenantMode && hasTenantBrand && !hasLiveBooth && activeEvents.length > 0 && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-2xl border border-line bg-surface p-4 text-sm text-ink-muted sm:p-5"
+        >
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-line bg-raised text-ink-muted">
+            <Store className="h-4 w-4" aria-hidden="true" />
+          </div>
+          <div className="min-w-0">
+            <p className="font-semibold text-ink">Your booth isn&rsquo;t checked into a live event yet</p>
+            <p className="mt-1">
+              Pick an event below and tap <strong className="text-ink">Join as Booth</strong> with the
+              Booth Event Ticket Code and Booth No. from the organizer. Your brand, menu and QRIS
+              carry over to every event you join.
+            </p>
+          </div>
+        </div>
+      )}
 
       {/* Live Active Events */}
       <section className="space-y-4">
@@ -247,6 +302,16 @@ export const EventsDirectoryPage: React.FC = () => {
           </div>
         </section>
       )}
+
+      {/* Phase 11: per-event booth check-in for an existing Tenant brand */}
+      <JoinBoothModal
+        event={boothTargetEvent}
+        onClose={() => setBoothTargetEvent(null)}
+        onJoined={(joinedEventId) => {
+          setBoothTargetEvent(null);
+          handleEnterJoinedEvent(joinedEventId);
+        }}
+      />
 
       {/* Unified Event Check-In Modal */}
       <EventCheckInModal

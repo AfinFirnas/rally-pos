@@ -142,6 +142,8 @@ export interface Tenant {
    * the device-local QRIS image (if any) is shown.
    */
   qris_payload?: string | null;
+  /** Phase 11: optional Instagram / X handle or portfolio link (migration 007). */
+  social_handle?: string | null;
   created_at: string;
   updated_at: string;
 }

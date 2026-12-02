@@ -8,6 +8,8 @@ import {
   claimUrl,
   formatCountdown,
   isWalkUpUnclaimed,
+  NOT_A_CLAIM_QR_MESSAGE,
+  parseClaimTokenFromScan,
   safeRedirectPath,
   secondsUntil,
   stripCheckInPrefix,
@@ -60,4 +62,55 @@ test('check-in-required message carries a machine prefix the UI strips', () => {
   assert.ok(msg.startsWith(CHECK_IN_REQUIRED_PREFIX));
   assert.ok(stripCheckInPrefix(msg).startsWith('Check in to Comic Frontier 20 with your Event Ticket Code'));
   assert.equal(stripCheckInPrefix('plain'), 'plain');
+});
+
+// ---------------------------------------------------------------------------
+// parseClaimTokenFromScan (in-app Scan Receipt QR)
+// ---------------------------------------------------------------------------
+const TOKEN = 'Ab3_xY-9kLmN0pQrStUvWxYz12345678'; // 32 URL-safe chars like token_urlsafe(24)
+const QRIS =
+  '00020101021126620016ID.RALLYPOS.DEMO01189360000000000000010209RPDEMOA010303UMI' +
+  '51440014ID.CO.QRIS.WWW0215ID10250000000010303UMI5204594553033605802ID' +
+  '5918KITSUNE INK STUDIO6007JAKARTA61051011062070703A0163047A2D';
+
+test('scan parser accepts a full https claim URL from any origin', () => {
+  assert.equal(parseClaimTokenFromScan(`https://rally.example.com/claim/${TOKEN}`), TOKEN);
+  assert.equal(parseClaimTokenFromScan(`https://other.host/claim/${TOKEN}/`), TOKEN);
+  assert.equal(parseClaimTokenFromScan(`https://rally.example.com/claim/${TOKEN}?utm=x#top`), TOKEN);
+  assert.equal(parseClaimTokenFromScan(claimUrl(TOKEN, 'https://pos.example')), TOKEN);
+});
+
+test('scan parser accepts localhost URLs, relative paths and raw tokens', () => {
+  assert.equal(parseClaimTokenFromScan(`http://localhost:3000/claim/${TOKEN}`), TOKEN);
+  assert.equal(parseClaimTokenFromScan(`http://127.0.0.1:5173/claim/${TOKEN}`), TOKEN);
+  assert.equal(parseClaimTokenFromScan(`/claim/${TOKEN}`), TOKEN);
+  assert.equal(parseClaimTokenFromScan(`  claim/${TOKEN}
+`), TOKEN);
+  assert.equal(parseClaimTokenFromScan(TOKEN), TOKEN);
+  assert.equal(parseClaimTokenFromScan(`  ${TOKEN}  `), TOKEN);
+});
+
+test('scan parser rejects visitor passes, QRIS payment codes and other junk', () => {
+  for (const raw of [
+    'EV-7KQ2MX',
+    'ev-abc123',
+    QRIS,
+    'TKT-DEMO-BYR',
+    'TKT-CF20-SLR-01-EXTRA-LONG-CODE',
+    '',
+    '   ',
+    null,
+    undefined,
+    'https://rally.example.com/events',
+    `https://rally.example.com/claim/${TOKEN}/extra`,
+    `https://rally.example.com/claim/short`,
+    `javascript:alert(1)//claim/${TOKEN}`,
+    `ftp://rally.example.com/claim/${TOKEN}`,
+    `/event/abc/claim/${TOKEN}`,
+    'has spaces in it but is long enough',
+    'a'.repeat(129),
+  ]) {
+    assert.equal(parseClaimTokenFromScan(raw), null, String(raw));
+  }
+  assert.match(NOT_A_CLAIM_QR_MESSAGE, /Claim Receipt QR/);
 });

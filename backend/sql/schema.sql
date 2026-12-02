@@ -217,6 +217,12 @@ CREATE TABLE IF NOT EXISTS public.tenants (
             qris_payload IS NULL
             OR (char_length(qris_payload) BETWEEN 12 AND 512 AND qris_payload LIKE '000201%')
         ),
+    -- Phase 11 (migration 007): optional Instagram / X handle or portfolio link.
+    social_handle TEXT
+        CONSTRAINT chk_tenants_social_handle CHECK (
+            social_handle IS NULL
+            OR char_length(btrim(social_handle)) BETWEEN 1 AND 120
+        ),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
