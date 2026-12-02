@@ -5,8 +5,6 @@ import {
   ArrowRight,
   CheckCircle2,
   ChevronDown,
-  ChevronLeft,
-  ChevronRight,
   Copy,
   Download,
   Eye,
@@ -37,7 +35,7 @@ import { buildBoothMap, buildEventBooths, isOrganizerOwnedBooth, upsertById } fr
 import { pickDefaultAdminEventId } from '../lib/adminDefaults';
 import { TransactionItemsList } from '../components/TransactionItemsList';
 import { soundFeedback } from '../lib/soundFeedback';
-import { apiClient } from '../services/apiClient';
+import { apiClient, LEDGER_DEFAULT_LIMIT, type LedgerEntry } from '../services/apiClient';
 import type {
   ClientDataset,
   Event,
@@ -47,7 +45,6 @@ import type {
 
 type AdminTab = 'lifecycle' | 'tickets' | 'radar' | 'bounty_fraud';
 
-const LEDGER_PAGE_SIZE = 25;
 
 function csvEscape(value: string | number | boolean | null | undefined): string {
   const str = value === null || value === undefined ? '' : String(value);
@@ -130,7 +127,14 @@ export const AdminCommandPage: React.FC = () => {
     'all' | 'completed' | 'voided' | 'flagged'
   >('all');
   const [ledgerSearch, setLedgerSearch] = useState('');
-  const [ledgerPage, setLedgerPage] = useState(1);
+  // Server-paginated ledger view (GET /api/organizer/ledger, keyset cursor).
+  const [ledgerEntries, setLedgerEntries] = useState<LedgerEntry[]>([]);
+  const [ledgerTotal, setLedgerTotal] = useState(0);
+  const [ledgerCursor, setLedgerCursor] = useState<string | null>(null);
+  const [ledgerHasMore, setLedgerHasMore] = useState(false);
+  const [ledgerLoading, setLedgerLoading] = useState(false);
+  const [ledgerError, setLedgerError] = useState<string | null>(null);
+  const [ledgerQuery, setLedgerQuery] = useState('');
 
   const selectedEvent = useMemo(
     () =>
@@ -258,16 +262,87 @@ export const AdminCommandPage: React.FC = () => {
     userMap,
   ]);
 
-  // Back to page 1 whenever the filters change the row set.
+  // Debounce typing so each keystroke is not a request.
   useEffect(() => {
-    setLedgerPage(1);
-  }, [ledgerEventFilter, ledgerStatusFilter, ledgerSearch]);
-  const ledgerPageCount = Math.max(1, Math.ceil(masterLedgerRows.length / LEDGER_PAGE_SIZE));
-  const currentLedgerPage = Math.min(ledgerPage, ledgerPageCount);
-  const ledgerPageRows = masterLedgerRows.slice(
-    (currentLedgerPage - 1) * LEDGER_PAGE_SIZE,
-    currentLedgerPage * LEDGER_PAGE_SIZE
-  );
+    const id = window.setTimeout(() => setLedgerQuery(ledgerSearch.trim()), 250);
+    return () => window.clearTimeout(id);
+  }, [ledgerSearch]);
+
+  const ledgerLoadedCount = ledgerEntries.length;
+  const ledgerLoadedCountRef = React.useRef(ledgerLoadedCount);
+  ledgerLoadedCountRef.current = ledgerLoadedCount;
+  const ledgerFilterKey = `${ledgerEventFilter}|${ledgerStatusFilter}|${ledgerQuery}`;
+  const ledgerFilterKeyRef = React.useRef(ledgerFilterKey);
+
+  // First page on filter change; on data changes (sale, void, flag dismissed)
+  // re-read everything already shown so "Load more" progress is kept.
+  useEffect(() => {
+    const filtersChanged = ledgerFilterKeyRef.current !== ledgerFilterKey;
+    ledgerFilterKeyRef.current = ledgerFilterKey;
+    const limit = filtersChanged
+      ? LEDGER_DEFAULT_LIMIT
+      : Math.min(100, Math.max(LEDGER_DEFAULT_LIMIT, ledgerLoadedCountRef.current));
+    let active = true;
+    setLedgerLoading(true);
+    void apiClient
+      .getMasterLedger({
+        eventId: ledgerEventFilter === 'ALL' ? null : ledgerEventFilter,
+        status: ledgerStatusFilter,
+        q: ledgerQuery,
+        limit,
+      })
+      .then((page) => {
+        if (!active) return;
+        setLedgerEntries(page.entries);
+        setLedgerTotal(page.total_count);
+        setLedgerCursor(page.next_cursor);
+        setLedgerHasMore(page.has_more);
+        setLedgerError(null);
+      })
+      .catch((err: unknown) => {
+        if (active) setLedgerError(err instanceof Error ? err.message : 'Could not load the ledger.');
+      })
+      .finally(() => {
+        if (active) setLedgerLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [ledgerFilterKey, ledgerEventFilter, ledgerStatusFilter, ledgerQuery, liveDataset.transactions]);
+
+  const loadMoreLedger = async () => {
+    if (!ledgerCursor || ledgerLoading) return;
+    setLedgerLoading(true);
+    try {
+      const page = await apiClient.getMasterLedger({
+        eventId: ledgerEventFilter === 'ALL' ? null : ledgerEventFilter,
+        status: ledgerStatusFilter,
+        q: ledgerQuery,
+        cursor: ledgerCursor,
+      });
+      setLedgerEntries((prev) => {
+        const seen = new Set(prev.map((e) => e.transaction.id));
+        return [...prev, ...page.entries.filter((e) => !seen.has(e.transaction.id))];
+      });
+      setLedgerTotal(page.total_count);
+      setLedgerCursor(page.next_cursor);
+      setLedgerHasMore(page.has_more);
+      setLedgerError(null);
+    } catch (err) {
+      setLedgerError(err instanceof Error ? err.message : 'Could not load more ledger rows.');
+    } finally {
+      setLedgerLoading(false);
+    }
+  };
+
+  const ledgerPageRows = ledgerEntries.map((entry) => ({
+    tx: entry.transaction,
+    eventName: entry.event_name,
+    boothNumber: entry.booth_number,
+    boothName: entry.brand_name,
+    buyerUsername: entry.visitor_username,
+    buyerQr: entry.visitor_qr,
+  }));
 
   const openFlaggedQueue = () => {
     setActiveTab('bounty_fraud');
@@ -1172,7 +1247,7 @@ export const AdminCommandPage: React.FC = () => {
               <div>
                 <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
                   <FileSpreadsheet className="h-5 w-5 text-success-400" />
-                  Master Dual-IDR Ledger ({masterLedgerRows.length})
+                  Master Dual-IDR Ledger ({ledgerTotal})
                 </h2>
                 <p className="mt-1 text-xs text-ink-muted">
                   Full audit log comparing real <code>actual_amount_idr</code> vs boosted{' '}
@@ -1300,39 +1375,26 @@ export const AdminCommandPage: React.FC = () => {
             </div>
 
             <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-ink-muted">
-              <span>
-                {masterLedgerRows.length === 0
-                  ? 'No rows'
-                  : `Rows ${(currentLedgerPage - 1) * LEDGER_PAGE_SIZE + 1}–${Math.min(
-                      currentLedgerPage * LEDGER_PAGE_SIZE,
-                      masterLedgerRows.length
-                    )} of ${masterLedgerRows.length}`}
+              <span aria-live="polite">
+                {ledgerError ? (
+                  <span className="text-danger-300">{ledgerError}</span>
+                ) : ledgerTotal === 0 ? (
+                  ledgerLoading ? 'Loading…' : 'No rows'
+                ) : (
+                  `Showing ${ledgerEntries.length} of ${ledgerTotal}`
+                )}
               </span>
-              <div className="flex items-center gap-2">
+              {ledgerHasMore && (
                 <button
                   type="button"
-                  disabled={currentLedgerPage <= 1}
-                  onClick={() => setLedgerPage(currentLedgerPage - 1)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-line-strong px-2.5 py-1 font-semibold text-ink hover:bg-raised disabled:opacity-40"
-                  aria-label="Previous ledger page"
+                  disabled={ledgerLoading}
+                  onClick={() => void loadMoreLedger()}
+                  className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-line-strong px-3 py-1 font-semibold text-ink hover:bg-raised disabled:opacity-40"
+                  aria-label={`Load more ledger rows (${ledgerTotal - ledgerEntries.length} remaining)`}
                 >
-                  <ChevronLeft className="h-3.5 w-3.5" />
-                  Prev
+                  {ledgerLoading ? 'Loading…' : 'Load more'}
                 </button>
-                <span className="font-mono">
-                  Page {currentLedgerPage} / {ledgerPageCount}
-                </span>
-                <button
-                  type="button"
-                  disabled={currentLedgerPage >= ledgerPageCount}
-                  onClick={() => setLedgerPage(currentLedgerPage + 1)}
-                  className="inline-flex items-center gap-1 rounded-lg border border-line-strong px-2.5 py-1 font-semibold text-ink hover:bg-raised disabled:opacity-40"
-                  aria-label="Next ledger page"
-                >
-                  Next
-                  <ChevronRight className="h-3.5 w-3.5" />
-                </button>
-              </div>
+              )}
             </div>
           </section>
         </div>

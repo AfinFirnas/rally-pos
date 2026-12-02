@@ -106,6 +106,18 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\003_phase5_acc
 
 It prints `Migration 003 verified: ...`. Until it is applied, `PATCH /api/auth/me` with `anonymous_leaderboard` returns `503`; display name and password changes work either way.
 
+#### Backend hardening (migration 005)
+
+Phase 9 adds the `idempotency_keys` table (checkout `Idempotency-Key` replay cache, 24-hour TTL), verifies the one-booth-stamp-per-visitor unique index, adds `(event_id, created_at DESC)` indexes for transactions and meetups, renames the role labels to **Visitor** / **Tenant**, and replaces the `kyuufest` placeholder description. It is additive and idempotent, refuses to run (without deleting anything) if duplicate booth stamps exist, and the API keeps serving checkouts before it runs:
+
+```powershell
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\005_phase9_backend_hardening.sql
+```
+
+It prints `Migration 005 verified: ...`.
+
+> **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
+
 ### 5. Start the Development Server
 
 ```powershell
@@ -167,7 +179,9 @@ python -m unittest discover -s tests -v
 ## Key Security & Business Rules Enforced Server-Side
 
 - **Dual-IDR Privacy:** `actual_spent_idr` and `leaderboard_idr` are stored separately. `GET /api/events/{event_id}/leaderboard` never returns `actual_spent_idr`, and `GET /api/events` masks `actual_spent_idr` and `admin_void_pin` for non-owners/non-organizers.
-- **Atomic Checkout & Idempotency:** `POST /api/pos/checkout` runs inside a PostgreSQL transaction (`FOR UPDATE` row locks) keyed by `client_tx_id` (`transaction_uuid` alias supported) so offline queue replays never double-charge or double-award stamps, while enforcing a 10-second duplicate-scan cooldown per attendee + booth.
-- **PIN-Verified Reversals:** `POST /api/pos/reverse` verifies the booth `admin_void_pin`, restores `actual_spent_idr` and `leaderboard_idr`, and revokes stamps if remaining booth spend drops below `min_spend_for_stamp`.
+- **Atomic Checkout & Idempotency:** `POST /api/pos/checkout` runs inside a PostgreSQL transaction (`FOR UPDATE` row locks). An optional `Idempotency-Key` header is claimed and its response stored in that same transaction (replay = identical response, different body = `409`), and `client_tx_id` (`transaction_uuid` alias supported) still de-duplicates offline queue replays, so retries never double-charge or double-award stamps. A 10-second duplicate-scan cooldown per visitor + booth still applies.
+- **Server-Side Pricing:** catalog lines are priced from `tenant_items`; client unit prices and totals are never trusted.
+- **One Stamp per Visitor per Booth:** enforced by a unique index; concurrent inserts use `ON CONFLICT DO NOTHING`.
+- **PIN-Verified Reversals:** `POST /api/pos/reverse` verifies the event `admin_void_pin` in constant time (`hmac.compare_digest`), allows 5 wrong PINs per user per 60 seconds before answering `429`, restores `actual_spent_idr` and `leaderboard_idr`, and revokes stamps if remaining booth spend drops below `min_spend_for_stamp`.
 - **Role-Based Access (Phase 2):** Every guard reads `user_role_assignments`: organizer endpoints need the global `organizer` role, booth endpoints `merchant` or `organizer`. A deferred constraint trigger keeps `active_view_mode = 'merchant'` limited to users holding the global `merchant` role.
 - **Single-Claim Tickets:** `POST /api/events/{event_id}/check-in` locks ticket codes (`TKT-DEMO-BYR`, `TKT-DEMO-SLR`, and organizer-generated batches) with `FOR UPDATE` and mints unique `EV-XXXXXX` Event Pass IDs.

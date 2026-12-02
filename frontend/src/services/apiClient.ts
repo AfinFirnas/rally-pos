@@ -24,6 +24,13 @@ import {
 } from '../lib/meetupTimers';
 import { isAcceptableSquareImageUrl } from '../lib/squareImage';
 import { isServerSetupMessage, toUserFacingMessage } from '../lib/userFacingError';
+import { SseParser, toLiveEvent, type LiveEvent } from '../lib/liveEvents';
+import {
+  demoVoidPinLimiter,
+  INVALID_VOID_PIN_MESSAGE,
+  voidPinLockedMessage,
+  voidPinMatches,
+} from '../lib/voidPinGuard';
 import { buildBoothMap, findUserBrands, isOrganizerOwnedBooth, upsertById } from '../lib/booths';
 import {
   isLegacyDemoDataset,
@@ -128,33 +135,65 @@ function normalizeTransaction(tx: Transaction): Transaction {
   return { ...tx, items: Array.isArray(tx.items) ? tx.items : [] };
 }
 
-/** Immutable receipt lines for a Demo Mode checkout (mirrors backend insert_transaction_items). */
+export const CHECKOUT_FOREIGN_ITEMS_MESSAGE = "Checkout items must come from this booth's own menu.";
+export const CHECKOUT_ZERO_TOTAL_MESSAGE = 'Checkout total must be greater than zero.';
+
+export function visitorQrNotRegisteredMessage(normalizedQr: string): string {
+  return `Visitor QR "${normalizedQr}" is not registered in this event.`;
+}
+
+/**
+ * Demo Mode mirror of backend price_checkout_lines(): catalog lines always take
+ * the current menu price and name (client prices/totals are ignored), ad-hoc
+ * lines keep the typed amount, and a keypad-only sale becomes one
+ * "Custom Amount" line.
+ */
+export function priceCheckoutLines(
+  lines: readonly CheckoutItemInput[],
+  menu: readonly TenantItem[],
+  brandId: string,
+  keypadAmountIdr: number
+): { lines: CheckoutItemInput[]; totalIdr: number } {
+  let priced: CheckoutItemInput[];
+  if (lines.length === 0) {
+    priced = [
+      { tenant_item_id: null, item_name: CUSTOM_AMOUNT_ITEM_NAME, unit_price_idr: keypadAmountIdr, quantity: 1 },
+    ];
+  } else {
+    priced = lines.map((line) => {
+      if (!line.tenant_item_id) {
+        return { ...line, item_name: line.item_name.trim() || CUSTOM_AMOUNT_ITEM_NAME };
+      }
+      const item = menu.find((i) => i.id.toLowerCase() === line.tenant_item_id!.toLowerCase());
+      if (!item || item.tenant_id !== brandId) {
+        throw new ApiHttpError(CHECKOUT_FOREIGN_ITEMS_MESSAGE, 422);
+      }
+      return {
+        tenant_item_id: item.id,
+        item_name: item.item_name,
+        unit_price_idr: item.price_idr,
+        quantity: line.quantity,
+      };
+    });
+  }
+  const totalIdr = cartTotalIdr(priced);
+  if (totalIdr <= 0) {
+    throw new ApiHttpError(CHECKOUT_ZERO_TOTAL_MESSAGE, 422);
+  }
+  return { lines: priced, totalIdr };
+}
+
+/** Immutable receipt lines for a Demo Mode checkout (lines already server-priced). */
 function toTransactionItems(
   transactionId: string,
-  lines: readonly CheckoutItemInput[],
-  actualAmountIdr: number,
-  createdAt: string,
-  menu: readonly TenantItem[]
+  pricedLines: readonly CheckoutItemInput[],
+  createdAt: string
 ): TransactionItem[] {
-  const effective: CheckoutItemInput[] =
-    lines.length > 0
-      ? [...lines]
-      : [
-          {
-            tenant_item_id: null,
-            item_name: CUSTOM_AMOUNT_ITEM_NAME,
-            unit_price_idr: actualAmountIdr,
-            quantity: 1,
-          },
-        ];
-  return effective.map((line) => ({
+  return pricedLines.map((line) => ({
     id: createUuid(),
     transaction_id: transactionId,
     tenant_item_id: line.tenant_item_id ?? null,
-    item_name_snapshot:
-      line.item_name.trim() ||
-      menu.find((i) => i.id === line.tenant_item_id)?.item_name ||
-      'Item',
+    item_name_snapshot: line.item_name,
     unit_price_idr: line.unit_price_idr,
     quantity: line.quantity,
     subtotal_idr: line.unit_price_idr * line.quantity,
@@ -235,6 +274,45 @@ export interface PosCheckoutResponse {
   hidden_bounty_triggered: boolean;
   hidden_bounty_bonus_idr: number;
 }
+
+export interface PosCheckoutOptions {
+  /**
+   * Stable per checkout attempt (reused on retries of the same sale). The
+   * backend replays the stored response for a repeated key instead of
+   * creating a second order.
+   */
+  idempotencyKey?: string;
+}
+
+export interface LedgerEntry {
+  transaction: Transaction;
+  event_name: string;
+  booth_number: string;
+  brand_name: string;
+  visitor_username: string;
+  visitor_qr: string;
+}
+
+export type LedgerStatusFilter = 'all' | 'completed' | 'voided' | 'flagged';
+
+export interface LedgerQuery {
+  eventId?: string | null;
+  status?: LedgerStatusFilter;
+  q?: string;
+  limit?: number;
+  cursor?: string | null;
+}
+
+export interface LedgerPageResponse {
+  entries: LedgerEntry[];
+  total_count: number;
+  has_more: boolean;
+  next_cursor: string | null;
+  limit: number;
+}
+
+export const LEDGER_DEFAULT_LIMIT = 25;
+export const INVALID_LEDGER_CURSOR_MESSAGE = 'Invalid ledger cursor. Reload the ledger from the first page.';
 
 export interface PosReverseRequest {
   transaction_id: string;
@@ -586,6 +664,93 @@ function generateTicketCode(role: TicketRoleType, existingSet: Set<string>): str
   return `TKT-${Date.now().toString(36).slice(-4).toUpperCase()}-${suffix}`;
 }
 
+function encodeLedgerCursor(tx: Transaction): string {
+  return btoa(JSON.stringify({ t: tx.created_at, id: tx.id }))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
+
+function decodeLedgerCursor(cursor: string): { t: string; id: string } {
+  try {
+    const b64 = cursor.replace(/-/g, '+').replace(/_/g, '/');
+    const parsed = JSON.parse(atob(b64 + '='.repeat((4 - (b64.length % 4)) % 4))) as {
+      t?: unknown;
+      id?: unknown;
+    };
+    if (typeof parsed.t !== 'string' || typeof parsed.id !== 'string' || Number.isNaN(Date.parse(parsed.t))) {
+      throw new Error('bad cursor');
+    }
+    return { t: parsed.t, id: parsed.id };
+  } catch {
+    throw new ApiHttpError(INVALID_LEDGER_CURSOR_MESSAGE, 400);
+  }
+}
+
+/** Demo Mode mirror of backend fetch_ledger_page(): same filters, order and cursor rules. */
+export function buildLocalLedgerPage(
+  ds: DemoSeedDataset,
+  query: LedgerQuery & { limit: number; status: LedgerStatusFilter }
+): LedgerPageResponse {
+  const eventsById = new Map(ds.events.map((e) => [e.id, e]));
+  const boothMap = buildBoothMap(ds);
+  const participantsById = new Map(ds.event_participants.map((p) => [p.id, p]));
+  const usersById = new Map(ds.users.map((u) => [u.id, u]));
+  const term = (query.q ?? '').trim().toLowerCase();
+
+  const rows: LedgerEntry[] = [];
+  for (const tx of ds.transactions) {
+    if (query.eventId && tx.event_id !== query.eventId) continue;
+    if (query.status === 'completed' && tx.status !== 'completed') continue;
+    if (query.status === 'voided' && tx.status !== 'voided') continue;
+    if (query.status === 'flagged' && !tx.is_flagged) continue;
+    const booth = boothMap.get(tx.tenant_event_id);
+    const participant = participantsById.get(tx.participant_id);
+    const entry: LedgerEntry = {
+      transaction: normalizeTransaction(tx),
+      event_name: eventsById.get(tx.event_id)?.name ?? 'Event',
+      booth_number: booth?.booth_number ?? '-',
+      brand_name: booth?.brand_name ?? 'Booth',
+      visitor_username: (participant && usersById.get(participant.user_id)?.username) || 'Visitor',
+      visitor_qr: participant?.qr_code ?? '-',
+    };
+    if (
+      term &&
+      ![entry.visitor_username, entry.visitor_qr, entry.brand_name, entry.booth_number, entry.event_name].some(
+        (field) => field.toLowerCase().includes(term)
+      )
+    ) {
+      continue;
+    }
+    rows.push(entry);
+  }
+
+  // Newest first by (created_at, id), exactly like ORDER BY created_at DESC, id DESC.
+  const key = (tx: Transaction): [number, string] => [Date.parse(tx.created_at), tx.id];
+  const isBefore = (a: [number, string], b: [number, string]) => a[0] < b[0] || (a[0] === b[0] && a[1] < b[1]);
+  rows.sort((x, y) => {
+    const a = key(x.transaction);
+    const b = key(y.transaction);
+    return isBefore(a, b) ? 1 : isBefore(b, a) ? -1 : 0;
+  });
+
+  let remaining = rows;
+  if (query.cursor) {
+    const cursor = decodeLedgerCursor(query.cursor);
+    const cursorKey: [number, string] = [Date.parse(cursor.t), cursor.id];
+    remaining = rows.filter((row) => isBefore(key(row.transaction), cursorKey));
+  }
+  const page = remaining.slice(0, query.limit);
+  const hasMore = remaining.length > query.limit;
+  return {
+    entries: page,
+    total_count: rows.length,
+    has_more: hasMore,
+    next_cursor: hasMore && page.length > 0 ? encodeLedgerCursor(page[page.length - 1].transaction) : null,
+    limit: query.limit,
+  };
+}
+
 // ============================================================================
 // STANDALONE REST API CLIENT (WITH AUTOMATIC LOCAL FALLBACK)
 // ============================================================================
@@ -844,7 +1009,7 @@ export const apiClient = {
           const nextUsers = prev.users.map((u) => {
             if (u.id !== targetId) return u;
             if (mode === 'merchant' && !isMerchant(hydrateUser(prev, u))) {
-              throw new ApiHttpError('Unlock a merchant booth first.', 403);
+              throw new ApiHttpError('Unlock a Tenant booth first.', 403);
             }
             updatedUser = { ...u, active_view_mode: mode, updated_at: nowIso };
             return updatedUser;
@@ -959,6 +1124,83 @@ export const apiClient = {
       events: response.events.map(normalizeEventMeetupLocations),
       transactions: response.transactions.map(normalizeTransaction),
     };
+  },
+
+  /**
+   * One event's slice of the bootstrap (GET /api/events?event_id=...), used by
+   * live refreshes so a sale elsewhere does not reload every event.
+   */
+  async getEventScope(eventId: string): Promise<EventsBootstrapResponse> {
+    const response = await requestWithFallback<EventsBootstrapResponse>(
+      `/api/events?event_id=${encodeURIComponent(eventId)}`,
+      { method: 'GET' },
+      () => {
+        const ds = loadLocalDataset();
+        const tenantEvents = ds.tenant_events.filter((te) => te.event_id === eventId);
+        const brandIds = new Set(tenantEvents.map((te) => te.tenant_id));
+        return {
+          events: ds.events.filter((e) => e.id === eventId),
+          participants: ds.event_participants.filter((p) => p.event_id === eventId),
+          tenants: ds.tenants.filter((t) => brandIds.has(t.id)),
+          tenant_events: tenantEvents,
+          tenant_items: ds.tenant_items.filter((i) => brandIds.has(i.tenant_id)),
+          stamps: ds.stamps.filter((st) => st.event_id === eventId),
+          transactions: ds.transactions.filter((tx) => tx.event_id === eventId),
+          ticket_uids: ds.ticket_uids.filter((t) => t.event_id === eventId),
+          meetups: ds.event_chat_messages.filter((m) => m.event_id === eventId),
+          users: ds.users.map((u) => hydrateUser(ds, u)),
+        };
+      }
+    );
+    return {
+      ...response,
+      events: response.events.map(normalizeEventMeetupLocations),
+      transactions: response.transactions.map(normalizeTransaction),
+    };
+  },
+
+  /**
+   * Opens the live SSE stream for an event with fetch() so the Bearer token
+   * travels in a header (never in the URL). Resolves when the stream ends;
+   * rejects on HTTP/network errors. Returns false without connecting in Demo
+   * Mode / without a session (nothing to stream).
+   */
+  async streamEventUpdates(
+    eventId: string,
+    onEvent: (event: LiveEvent) => void,
+    options: { signal: AbortSignal; onOpen?: () => void }
+  ): Promise<boolean> {
+    const token = getAuthToken();
+    if (!API_BASE_URL || inMemoryFallbackFlag || !token) return false;
+    const response = await fetch(
+      `${API_BASE_URL}/api/events/${encodeURIComponent(eventId)}/stream`,
+      {
+        method: 'GET',
+        headers: { Accept: 'text/event-stream', Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+        signal: options.signal,
+      }
+    );
+    if (!response.ok || !response.body) {
+      throw new ApiHttpError(`Live updates unavailable (${response.status})`, response.status);
+    }
+    options.onOpen?.();
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder();
+    const parser = new SseParser();
+    try {
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        for (const frame of parser.feed(decoder.decode(value, { stream: true }))) {
+          const live = toLiveEvent(frame);
+          if (live) onEvent(live);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return true;
   },
 
   async getEventLeaderboard(eventId: string): Promise<LeaderboardResponse> {
@@ -1304,7 +1546,7 @@ export const apiClient = {
         // Same flow as check-in: reuse the user's brand, or create one if they have none.
         const joinRes = await apiClient.checkInEvent(eventId, body, userId);
         if (!joinRes.tenant_event || !joinRes.tenant || !joinRes.user) {
-          throw new Error('Merchant booth could not be provisioned for this ticket.');
+          throw new Error('Tenant booth could not be provisioned for this ticket.');
         }
         return {
           user: joinRes.user,
@@ -1518,12 +1760,20 @@ export const apiClient = {
   // POS CHECKOUT & VOID REVERSAL
   // --------------------------------------------------------------------------
 
-  async processPosCheckout(payload: PosCheckoutRequest): Promise<PosCheckoutResponse> {
+  async processPosCheckout(
+    payload: PosCheckoutRequest,
+    options: PosCheckoutOptions = {}
+  ): Promise<PosCheckoutResponse> {
+    const headers: Record<string, string> = {};
+    if (options.idempotencyKey) {
+      headers['Idempotency-Key'] = options.idempotencyKey;
+    }
     return requestWithFallback<PosCheckoutResponse>(
       '/api/pos/checkout',
       {
         method: 'POST',
         body: JSON.stringify(payload),
+        headers,
       },
       () =>
         mutateLocalDataset((prev) => {
@@ -1562,27 +1812,6 @@ export const apiClient = {
           if (!booth) throw new Error('Booth not found for this event.');
           const brand = prev.tenants.find((t) => t.id === booth.tenant_id);
 
-          // Same server-side keranjang verification as POST /api/pos/checkout
-          const lines = payload.items ?? [];
-          if (lines.length > 0) {
-            const linesTotal = cartTotalIdr(lines);
-            if (linesTotal !== payload.actual_amount_idr) {
-              throw new ApiHttpError(
-                `Line items total ${linesTotal} IDR but actual_amount_idr is ${payload.actual_amount_idr} IDR.`,
-                422
-              );
-            }
-            const foreign = lines.some(
-              (line) =>
-                line.tenant_item_id &&
-                prev.tenant_items.find((i) => i.id === line.tenant_item_id)?.tenant_id !==
-                  booth.tenant_id
-            );
-            if (foreign) {
-              throw new ApiHttpError("Checkout items must come from this booth's own menu.", 422);
-            }
-          }
-
           const normalizedQr = payload.buyer_qr_code.trim().toUpperCase();
           const participant = prev.event_participants.find(
             (p) =>
@@ -1590,8 +1819,16 @@ export const apiClient = {
               p.qr_code.toUpperCase() === normalizedQr
           );
           if (!participant) {
-            throw new Error(`Buyer QR "${normalizedQr}" is not registered in this event.`);
+            throw new ApiHttpError(visitorQrNotRegisteredMessage(normalizedQr), 404);
           }
+
+          // Same server-side pricing as POST /api/pos/checkout: menu prices, not client totals.
+          const priced = priceCheckoutLines(
+            payload.items ?? [],
+            prev.tenant_items,
+            booth.tenant_id,
+            payload.actual_amount_idr
+          );
 
           const recentParticipantTransactions = prev.transactions.filter(
             (tx) =>
@@ -1609,7 +1846,7 @@ export const apiClient = {
           );
 
           const calc = calculateDualIdrCheckout({
-            actualAmountIdr: payload.actual_amount_idr,
+            actualAmountIdr: priced.totalIdr,
             event,
             participant,
             booth,
@@ -1639,7 +1876,7 @@ export const apiClient = {
             status: 'completed',
             is_flagged: calc.cooldown.isFlagged,
             flag_reason: calc.cooldown.flagDescription,
-            items: toTransactionItems(txId, lines, calc.actualAmountIdr, nowIso, prev.tenant_items),
+            items: toTransactionItems(txId, priced.lines, nowIso),
             voided_at: null,
             voided_by_user_id: null,
             created_at: nowIso,
@@ -1740,11 +1977,20 @@ export const apiClient = {
           const providedPin = payload.admin_void_pin?.trim() ?? '';
 
           const actorIsOrganizer = currentUser ? isOrganizer(hydrateUser(prev, currentUser)) : false;
-          if (!actorIsOrganizer && providedPin !== event.admin_void_pin) {
-            throw new Error('INVALID_VOID_PIN: Invalid Organizer Admin PIN.');
-          }
-          if (providedPin && providedPin !== event.admin_void_pin) {
-            throw new Error('INVALID_VOID_PIN: Invalid Organizer Admin PIN.');
+          // Mirrors backend void_guard: booth owners always need the PIN,
+          // organizers only when they type one; 5 failures/60s -> 429.
+          const checksPin = Boolean(providedPin) || !actorIsOrganizer;
+          const limiterKey = currentUserId ?? 'anonymous';
+          if (checksPin) {
+            const retryAfter = demoVoidPinLimiter.retryAfterSeconds(limiterKey);
+            if (retryAfter !== null) {
+              throw new ApiHttpError(voidPinLockedMessage(retryAfter), 429);
+            }
+            if (!voidPinMatches(providedPin, event.admin_void_pin)) {
+              demoVoidPinLimiter.recordFailure(limiterKey);
+              throw new ApiHttpError(INVALID_VOID_PIN_MESSAGE, 403);
+            }
+            demoVoidPinLimiter.reset(limiterKey);
           }
 
           const participant = prev.event_participants.find(
@@ -2421,6 +2667,33 @@ export const apiClient = {
           };
         })
     );
+  },
+
+  /**
+   * Organizer Master Dual-IDR Ledger, newest first, keyset-paginated
+   * (GET /api/organizer/ledger). Pass `next_cursor` back as `cursor` to load
+   * the next page; Demo Mode pages the local dataset the same way.
+   */
+  async getMasterLedger(query: LedgerQuery = {}): Promise<LedgerPageResponse> {
+    const limit = Math.max(1, Math.min(100, query.limit ?? LEDGER_DEFAULT_LIMIT));
+    const status = query.status ?? 'all';
+    const params = new URLSearchParams({ limit: String(limit), status });
+    if (query.eventId) params.set('event_id', query.eventId);
+    if (query.q?.trim()) params.set('q', query.q.trim());
+    if (query.cursor) params.set('cursor', query.cursor);
+
+    const response = await requestWithFallback<LedgerPageResponse>(
+      `/api/organizer/ledger?${params.toString()}`,
+      { method: 'GET' },
+      () => buildLocalLedgerPage(loadLocalDataset(), { ...query, limit, status })
+    );
+    return {
+      ...response,
+      entries: response.entries.map((entry) => ({
+        ...entry,
+        transaction: normalizeTransaction(entry.transaction),
+      })),
+    };
   },
 
   async dismissTransactionFlag(

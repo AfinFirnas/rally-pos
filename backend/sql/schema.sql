@@ -5,7 +5,7 @@
 -- FRESH INSTALLS ONLY. This file describes the current schema for an empty
 -- database. Databases created from the pre-Phase-1 schema must be upgraded with
 -- sql/migrations/001_phase1_tenant_events_and_tx_items.sql and then
--- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 and 004, instead
+-- sql/migrations/002_phase2_user_types_and_roles.sql, then 003, 004 and 005, instead
 -- (re-running this file does NOT reshape existing tables).
 --
 -- Role model (Phase 2):
@@ -68,8 +68,8 @@ CREATE TABLE IF NOT EXISTS public.user_types (
 );
 
 INSERT INTO public.user_types (code, display_name, description, is_system) VALUES
-    ('buyer', 'Buyer', 'Event attendee: collects stamps and buys from booths.', TRUE),
-    ('merchant', 'Merchant', 'Booth operator: runs a brand and its POS terminal.', TRUE),
+    ('buyer', 'Visitor', 'Event visitor: collects stamps and buys from booths.', TRUE),
+    ('merchant', 'Tenant', 'Tenant: runs a brand and its booth POS terminal.', TRUE),
     ('organizer', 'Organizer', 'Event organizer: full Command Center access.', TRUE),
     ('staff', 'Staff', 'Event crew: scoped to the events they are assigned to.', TRUE)
 ON CONFLICT (code) DO NOTHING;
@@ -297,6 +297,9 @@ CREATE UNIQUE INDEX IF NOT EXISTS uq_stamps_checkin_per_participant
     ON public.stamps (participant_id)
     WHERE stamp_type = 'checkin';
 
+-- One booth stamp per visitor per booth. participant_id is event-scoped
+-- (uq_participant_event_user), so this is the (event, visitor, booth) guard;
+-- checkout inserts with ON CONFLICT DO NOTHING against this index.
 CREATE UNIQUE INDEX IF NOT EXISTS uq_stamps_booth_per_participant
     ON public.stamps (participant_id, tenant_event_id)
     WHERE stamp_type = 'booth' AND tenant_event_id IS NOT NULL;
@@ -348,6 +351,12 @@ CREATE INDEX IF NOT EXISTS idx_transactions_tenant_event_status
 CREATE INDEX IF NOT EXISTS idx_transactions_flagged
     ON public.transactions (event_id, created_at DESC)
     WHERE is_flagged = TRUE;
+
+-- Keyset pagination of the organizer Master Dual-IDR Ledger (one event / all events).
+CREATE INDEX IF NOT EXISTS idx_transactions_event_created
+    ON public.transactions (event_id, created_at DESC, id DESC);
+CREATE INDEX IF NOT EXISTS idx_transactions_created
+    ON public.transactions (created_at DESC, id DESC);
 
 -- ----------------------------------------------------------------------------
 -- 10. TRANSACTION ITEMS (Immutable POS Receipt Line Items / Saved Keranjang)
@@ -435,6 +444,31 @@ CREATE INDEX IF NOT EXISTS idx_chat_event_open
 
 CREATE INDEX IF NOT EXISTS idx_chat_interested_gin
     ON public.event_chat_messages USING GIN (interested_user_ids);
+
+CREATE INDEX IF NOT EXISTS idx_chat_event_created_at
+    ON public.event_chat_messages (event_id, created_at DESC);
+
+-- ----------------------------------------------------------------------------
+-- 12. CHECKOUT IDEMPOTENCY KEYS (Phase 9, migration 005)
+-- Idempotency-Key replay cache for POST /api/pos/checkout, written in the same
+-- transaction as the order. Rows older than 24 hours are purged by the API.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.idempotency_keys (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
+    idempotency_key TEXT NOT NULL
+        CHECK (char_length(idempotency_key) BETWEEN 1 AND 255),
+    request_hash TEXT NOT NULL
+        CHECK (char_length(request_hash) = 64),
+    status_code INTEGER
+        CHECK (status_code IS NULL OR status_code BETWEEN 100 AND 599),
+    response_body JSONB,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT uq_idempotency_keys_user_key UNIQUE (user_id, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created
+    ON public.idempotency_keys (created_at);
 
 -- ----------------------------------------------------------------------------
 -- UPDATED_AT TRIGGER

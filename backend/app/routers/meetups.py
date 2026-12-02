@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from psycopg import Connection, errors as pg_errors
 
 from ..database import get_db
+from ..live_events import commit_and_publish
 from ..media import MIGRATION_004_MISSING
 from ..meetup_timers import (
     MEETUP_DURATION_DEFAULT_MINUTES,
@@ -177,6 +178,11 @@ def create_meetup_message(
                 except pg_errors.UndefinedColumn:
                     msg = _insert_message(cur, values)
 
+    commit_and_publish(
+        conn,
+        event_id,
+        [("meetup.created", {"message_id": str(msg["id"]), "message_type": msg["message_type"]})],
+    )
     return MeetupMessageEnvelope(message=EventChatMessageOut.model_validate(msg))
 
 
@@ -238,6 +244,7 @@ def close_meetup(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_004_MISSING
         ) from exc
 
+    commit_and_publish(conn, event_id, [("meetup.closed", {"message_id": str(msg["id"])})])
     return MeetupMessageEnvelope(message=EventChatMessageOut.model_validate(msg))
 
 
@@ -283,6 +290,7 @@ def toggle_meetup_interest(
             )
             updated = cur.fetchone()
 
+    commit_and_publish(conn, updated["event_id"], [("meetup.updated", {"message_id": str(updated["id"])})])
     return ToggleMeetupInterestResponse(
         message=EventChatMessageOut.model_validate(updated),
         interested=interested,

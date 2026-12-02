@@ -721,20 +721,13 @@ class PosCheckoutRequest(BaseModel):
     # migration 001 kept those ids as tenant_events.id, so both names work.
     tenant_event_id: str = Field(validation_alias=AliasChoices("tenant_event_id", "tenant_id"))
     buyer_qr_code: str = Field(min_length=4, max_length=32)
+    # Keypad amount for sales without line items. With items, the server prices
+    # every catalog line from tenant_items and computes the total itself, so
+    # this value (and client unit prices for catalog lines) is never trusted.
     actual_amount_idr: int = Field(gt=0)
     items: list[CheckoutItemIn] | None = Field(
         default=None, max_length=100, validation_alias=AliasChoices("items", "item_summary")
     )
-
-    @model_validator(mode="after")
-    def _items_must_match_total(self) -> "PosCheckoutRequest":
-        if self.items:
-            total = sum(item.unit_price_idr * item.quantity for item in self.items)
-            if total != self.actual_amount_idr:
-                raise ValueError(
-                    f"Line items total {total} IDR but actual_amount_idr is {self.actual_amount_idr} IDR."
-                )
-        return self
 
 
 class PosCheckoutResponse(BaseModel):
@@ -944,3 +937,29 @@ class TenantEventsListResponse(BaseModel):
 
 class TransactionEnvelope(BaseModel):
     transaction: TransactionOut
+
+
+# ============================================================================
+# ORGANIZER MASTER DUAL-IDR LEDGER (keyset-paginated)
+# ============================================================================
+
+LedgerStatusFilter = Literal["all", "completed", "voided", "flagged"]
+
+
+class LedgerEntryOut(BaseModel):
+    """One ledger row: the transaction plus the labels the /admin table shows."""
+
+    transaction: TransactionOut
+    event_name: str
+    booth_number: str
+    brand_name: str
+    visitor_username: str
+    visitor_qr: str
+
+
+class LedgerPageResponse(BaseModel):
+    entries: list[LedgerEntryOut]
+    total_count: int
+    has_more: bool
+    next_cursor: str | None = None
+    limit: int

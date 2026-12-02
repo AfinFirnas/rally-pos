@@ -161,7 +161,7 @@ def require_booth(user: dict[str, Any] = Depends(get_current_user)) -> dict[str,
     if not is_merchant(user) and not is_organizer(user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Merchant booth access required. Unlock a booth first.",
+            detail="Tenant booth access required. Unlock a booth first.",
         )
     return user
 

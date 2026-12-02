@@ -3,13 +3,15 @@ from __future__ import annotations
 import random
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from psycopg import Connection
 
 from ..database import get_db
+from ..live_events import commit_and_publish
 from ..ledger import format_idr, generate_ticket_code
+from ..ledger_page import LEDGER_DEFAULT_LIMIT, LEDGER_MAX_LIMIT, fetch_ledger_page
 from ..schemas import (
     ActivateColdBountyRequest,
     ActivateColdBountyResponse,
@@ -30,6 +32,8 @@ from ..schemas import (
     UpdateEventStatusRequest,
     UpdateEventStatusResponse,
     EventChatMessageOut,
+    LedgerPageResponse,
+    LedgerStatusFilter,
 )
 from ..roles import organizer_owned_booth_ids
 from ..security import require_organizer
@@ -327,6 +331,14 @@ def activate_cold_bounty(
             )
             announcement = cur.fetchone()
 
+    commit_and_publish(
+        conn,
+        event_id,
+        [
+            ("bounty.updated", {"tenant_event_ids": [str(te["id"]) for te in updated_booths]}),
+            ("meetup.created", {"message_id": str(announcement["id"]), "message_type": "admin_announcement"}),
+        ],
+    )
     return ActivateColdBountyResponse(
         tenant_events=[TenantEventOut.model_validate(te) for te in updated_booths],
         announcement=EventChatMessageOut.model_validate(announcement) if announcement else None,
@@ -358,6 +370,7 @@ def clear_cold_bounty(
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booth not found.")
             updated = attach_total_buyers_one(cur, updated)
 
+    commit_and_publish(conn, event_id, [("bounty.updated", {"tenant_event_ids": [str(updated["id"])]})])
     return TenantEventEnvelope(tenant_event=TenantEventOut.model_validate(updated))
 
 
@@ -393,6 +406,9 @@ def toggle_hidden_bounty(
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booth not found.")
             updated = attach_total_buyers_one(cur, updated)
 
+    commit_and_publish(
+        conn, updated["event_id"], [("bounty.updated", {"tenant_event_ids": [str(updated["id"])]})]
+    )
     return TenantEventEnvelope(tenant_event=TenantEventOut.model_validate(updated))
 
 
@@ -428,6 +444,7 @@ def rotate_hidden_bounties(
             )
             updated = attach_total_buyers(cur, cur.fetchall())
 
+    commit_and_publish(conn, event_id, [("bounty.updated", {"tenant_event_ids": [str(te["id"]) for te in updated]})])
     return TenantEventsListResponse(tenant_events=[TenantEventOut.model_validate(te) for te in updated])
 
 
@@ -457,3 +474,30 @@ def dismiss_transaction_flag(
             updated = attach_transaction_items_one(cur, updated)
 
     return TransactionEnvelope(transaction=TransactionOut.model_validate(updated))
+
+
+@router.get("/ledger", response_model=LedgerPageResponse)
+def get_master_ledger(
+    _: dict[str, Any] = Depends(require_organizer),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
+    event_id: Annotated[str | None, Query(description="Limit to one event (omit for all events).")] = None,
+    status_filter: Annotated[LedgerStatusFilter, Query(alias="status")] = "all",
+    q: Annotated[str | None, Query(max_length=80, description="Visitor, QR, booth, brand or event name.")] = None,
+    limit: Annotated[int, Query(ge=1, le=LEDGER_MAX_LIMIT)] = LEDGER_DEFAULT_LIMIT,
+    cursor: Annotated[str | None, Query(max_length=512)] = None,
+) -> LedgerPageResponse:
+    """Master Dual-IDR Ledger, newest first, `limit` rows per page.
+
+    Pass the previous page's `next_cursor` as `cursor` to load more; `has_more`
+    is false on the last page. `total_count` counts every row matching the
+    filters (independent of the cursor).
+    """
+    with conn.cursor() as cur:
+        return fetch_ledger_page(
+            cur,
+            event_id=event_id,
+            status_filter=status_filter,
+            search=q,
+            limit=limit,
+            cursor=cursor,
+        )

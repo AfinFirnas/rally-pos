@@ -199,7 +199,7 @@ test('Demo Mode auth and check-in grant roles like the backend', async () => {
 
   await assert.rejects(
     apiClient.switchViewMode('merchant', buyer.user.id),
-    /Unlock a merchant booth first/
+    /Unlock a Tenant booth first/
   );
 
   const joined = await apiClient.checkInEvent(

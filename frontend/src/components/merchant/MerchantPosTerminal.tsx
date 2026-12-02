@@ -59,6 +59,8 @@ import { TransactionItemsList } from '../TransactionItemsList';
 import { IdrInput } from '../IdrInput';
 import { loadQrisImage } from '../../lib/qrisImage';
 import { generateClientTxId, offlineQueue } from '../../lib/offlineQueue';
+import { resolveCheckoutAttempt, type PendingCheckout } from '../../lib/checkoutIdempotency';
+import { voidErrorForDisplay } from '../../lib/voidPinGuard';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { readPreference, usePosPreference } from '../../lib/posPreferences';
 import { apiClient } from '../../services/apiClient';
@@ -163,6 +165,9 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const activeWorkspace: WorkspaceTab = SHOW_POS_KEYPAD ? workspaceTab : 'catalog';
   const cartTotal = useMemo(() => cartTotalIdr(cart), [cart]);
   const cartItemCount = useMemo(() => cart.reduce((sum, l) => sum + l.quantity, 0), [cart]);
+  // Idempotency-Key + client_tx_id of the sale being charged. Retries of the
+  // same sale reuse them; a completed sale or a different cart starts fresh.
+  const pendingCheckoutRef = useRef<PendingCheckout | null>(null);
 
   // Tender helper (UI only). Cash defaults to "Uang Pas" (exact, follows the
   // total); a round-up preset falls back to it when the total changes.
@@ -620,7 +625,18 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         return;
       }
 
-      const clientTxId = generateClientTxId();
+      const attempt = resolveCheckoutAttempt(
+        pendingCheckoutRef.current,
+        {
+          eventId: event.id,
+          tenantEventId: booth.id,
+          participantId: selectedParticipant.id,
+          items: checkoutItems,
+        },
+        generateClientTxId
+      );
+      pendingCheckoutRef.current = attempt;
+      const clientTxId = attempt.clientTxId;
       const buyerName = userNameMap.get(selectedParticipant.user_id) ?? selectedParticipant.qr_code;
       const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
@@ -655,14 +671,17 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         return;
       }
 
-      const checkoutRes = await apiClient.processPosCheckout({
-        client_tx_id: clientTxId,
-        event_id: event.id,
-        tenant_event_id: booth.id,
-        buyer_qr_code: selectedParticipant.qr_code,
-        actual_amount_idr: chargeIdr,
-        items: checkoutItems,
-      });
+      const checkoutRes = await apiClient.processPosCheckout(
+        {
+          client_tx_id: clientTxId,
+          event_id: event.id,
+          tenant_event_id: booth.id,
+          buyer_qr_code: selectedParticipant.qr_code,
+          actual_amount_idr: chargeIdr,
+          items: checkoutItems,
+        },
+        { idempotencyKey: attempt.idempotencyKey }
+      );
 
       onDatasetChange((prev) => ({
         ...prev,
@@ -730,6 +749,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     }
 
     function resetCheckoutInputs() {
+      pendingCheckoutRef.current = null;
       setCart([]);
       setKeypadDraftIdr(0);
       setSelectedParticipantId(null);
@@ -966,9 +986,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     } catch (err) {
       await soundFeedback.playErrorTone();
       const raw = err instanceof Error ? err.message : 'Void failed.';
-      setVoidError(
-        raw.includes('INVALID_VOID_PIN') ? 'Invalid Organizer Admin PIN.' : raw
-      );
+      setVoidError(voidErrorForDisplay(raw));
     } finally {
       setVoidBusy(false);
     }

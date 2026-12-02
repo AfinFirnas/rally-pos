@@ -297,7 +297,7 @@ def switch_view_mode(
     if payload.active_view_mode == "merchant" and not is_merchant(current_user):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Unlock a merchant booth first.",
+            detail="Unlock a Tenant booth first.",
         )
 
     with conn.transaction():
