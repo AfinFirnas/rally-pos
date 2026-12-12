@@ -135,6 +135,15 @@ export interface EventParticipant {
   streak_expires_at: string | null;
   created_at: string;
   updated_at: string;
+  /**
+   * Phase 12 (migration 009): the external ticket this pass was checked in
+   * with, masked (`***-0001`), plus a display snapshot of the last verified
+   * holder. Only the pass owner and organizers receive them.
+   */
+  external_ticket_masked?: string | null;
+  holder_name?: string | null;
+  ticket_tier?: string | null;
+  last_verified_at?: string | null;
 }
 
 /** Global, persistent merchant brand (public.tenants). Reused across events. */

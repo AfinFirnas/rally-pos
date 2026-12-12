@@ -21,6 +21,7 @@ import {
   Search,
   Shield,
   ShieldAlert,
+  ShieldCheck,
   Shuffle,
   Sparkles,
   Ticket,
@@ -35,6 +36,7 @@ import { formatIdr, parseIdrInput } from '../lib/ledgerEngine';
 import { buildBoothMap, buildEventBooths, isOrganizerOwnedBooth, upsertById } from '../lib/booths';
 import { pickDefaultAdminEventId } from '../lib/adminDefaults';
 import { TransactionItemsList } from '../components/TransactionItemsList';
+import { TicketingIntegrationPanel } from '../components/admin/TicketingIntegrationPanel';
 import { UNCLAIMED_LABEL, WALK_UP_LABEL } from '../lib/walkUp';
 import { soundFeedback } from '../lib/soundFeedback';
 import { apiClient, LEDGER_DEFAULT_LIMIT, type LedgerEntry } from '../services/apiClient';
@@ -45,7 +47,7 @@ import type {
   Transaction,
 } from '../types/types';
 
-type AdminTab = 'lifecycle' | 'tickets' | 'radar' | 'bounty_fraud';
+type AdminTab = 'lifecycle' | 'tickets' | 'ticketing' | 'radar' | 'bounty_fraud';
 
 
 function csvEscape(value: string | number | boolean | null | undefined): string {
@@ -897,6 +899,7 @@ export const AdminCommandPage: React.FC = () => {
                 icon: ShieldAlert,
               },
               { id: 'tickets', label: 'Event Ticket Codes & CSV Import', icon: Ticket },
+              { id: 'ticketing', label: 'Ticket Verification', icon: ShieldCheck },
               { id: 'lifecycle', label: 'Multi-Event Lifecycle', icon: Sparkles },
             ] as const
           ).map((tab) => {
@@ -1426,6 +1429,11 @@ export const AdminCommandPage: React.FC = () => {
             </div>
           </section>
         </div>
+      )}
+
+      {/* TAB: EXTERNAL TICKET HOLDER VERIFICATION (Phase 12) */}
+      {activeTab === 'ticketing' && selectedEvent && (
+        <TicketingIntegrationPanel key={selectedEvent.id} event={selectedEvent} />
       )}
 
       {/* TAB 3: TICKET UID GENERATOR & CSV IMPORT */}

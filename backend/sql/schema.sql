@@ -5,7 +5,7 @@
 -- FRESH INSTALLS ONLY. This file describes the current schema for an empty
 -- database. Databases created from the pre-Phase-1 schema must be upgraded with
 -- sql/migrations/001_phase1_tenant_events_and_tx_items.sql and then
--- sql/migrations/002_phase2_user_types_and_roles.sql, then 003, 004, 005 and 006, instead
+-- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 009, instead
 -- (re-running this file does NOT reshape existing tables).
 --
 -- Role model (Phase 2):
@@ -201,6 +201,13 @@ CREATE TABLE IF NOT EXISTS public.event_participants (
     leaderboard_idr BIGINT NOT NULL DEFAULT 0
         CHECK (leaderboard_idr >= 0),
     streak_expires_at TIMESTAMPTZ,
+    -- Phase 12 (migration 009): external ticket this pass checked in with and a
+    -- display snapshot of the verified holder. Not a validity cache.
+    external_ticket_code TEXT,
+    holder_pairwise_id TEXT,
+    holder_name TEXT,
+    ticket_tier TEXT,
+    last_verified_at TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT uq_participant_event_user UNIQUE (event_id, user_id),
@@ -211,6 +218,10 @@ CREATE INDEX IF NOT EXISTS idx_event_participants_leaderboard
     ON public.event_participants (event_id, leaderboard_idr DESC, updated_at ASC);
 CREATE INDEX IF NOT EXISTS idx_event_participants_qr
     ON public.event_participants (event_id, UPPER(qr_code));
+-- One external ticket admits one pass per event (no ticket sharing).
+CREATE UNIQUE INDEX IF NOT EXISTS uq_event_participants_external_ticket
+    ON public.event_participants (event_id, UPPER(external_ticket_code))
+    WHERE external_ticket_code IS NOT NULL;
 
 -- ----------------------------------------------------------------------------
 -- 5. TENANTS (Global Persistent Merchant Brands)
@@ -515,6 +526,71 @@ CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created
     ON public.idempotency_keys (created_at);
 
 -- ----------------------------------------------------------------------------
+-- 13. EXTERNAL TICKET VERIFICATION (Phase 12, migration 009)
+-- event_ticketing_configs: per-event 3rd-party ticketing API settings (KYUUCON
+-- 2026, custom REST or mock). Secrets are stored encrypted, never returned.
+-- ticket_verification_logs: audit + quota observability; masked codes only.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.event_ticketing_configs (
+    event_id UUID PRIMARY KEY REFERENCES public.events (id) ON DELETE CASCADE,
+    enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    provider_type TEXT NOT NULL DEFAULT 'kyuucon_2026'
+        CHECK (provider_type IN ('kyuucon_2026', 'custom_rest', 'mock')),
+    endpoint_url TEXT NOT NULL
+        DEFAULT 'https://kyuucon-api.jagadsaga.group/v1/external/tickets/lookup'
+        CHECK (char_length(endpoint_url) BETWEEN 1 AND 2048),
+    api_key_encrypted TEXT,
+    -- Last 4 characters of the API key, for the masked "••••abcd" badge.
+    api_key_hint TEXT
+        CHECK (api_key_hint IS NULL OR char_length(api_key_hint) <= 8),
+    secret_env_key TEXT
+        CHECK (secret_env_key IS NULL OR secret_env_key ~ '^[A-Z][A-Z0-9_]{0,63}$'),
+    signing_secret_encrypted TEXT,
+    hmac_enabled BOOLEAN NOT NULL DEFAULT FALSE,
+    accepted_event_ids JSONB NOT NULL DEFAULT '[]'::jsonb
+        CHECK (jsonb_typeof(accepted_event_ids) = 'array'),
+    requested_fields JSONB
+        CHECK (requested_fields IS NULL OR jsonb_typeof(requested_fields) = 'array'),
+    custom_adapter_config JSONB
+        CHECK (custom_adapter_config IS NULL OR jsonb_typeof(custom_adapter_config) = 'object'),
+    timeout_ms INT NOT NULL DEFAULT 2500
+        CHECK (timeout_ms BETWEEN 500 AND 10000),
+    failure_policy TEXT NOT NULL DEFAULT 'strict'
+        CHECK (failure_policy IN ('strict', 'fail_open_if_checked_in')),
+    locked_until TIMESTAMPTZ,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS public.ticket_verification_logs (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    event_id UUID NOT NULL REFERENCES public.events (id) ON DELETE CASCADE,
+    participant_id UUID REFERENCES public.event_participants (id) ON DELETE SET NULL,
+    trigger_source TEXT NOT NULL
+        CHECK (trigger_source IN ('pos_pass_scan', 'claim_receipt_qr', 'admin_test', 'event_check_in')),
+    ticket_code_masked TEXT NOT NULL
+        CHECK (char_length(ticket_code_masked) BETWEEN 1 AND 16),
+    result_status TEXT NOT NULL
+        CHECK (result_status IN (
+            'VALID', 'UNPAID', 'INACTIVE', 'NOT_FOUND',
+            'PASS_MISMATCH', 'TEMP_LOCKED', 'UPSTREAM_ERROR'
+        )),
+    -- TRUE when the scan / claim was let through (VALID, or fail-open).
+    allowed BOOLEAN NOT NULL DEFAULT FALSE,
+    http_status INT,
+    upstream_request_id TEXT,
+    rate_limit_remaining INT,
+    daily_quota_remaining INT,
+    latency_ms INT NOT NULL CHECK (latency_ms >= 0),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_ticket_verification_logs_event_created
+    ON public.ticket_verification_logs (event_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_ticket_verification_logs_participant
+    ON public.ticket_verification_logs (participant_id, created_at DESC)
+    WHERE participant_id IS NOT NULL;
+
+-- ----------------------------------------------------------------------------
 -- UPDATED_AT TRIGGER
 -- ----------------------------------------------------------------------------
 CREATE OR REPLACE FUNCTION public.set_updated_at()
@@ -550,6 +626,11 @@ CREATE TRIGGER trg_tenants_updated_at
 DROP TRIGGER IF EXISTS trg_tenant_events_updated_at ON public.tenant_events;
 CREATE TRIGGER trg_tenant_events_updated_at
     BEFORE UPDATE ON public.tenant_events
+    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_event_ticketing_configs_updated_at ON public.event_ticketing_configs;
+CREATE TRIGGER trg_event_ticketing_configs_updated_at
+    BEFORE UPDATE ON public.event_ticketing_configs
     FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 -- ----------------------------------------------------------------------------

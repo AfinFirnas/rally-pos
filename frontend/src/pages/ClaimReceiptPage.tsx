@@ -3,6 +3,8 @@ import { Link, useParams } from 'react-router-dom';
 import {
   AlertTriangle,
   Award,
+  BadgeCheck,
+  CloudOff,
   CheckCircle2,
   Loader2,
   ReceiptText,
@@ -17,11 +19,17 @@ import { stripCheckInPrefix, CHECK_IN_REQUIRED_PREFIX } from '../lib/walkUp';
 import { upsertById } from '../lib/booths';
 import { soundFeedback } from '../lib/soundFeedback';
 import { apiClient, ApiHttpError, type ClaimOrderResponse } from '../services/apiClient';
+import {
+  holderPillLabel,
+  TICKET_PREFIX,
+  TICKET_SERVICE_UNAVAILABLE_MESSAGE,
+} from '../lib/ticketVerification';
 
 type ClaimState =
   | { kind: 'loading' }
   | { kind: 'success'; res: ClaimOrderResponse }
   | { kind: 'check_in'; message: string; eventName: string | null }
+  | { kind: 'ticket'; unavailable: boolean; message: string }
   | { kind: 'error'; status: number; message: string };
 
 function eventNameFromCheckIn(message: string): string | null {
@@ -69,6 +77,14 @@ export const ClaimReceiptPage: React.FC = () => {
           message: stripCheckInPrefix(message),
           eventName: eventNameFromCheckIn(message),
         });
+        return;
+      }
+      if (message.startsWith(TICKET_PREFIX)) {
+        setState({ kind: 'ticket', unavailable: false, message: message.slice(TICKET_PREFIX.length) });
+        return;
+      }
+      if (message === TICKET_SERVICE_UNAVAILABLE_MESSAGE) {
+        setState({ kind: 'ticket', unavailable: true, message });
         return;
       }
       setState({ kind: 'error', status, message });
@@ -131,6 +147,43 @@ export const ClaimReceiptPage: React.FC = () => {
               >
                 Try again
               </button>
+            </div>
+          </div>
+        )}
+
+        {state.kind === 'ticket' && (
+          <div role="alert" className="mt-4 space-y-3">
+            <p className="flex items-center gap-2 text-sm font-semibold text-ink">
+              {state.unavailable ? (
+                <CloudOff className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+              ) : (
+                <Ticket className="h-4 w-4 shrink-0 text-danger" aria-hidden="true" />
+              )}
+              {state.unavailable ? 'Ticket check temporarily unavailable' : 'Ticket not verified'}
+            </p>
+            <p className="text-sm text-ink">{state.message}</p>
+            {state.unavailable ? (
+              <p className="rounded-xl border border-line bg-raised px-3 py-2 text-xs text-ink">
+                Your Claim QR is still valid. Nothing was claimed yet, so you can retry in a moment.
+              </p>
+            ) : (
+              <p className="text-xs text-ink-muted">
+                The receipt stays unclaimed. Ask the organizer's help desk to check your ticket.
+              </p>
+            )}
+            <div className="flex flex-wrap gap-2">
+              {state.unavailable && (
+                <button
+                  type="button"
+                  onClick={() => void runClaim()}
+                  className="tm-btn-primary min-h-[44px] flex-1 px-4 text-sm"
+                >
+                  Retry
+                </button>
+              )}
+              <Link to="/events" className="tm-btn-secondary min-h-[44px] flex-1 px-4 text-sm">
+                Browse events
+              </Link>
             </div>
           </div>
         )}
@@ -213,6 +266,16 @@ const ClaimSuccess: React.FC<{ res: ClaimOrderResponse }> = ({ res }) => {
         </div>
         {tx.items.length > 0 && <TransactionItemsList items={tx.items} className="mt-2" />}
       </div>
+
+      {res.ticket_verification?.allowed && res.ticket_verification.valid && (
+        <p className="flex items-center gap-1.5 rounded-full bg-accent-soft px-3 py-1.5 text-xs font-bold text-accent-strong">
+          <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="truncate">{holderPillLabel(res.ticket_verification)}</span>
+        </p>
+      )}
+      {res.ticket_verification?.warning_message && (
+        <p className="text-xs text-ink-muted">{res.ticket_verification.warning_message}</p>
+      )}
 
       <div
         className={`flex items-center gap-2 rounded-xl px-3 py-2 text-sm font-medium ${

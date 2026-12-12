@@ -838,6 +838,25 @@ Query: `event_id` (optional), `status` = `all` | `completed` | `voided` | `flagg
 
 ---
 
+## 6b. External Ticket Holder Verification (Phase 12)
+
+Off by default per event. When enabled, the server performs a **fresh** upstream lookup on every POS pass scan, POS checkout with a visitor (unless the same pass had an allowed scan in the last 10 minutes), Claim Receipt and external-ticket check-in. Lookups are never cached; raw ticket codes and secrets are never logged or returned (codes appear masked, e.g. `***-0001`).
+
+Blocked passes: `403` with a message starting `Ticket not verified: ` (`UNPAID`, `INACTIVE`, `NOT_FOUND`, `PASS_MISMATCH`). Provider down or rate-limited under the `strict` policy: `503` with `Retry-After`; a Claim QR is **not** consumed, so the visitor can retry.
+
+| Method | Path | Who | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/api/events/{event_id}/ticketing` | public | `{ event_id, enabled, provider_type, provider_label }` |
+| `GET` | `/api/events/{event_id}/participants/lookup?code=EV-XXXXXX` | booth owner at the event, organizer | `{ participant, username, ticket_verification }`; always `200` for a known pass, `ticket_verification.allowed=false` when blocked (null when the event does not verify) |
+| `GET` | `/api/admin/events/{event_id}/ticketing-config` | organizer | masked: `has_api_key`, `api_key_hint` (`••••xxxx`), `has_signing_secret`, never plaintext |
+| `PUT` | `/api/admin/events/{event_id}/ticketing-config` | organizer | SSRF-checked URL; new `api_key` / `signing_secret` are encrypted (write-only); `clear_api_key` / `clear_signing_secret` remove them |
+| `POST` | `/api/admin/events/{event_id}/ticketing-config/test` | organizer | `{ ticket_code, config? }` → `valid`, `status`, holder/pass preview, `http_status`, `latency_ms`, `upstream_request_id`, quota headers |
+| `GET` | `/api/admin/events/{event_id}/ticketing-config/logs` | organizer | latest 20 masked verification logs |
+
+`POST /api/events/{event_id}/check-in` also accepts an external ticket code on verified events (one code per pass: `409` if another visitor linked it). `CheckInResponse` and `ClaimOrderResponse` carry an optional `ticket_verification`.
+
+---
+
 ## 7. Live Updates (Server-Sent Events)
 
 ### `GET /api/events/:eventId/stream`

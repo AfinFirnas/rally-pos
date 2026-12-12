@@ -22,6 +22,7 @@ from ..ledger import calculate_dual_idr_checkout, evaluate_void_reversal, parse_
 from ..live_events import commit_and_publish
 from ..roles import is_organizer
 from ..schemas import (
+    TicketVerificationOut,
     ClaimOrderRequest,
     ClaimOrderResponse,
     EventParticipantOut,
@@ -31,6 +32,8 @@ from ..schemas import (
     TransactionOut,
 )
 from ..security import get_current_user, require_booth
+from ..services.ticketing import TICKET_NOT_LINKED_MESSAGE, load_enabled_config, raise_for_outcome
+from .ticketing import verify_participant_pass
 from ..tenant_stats import (
     attach_total_buyers_one,
     attach_transaction_items_one,
@@ -110,6 +113,54 @@ def _claim_response(
     )
 
 
+def _verify_claimant_ticket(
+    conn: Connection[dict[str, Any]], *, token: str, user_id: str
+) -> TicketVerificationOut | None:
+    """Phase 12: fresh external-ticket lookup BEFORE the claim token is locked.
+
+    Only for a claim that would otherwise succeed (unclaimed, unexpired,
+    caller has a pass) on an event that verifies tickets. A rejected ticket is
+    403; an unavailable provider is 503 under the strict policy. Either way
+    nothing was locked or consumed, so the visitor can retry the same token.
+    Every other case returns None and the locked path below decides.
+    """
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT event_id, participant_id, status,
+                           (claim_expires_at IS NOT NULL AND claim_expires_at > NOW()) AS claimable
+                    FROM public.transactions
+                    WHERE claim_token = %s
+                    """,
+                    (token,),
+                )
+                tx = cur.fetchone()
+                if not tx or tx["participant_id"] is not None or tx["status"] == "voided" or not tx["claimable"]:
+                    return None
+                cur.execute(
+                    "SELECT * FROM public.event_participants WHERE event_id = %s AND user_id = %s",
+                    (tx["event_id"], user_id),
+                )
+                participant = cur.fetchone()
+    except pg_errors.UndefinedColumn:
+        return None  # migration 006 missing: the locked path reports it
+    if not participant:
+        return None
+    event_id = str(tx["event_id"])
+    config = load_enabled_config(event_id, conn)
+    if config is None:
+        return None
+    verification, outcome = verify_participant_pass(
+        participant, event_id=event_id, trigger_source="claim_receipt_qr", config=config
+    )
+    if outcome is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=TICKET_NOT_LINKED_MESSAGE)
+    raise_for_outcome(outcome)
+    return verification
+
+
 # ----------------------------------------------------------------------------
 # POST /api/orders/claim
 # ----------------------------------------------------------------------------
@@ -125,10 +176,15 @@ def claim_order(
     428 caller has no pass for the event yet (the token is NOT consumed: check
     in, then retry while it is still valid). Re-opening a receipt you already
     claimed returns it again with newly_claimed = false.
+
+    Phase 12: on an event that verifies tickets, the caller's external ticket
+    is looked up first: 403 if it is rejected, 503 if the provider is down
+    (strict policy). Neither consumes the token.
     """
     token = payload.claim_token.strip()
     user_id = str(current_user["id"])
     notices: list[tuple[str, dict[str, Any]]] = []
+    ticket_verification = _verify_claimant_ticket(conn, token=token, user_id=user_id)
 
     with conn.transaction():
         with conn.cursor() as cur:
@@ -310,6 +366,7 @@ def claim_order(
                 already_had_stamp=existing_stamp is not None,
                 newly_claimed=True,
             )
+            response.ticket_verification = ticket_verification
 
     notice = {"transaction_id": str(tx["id"]), "tenant_event_id": str(tx["tenant_event_id"])}
     notices.append(

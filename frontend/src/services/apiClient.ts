@@ -69,6 +69,32 @@ import {
   toApiUser,
   toUserRecord,
 } from '../lib/roles';
+import {
+  decideAllowed,
+  defaultConfigView,
+  EXTERNAL_TICKET_TAKEN_MESSAGE,
+  hasRecentAllowedScan,
+  httpStatusFor,
+  KYUUCON_DEFAULT_ENDPOINT,
+  loadDemoTicketingStore,
+  maskTicketCode,
+  mockLookup,
+  normalizeTicketCode,
+  notLinkedVerification,
+  PROVIDER_LABELS,
+  resetDemoTicketingStore,
+  saveDemoTicketingStore,
+  TICKET_NOT_LINKED_MESSAGE,
+  toVerification,
+  type EventTicketingStatus,
+  type LookupResult,
+  type TicketingConfigInput,
+  type TicketingConfigView,
+  type TicketingLogEntry,
+  type TicketingTestResult,
+  type TicketTriggerSource,
+  type TicketVerification,
+} from '../lib/ticketVerification';
 import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import type {
   ChatMessageType,
@@ -269,9 +295,19 @@ export interface CheckInResponse {
   ticket_uid?: TicketUid;
   user?: User;
   is_new_join: boolean;
+  /** Phase 12: set when the visitor checked in with an external ticket code. */
+  ticket_verification?: TicketVerification | null;
 }
 
 export type LinkBoothRequest = CheckInRequest;
+
+/** GET /api/events/{id}/participants/lookup: POS pass scan. */
+export interface ParticipantLookupResponse {
+  participant: EventParticipant;
+  username: string;
+  /** null when the event does not verify tickets. */
+  ticket_verification: TicketVerification | null;
+}
 
 /**
  * Phase 11: one-time, account-level Tenant brand (POST /api/tenants). No event,
@@ -376,6 +412,8 @@ export interface ClaimOrderResponse {
   hidden_bounty_bonus_idr: number;
   /** false when the same visitor re-opens a receipt they already claimed. */
   newly_claimed: boolean;
+  /** Phase 12: the fresh ticket lookup done before the claim. */
+  ticket_verification?: TicketVerification | null;
 }
 
 export interface RevokeClaimResponse {
@@ -924,6 +962,249 @@ export function buildLocalLedgerPage(
 // STANDALONE REST API CLIENT (WITH AUTOMATIC LOCAL FALLBACK)
 // ============================================================================
 
+
+// ============================================================================
+// PHASE 12: DEMO MODE TICKET VERIFICATION (mirror of the backend service)
+// Demo Mode always answers from the built-in mock KYUUCON table, whatever
+// provider is configured: a browser must never hold or send live API keys.
+// ============================================================================
+function demoEnabledTicketingConfig(eventId: string): TicketingConfigView | null {
+  const config = loadDemoTicketingStore().configs[eventId];
+  return config && config.enabled ? config : null;
+}
+
+function demoTicketLookup(args: {
+  eventId: string;
+  code: string;
+  source: TicketTriggerSource;
+  participant: EventParticipant | null;
+  config: TicketingConfigView;
+}): { result: LookupResult; verification: TicketVerification } {
+  const code = normalizeTicketCode(args.code);
+  const masked = maskTicketCode(code);
+  const result = mockLookup(code, args.config.accepted_event_ids);
+  const { allowed, warning } = decideAllowed(
+    result,
+    args.config.failure_policy,
+    args.participant?.last_verified_at ?? null
+  );
+  const nowIso = new Date().toISOString();
+  const store = loadDemoTicketingStore();
+  const log: TicketingLogEntry = {
+    id: createUuid(),
+    event_id: args.eventId,
+    participant_id: args.participant?.id ?? null,
+    trigger_source: args.source,
+    ticket_code_masked: masked,
+    result_status: result.status,
+    allowed,
+    http_status: result.http_status,
+    upstream_request_id: result.upstream_request_id,
+    rate_limit_remaining: result.rate_limit_remaining,
+    daily_quota_remaining: result.daily_quota_remaining,
+    latency_ms: result.latency_ms,
+    created_at: nowIso,
+  };
+  saveDemoTicketingStore({ ...store, logs: [log, ...store.logs] });
+  return { result, verification: toVerification(result, allowed, masked, warning, nowIso) };
+}
+
+/** A VALID lookup refreshes the pass's holder snapshot (never a validity cache). */
+function withHolderSnapshot(participant: EventParticipant, result: LookupResult, nowIso: string): EventParticipant {
+  if (result.status !== 'VALID') return participant;
+  return {
+    ...participant,
+    holder_name: result.holder_name,
+    ticket_tier: result.ticket_tier,
+    last_verified_at: nowIso,
+  };
+}
+
+/**
+ * Fresh lookup of the ticket a pass checked in with. null when the event
+ * does not verify tickets. Throws 403 / 503 (like the backend) when
+ * `enforce` is set and the pass may not be used.
+ */
+function demoVerifyPass(
+  participant: EventParticipant,
+  source: TicketTriggerSource,
+  enforce: boolean
+): { verification: TicketVerification; participant: EventParticipant } | null {
+  const config = demoEnabledTicketingConfig(participant.event_id);
+  if (!config) return null;
+  const code = loadDemoTicketingStore().external_codes[participant.id];
+  if (!code) {
+    if (enforce) throw new ApiHttpError(TICKET_NOT_LINKED_MESSAGE, 403);
+    return { verification: notLinkedVerification(), participant };
+  }
+  const { result, verification } = demoTicketLookup({
+    eventId: participant.event_id,
+    code,
+    source,
+    participant,
+    config,
+  });
+  if (enforce && !verification.allowed) {
+    throw new ApiHttpError(verification.message ?? TICKET_NOT_LINKED_MESSAGE, httpStatusFor(result.status));
+  }
+  return { verification, participant: withHolderSnapshot(participant, result, verification.checked_at) };
+}
+
+function replaceParticipant(ds: DemoSeedDataset, participant: EventParticipant): DemoSeedDataset {
+  return {
+    ...ds,
+    event_participants: ds.event_participants.map((p) => (p.id === participant.id ? participant : p)),
+  };
+}
+
+function demoConfigFromInput(
+  eventId: string,
+  input: TicketingConfigInput,
+  saved: TicketingConfigView
+): TicketingConfigView {
+  const endpoint =
+    input.endpoint_url.trim() || (input.provider_type === 'kyuucon_2026' ? KYUUCON_DEFAULT_ENDPOINT : saved.endpoint_url);
+  if (input.provider_type !== 'mock' && !/^https:\/\//i.test(endpoint)) {
+    throw new ApiHttpError('Endpoint URL must use https://.', 422);
+  }
+  if (input.provider_type === 'custom_rest' && !input.custom_adapter_config?.response_mapping) {
+    throw new ApiHttpError("Custom adapter config is invalid: map at least 'valid' or 'ticket_status'.", 422);
+  }
+  const apiKey = input.clear_api_key ? null : input.api_key?.trim() || null;
+  const hasApiKey = input.clear_api_key ? false : Boolean(apiKey) || saved.has_api_key;
+  const hasSigning = input.clear_signing_secret ? false : Boolean(input.signing_secret?.trim()) || saved.has_signing_secret;
+  if (input.enabled && input.provider_type !== 'mock' && !hasApiKey && !input.secret_env_key) {
+    throw new ApiHttpError('Add an API key (or a KYUUCON_* env var name) before enabling live verification.', 422);
+  }
+  if (input.hmac_enabled && !hasSigning) {
+    throw new ApiHttpError('HMAC signing is on but no signing secret is saved.', 422);
+  }
+  return {
+    ...saved,
+    event_id: eventId,
+    enabled: input.enabled,
+    provider_type: input.provider_type,
+    endpoint_url: endpoint,
+    has_api_key: hasApiKey,
+    // Demo Mode keeps only the masked hint, never the key itself.
+    api_key_hint: apiKey ? (apiKey.length >= 12 ? `••••${apiKey.slice(-4)}` : null) : input.clear_api_key ? null : saved.api_key_hint,
+    api_key_source: hasApiKey ? 'stored' : 'none',
+    secret_env_key: input.secret_env_key?.trim() || null,
+    has_signing_secret: hasSigning,
+    hmac_enabled: input.hmac_enabled,
+    accepted_event_ids: [...input.accepted_event_ids],
+    requested_fields: input.requested_fields && input.requested_fields.length > 0 ? [...input.requested_fields] : null,
+    custom_adapter_config: input.custom_adapter_config,
+    timeout_ms: input.timeout_ms,
+    failure_policy: input.failure_policy,
+    updated_at: new Date().toISOString(),
+  };
+}
+
+
+/** Phase 12 Demo Mode mirror of the backend's external-ticket check-in. */
+function demoExternalCheckIn(
+  prev: DemoSeedDataset,
+  event: Event,
+  currentUser: UserRecord,
+  code: string,
+  config: TicketingConfigView
+): { next: DemoSeedDataset; result: CheckInResponse } {
+  const store = loadDemoTicketingStore();
+  const existing =
+    prev.event_participants.find((p) => p.event_id === event.id && p.user_id === currentUser.id) ?? null;
+  const takenBy = Object.entries(store.external_codes).find(
+    ([pid, c]) => c === code && pid !== existing?.id && prev.event_participants.some((p) => p.id === pid && p.event_id === event.id)
+  );
+  if (takenBy) throw new ApiHttpError(EXTERNAL_TICKET_TAKEN_MESSAGE, 409);
+
+  const { result, verification } = demoTicketLookup({
+    eventId: event.id,
+    code,
+    source: 'event_check_in',
+    participant: existing,
+    config,
+  });
+  if (!verification.allowed) {
+    throw new ApiHttpError(verification.message ?? TICKET_NOT_LINKED_MESSAGE, httpStatusFor(result.status));
+  }
+
+  const nowIso = verification.checked_at;
+  const isNew = !existing;
+  const base: EventParticipant = existing ?? {
+    id: createUuid(),
+    event_id: event.id,
+    user_id: currentUser.id,
+    qr_code: generateCryptographicQrCode(
+      new Set(prev.event_participants.filter((p) => p.event_id === event.id).map((p) => p.qr_code))
+    ),
+    actual_spent_idr: 0,
+    leaderboard_idr: 0,
+    streak_expires_at: null,
+    created_at: nowIso,
+    updated_at: nowIso,
+  };
+  const participant: EventParticipant = {
+    ...withHolderSnapshot(base, result, nowIso),
+    external_ticket_masked: maskTicketCode(code),
+    updated_at: nowIso,
+  };
+  const stamp: Stamp =
+    prev.stamps.find(
+      (s) => s.event_id === event.id && s.participant_id === participant.id && s.stamp_type === 'checkin'
+    ) ?? {
+      id: createUuid(),
+      event_id: event.id,
+      participant_id: participant.id,
+      tenant_event_id: null,
+      stamp_type: 'checkin',
+      unlocked_at: nowIso,
+    };
+  saveDemoTicketingStore({
+    ...loadDemoTicketingStore(),
+    external_codes: { ...loadDemoTicketingStore().external_codes, [participant.id]: code },
+  });
+
+  const assignments = grantRole(prev.user_role_assignments, {
+    userId: currentUser.id,
+    role: BUYER,
+    eventId: null,
+    createdAt: nowIso,
+    createId: createUuid,
+  });
+  const brandIds = new Set(findUserBrands(prev, currentUser.id).map((b) => b.id));
+  const joined = new Set([
+    ...prev.event_participants.filter((p) => p.user_id === currentUser.id).map((p) => p.event_id),
+    ...prev.tenant_events.filter((te) => brandIds.has(te.tenant_id)).map((te) => te.event_id),
+    event.id,
+  ]);
+  const updatedUser: UserRecord = { ...currentUser, events_count: joined.size, updated_at: nowIso };
+  const next: DemoSeedDataset = {
+    ...prev,
+    event_participants: isNew
+      ? [...prev.event_participants, participant]
+      : prev.event_participants.map((p) => (p.id === participant.id ? participant : p)),
+    stamps: prev.stamps.some((s) => s.id === stamp.id) ? prev.stamps : [...prev.stamps, stamp],
+    users: prev.users.map((u) => (u.id === currentUser.id ? updatedUser : u)),
+    user_role_assignments: assignments,
+  };
+  return {
+    next,
+    result: {
+      event,
+      role_type: BUYER,
+      participant,
+      tenant: null,
+      tenant_event: null,
+      is_new_brand: false,
+      check_in_stamp: stamp,
+      user: hydrateUser(next, updatedUser),
+      is_new_join: isNew,
+      ticket_verification: verification,
+    },
+  };
+}
+
 export const apiClient = {
   isRemoteConfigured(): boolean {
     return isRemoteApiConfigured;
@@ -936,6 +1217,7 @@ export const apiClient = {
   resetLocalState(): void {
     const fresh = cloneSeedDataset();
     saveLocalDataset(fresh);
+    resetDemoTicketingStore();
     setAuthToken(null);
     setLocalSessionUserId(null);
   },
@@ -1444,6 +1726,10 @@ export const apiClient = {
               t.event_id === eventId && t.uid_code.toUpperCase() === normalizedCode
           );
           if (!ticket) {
+            const ticketing = demoEnabledTicketingConfig(eventId);
+            if (ticketing) {
+              return demoExternalCheckIn(prev, targetEvent, currentUser, normalizedCode, ticketing);
+            }
             throw new Error(
               `Event Ticket Code "${normalizedCode}" is invalid for ${targetEvent.name}.`
             );
@@ -2108,6 +2394,20 @@ export const apiClient = {
           const brand = prev.tenants.find((t) => t.id === booth.tenant_id);
 
           const normalizedQr = (payload.buyer_qr_code ?? '').trim().toUpperCase();
+          if (normalizedQr) {
+            // Phase 12: a verified event re-checks the visitor's ticket unless a
+            // POS pass scan let them through in the last 10 minutes.
+            const pass = prev.event_participants.find(
+              (p) => p.event_id === event.id && p.qr_code.toUpperCase() === normalizedQr
+            );
+            if (
+              pass &&
+              demoEnabledTicketingConfig(event.id) &&
+              !hasRecentAllowedScan(loadDemoTicketingStore().logs, pass.id)
+            ) {
+              demoVerifyPass(pass, 'pos_pass_scan', true);
+            }
+          }
           if (!normalizedQr) {
             // Walk-up sale: book it on the booth, credit a visitor when claimed.
             const priced = priceCheckoutLines(
@@ -2560,10 +2860,14 @@ export const apiClient = {
           if (!tx.claim_expires_at || Date.parse(tx.claim_expires_at) <= Date.now()) {
             throw new ApiHttpError(CLAIM_EXPIRED_MESSAGE, 410);
           }
-          const participant = prev.event_participants.find(
+          const passBeforeCheck = prev.event_participants.find(
             (p) => p.event_id === event.id && p.user_id === me
           );
-          if (!participant) throw new ApiHttpError(checkInRequiredMessage(event.name), 428);
+          if (!passBeforeCheck) throw new ApiHttpError(checkInRequiredMessage(event.name), 428);
+          // Phase 12: fresh ticket lookup before binding; a throw here leaves
+          // the claim token untouched (nothing is saved), like the backend.
+          const ticketCheck = demoVerifyPass(passBeforeCheck, 'claim_receipt_qr', true);
+          const participant = ticketCheck?.participant ?? passBeforeCheck;
 
           const existingStamp = prev.stamps.some(
             (s) =>
@@ -2640,7 +2944,10 @@ export const apiClient = {
               ),
             },
             result: {
-              response: receipt(claimed, updatedParticipant, unlocked, existingStamp, true),
+              response: {
+                ...receipt(claimed, updatedParticipant, unlocked, existingStamp, true),
+                ticket_verification: ticketCheck?.verification ?? null,
+              },
               notice: {
                 eventId: event.id,
                 data: {
@@ -3428,6 +3735,113 @@ export const apiClient = {
             result: { transaction: updated },
           };
         })
+    );
+  },
+  // --------------------------------------------------------------------------
+  // PHASE 12: 3RD-PARTY TICKET HOLDER VERIFICATION
+  // --------------------------------------------------------------------------
+
+  /** Public: does this event verify visitor tickets? */
+  async getEventTicketing(eventId: string): Promise<EventTicketingStatus> {
+    return requestWithFallback<EventTicketingStatus>(
+      `/api/events/${encodeURIComponent(eventId)}/ticketing`,
+      { method: 'GET' },
+      () => {
+        const config = demoEnabledTicketingConfig(eventId);
+        return {
+          event_id: eventId,
+          enabled: Boolean(config),
+          provider_type: config?.provider_type ?? null,
+          provider_label: config ? PROVIDER_LABELS[config.provider_type] : null,
+        };
+      }
+    );
+  },
+
+  /** POS pass scan: the visitor plus a FRESH ticket lookup on verified events. */
+  async lookupParticipantForPos(eventId: string, code: string): Promise<ParticipantLookupResponse> {
+    const clean = code.trim();
+    return requestWithFallback<ParticipantLookupResponse>(
+      `/api/events/${encodeURIComponent(eventId)}/participants/lookup?code=${encodeURIComponent(clean)}`,
+      { method: 'GET' },
+      () =>
+        mutateLocalDataset((prev) => {
+          const participant = prev.event_participants.find(
+            (p) => p.event_id === eventId && (p.id === clean || p.qr_code.toUpperCase() === clean.toUpperCase())
+          );
+          if (!participant) throw new ApiHttpError(visitorQrNotRegisteredMessage(clean.toUpperCase()), 404);
+          const username = prev.users.find((u) => u.id === participant.user_id)?.username ?? 'Visitor';
+          const checked = demoVerifyPass(participant, 'pos_pass_scan', false);
+          const next = checked ? replaceParticipant(prev, checked.participant) : prev;
+          return {
+            next,
+            result: {
+              participant: checked?.participant ?? participant,
+              username,
+              ticket_verification: checked?.verification ?? null,
+            },
+          };
+        })
+    );
+  },
+
+  async getTicketingConfig(eventId: string): Promise<TicketingConfigView> {
+    return requestWithFallback<TicketingConfigView>(
+      `/api/admin/events/${encodeURIComponent(eventId)}/ticketing-config`,
+      { method: 'GET' },
+      () => loadDemoTicketingStore().configs[eventId] ?? defaultConfigView(eventId)
+    );
+  },
+
+  async saveTicketingConfig(eventId: string, input: TicketingConfigInput): Promise<TicketingConfigView> {
+    return requestWithFallback<TicketingConfigView>(
+      `/api/admin/events/${encodeURIComponent(eventId)}/ticketing-config`,
+      { method: 'PUT', body: JSON.stringify(input) },
+      () => {
+        const store = loadDemoTicketingStore();
+        const saved = store.configs[eventId] ?? defaultConfigView(eventId);
+        const next = demoConfigFromInput(eventId, input, saved);
+        saveDemoTicketingStore({ ...store, configs: { ...store.configs, [eventId]: next } });
+        return next;
+      }
+    );
+  },
+
+  /** Live lookup preview through the saved config, or the unsaved form values. */
+  async testTicketingConfig(
+    eventId: string,
+    ticketCode: string,
+    draft?: TicketingConfigInput
+  ): Promise<TicketingTestResult> {
+    return requestWithFallback<TicketingTestResult>(
+      `/api/admin/events/${encodeURIComponent(eventId)}/ticketing-config/test`,
+      { method: 'POST', body: JSON.stringify({ ticket_code: ticketCode, config: draft ?? null }) },
+      () => {
+        const saved = loadDemoTicketingStore().configs[eventId] ?? defaultConfigView(eventId);
+        const config = draft ? demoConfigFromInput(eventId, draft, saved) : saved;
+        const { result } = demoTicketLookup({ eventId, code: ticketCode, source: 'admin_test', participant: null, config });
+        const simulated =
+          config.provider_type === 'mock'
+            ? null
+            : `Demo Mode: simulated with the built-in mock (no request was sent to ${PROVIDER_LABELS[config.provider_type]}).`;
+        return {
+          ...result,
+          allowed: result.valid,
+          warning_message: [result.warning_message, simulated].filter(Boolean).join(' ') || null,
+          ticket_code_masked: maskTicketCode(ticketCode),
+          locked_until: null,
+          provider_type: config.provider_type,
+          tested_saved_config: !draft,
+        };
+      }
+    );
+  },
+
+  async getTicketingLogs(eventId: string): Promise<{ logs: TicketingLogEntry[] }> {
+    return requestWithFallback<{ logs: TicketingLogEntry[] }>(
+      `/api/admin/events/${encodeURIComponent(eventId)}/ticketing-config/logs`,
+      { method: 'GET' },
+      () => ({ logs: loadDemoTicketingStore().logs.filter((l) => l.event_id === eventId).slice(0, 20) })
     );
   },
 };

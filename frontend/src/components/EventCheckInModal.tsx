@@ -1,9 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, CheckCircle2, Ticket, X } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CheckCircle2, ShieldCheck, Ticket, X } from 'lucide-react';
 import { type JoinEventResult, useApp } from '../context/AppContext';
 import { findUserBooth, findUserBrands } from '../lib/booths';
 import { soundFeedback } from '../lib/soundFeedback';
-import { ApiHttpError } from '../services/apiClient';
+import { apiClient, ApiHttpError } from '../services/apiClient';
+import { holderPillLabel } from '../lib/ticketVerification';
 import { DemoTicketPills } from './DemoTicketPills';
 import type { Event } from '../types/types';
 
@@ -58,6 +59,23 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
   const [boothNumberError, setBoothNumberError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [checkInResult, setCheckInResult] = useState<JoinEventResult | null>(null);
+  const [verifierLabel, setVerifierLabel] = useState<string | null>(null);
+
+  // Phase 12: events that verify 3rd-party tickets also accept the external code.
+  useEffect(() => {
+    if (!isOpen || !event) return;
+    let cancelled = false;
+    setVerifierLabel(null);
+    apiClient
+      .getEventTicketing(event.id)
+      .then((status) => {
+        if (!cancelled && status.enabled) setVerifierLabel(status.provider_label ?? 'the ticketing provider');
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, event]);
 
   useEffect(() => {
     if (isOpen) {
@@ -178,6 +196,19 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
               </p>
             </div>
 
+            {checkInResult.participant.holder_name && (
+              <p className="flex items-center justify-center gap-1.5 rounded-full bg-accent-soft px-3 py-1.5 text-xs font-bold text-accent-strong">
+                <BadgeCheck className="h-4 w-4 shrink-0" aria-hidden="true" />
+                <span className="truncate">
+                  {holderPillLabel({
+                    holder_name: checkInResult.participant.holder_name,
+                    ticket_tier: checkInResult.participant.ticket_tier ?? null,
+                    external_event_title: null,
+                  })}
+                </span>
+              </p>
+            )}
+
             <div className="rounded-xl border border-line bg-recess p-4 text-center">
               <p className="text-xs font-medium text-ink-muted">Your Event Pass ID</p>
               <p className="mt-1 font-mono text-2xl font-extrabold tracking-widest text-brand-highlight tabular-nums">
@@ -243,6 +274,16 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
                   </button>
                 )}
               </div>
+
+              {verifierLabel && (
+                <p className="mt-2 flex items-start gap-1.5 text-[11px] text-ink-muted">
+                  <ShieldCheck className="mt-0.5 h-3.5 w-3.5 shrink-0 text-brand-highlight" aria-hidden="true" />
+                  <span>
+                    Tickets are verified live with <strong className="text-ink">{verifierLabel}</strong>. You can
+                    enter the ticket code from your {verifierLabel.split(' (')[0]} ticket.
+                  </span>
+                </p>
+              )}
 
               <DemoTicketPills
                 eventId={event.id}

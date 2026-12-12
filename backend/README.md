@@ -133,6 +133,17 @@ Adds nullable `events.start_date` / `end_date` (`DATE`; `end_date` only for mult
 psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\008_event_schedule_location.sql
 ```
 
+#### External ticket holder verification (migration 009)
+
+Phase 12 adds `event_ticketing_configs` (one per event), `ticket_verification_logs` (masked codes only) and nullable holder-snapshot columns on `event_participants`. It is additive and idempotent; verification stays off for every event until an organizer enables it in `/admin` → **Ticket Verification**. Every POS pass scan, Claim Receipt and external-ticket check-in then does a fresh lookup (no caching) through the built-in KYUUCON 2026 adapter, a config-driven Custom REST adapter, or the offline Mock.
+
+Saved API keys and signing secrets are Fernet-encrypted with `TICKETING_MASTER_KEY` (see `.env.example`) and are never returned by the API. Without it, use the Mock provider or point the config at a `KYUUCON_*` / `TICKETING_*` env var. Back up first, then:
+
+```powershell
+pg_dump -U postgres -d rallypos -Fc -f rallypos_before_009.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\009_phase12_ticketing_verification.sql
+```
+
 > **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
 
 ### 5. Start the Development Server

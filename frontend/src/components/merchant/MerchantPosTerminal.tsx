@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowDown,
   Award,
+  BadgeCheck,
   Banknote,
   Camera,
   CameraOff,
@@ -15,6 +16,7 @@ import {
   ImageIcon,
   Keyboard,
   LayoutGrid,
+  Loader2,
   Lock,
   Minus,
   Plus,
@@ -69,6 +71,7 @@ import { subscribeLiveEvents } from '../../lib/liveEventBus';
 import { UNCLAIMED_LABEL, WALK_UP_LABEL } from '../../lib/walkUp';
 import { QrisPaymentPanel } from './QrisPaymentPanel';
 import { ClaimReceiptModal, type WalkUpClaimState } from './ClaimReceiptModal';
+import { holderPillLabel, outcomeMessage, type TicketVerification } from '../../lib/ticketVerification';
 import type {
   CheckoutItemInput,
   ClientDataset,
@@ -200,6 +203,28 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const [selectedParticipantId, setSelectedParticipantId] = useState<string | null>(null);
   const [manualQuery, setManualQuery] = useState('');
   const [lookupError, setLookupError] = useState<string | null>(null);
+  // Phase 12: live 3rd-party ticket check on every pass scan (never cached).
+  const [ticketingEnabled, setTicketingEnabled] = useState(false);
+  const [verifyingPass, setVerifyingPass] = useState(false);
+  const [passVerification, setPassVerification] = useState<{
+    participantId: string;
+    verification: TicketVerification;
+  } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    apiClient
+      .getEventTicketing(event.id)
+      .then((status) => {
+        if (!cancelled) setTicketingEnabled(status.enabled);
+      })
+      .catch(() => {
+        // Unknown: the server still enforces verification at checkout.
+        if (!cancelled) setTicketingEnabled(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [event.id]);
 
   // Camera Scanner State
   const [scannerActive, setScannerActive] = useState(false);
@@ -451,6 +476,42 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       setLookupError(null);
       const extracted = extractEventQrCode(rawQrOrId);
 
+      if (ticketingEnabled) {
+        // Server-side lookup: resolves the pass AND verifies the ticket live.
+        setVerifyingPass(true);
+        try {
+          const res = await apiClient.lookupParticipantForPos(event.id, extracted ?? rawQrOrId);
+          onDatasetChange((prev) => ({
+            ...prev,
+            event_participants: upsertById(prev.event_participants, res.participant),
+          }));
+          const verification = res.ticket_verification;
+          if (verification && !verification.allowed) {
+            await soundFeedback.playErrorTone();
+            triggerBorderFlash('crimson');
+            setPassVerification(null);
+            setManualQuery('');
+            setLookupError(
+              `${verification.message ?? outcomeMessage(verification.status)} Continue as a Walk-Up sale instead.`
+            );
+            return;
+          }
+          setPassVerification(
+            verification ? { participantId: res.participant.id, verification } : null
+          );
+          setSelectedParticipantId(res.participant.id);
+          setManualQuery('');
+          await soundFeedback.playTapTick();
+        } catch (err) {
+          await soundFeedback.playErrorTone();
+          triggerBorderFlash('crimson');
+          setLookupError(err instanceof Error ? err.message : 'Could not verify this Visitor Pass.');
+        } finally {
+          setVerifyingPass(false);
+        }
+        return;
+      }
+
       const matchByCode = eventParticipants.find(
         (p) =>
           p.id === rawQrOrId ||
@@ -493,6 +554,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       }
     },
     [
+      ticketingEnabled,
+      onDatasetChange,
       eventParticipants,
       event.name,
       event.id,
@@ -1563,6 +1626,17 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                       setManualQuery(e.target.value);
                       setLookupError(null);
                     }}
+                    onKeyDown={(e) => {
+                      if (e.key !== 'Enter') return;
+                      e.preventDefault();
+                      const typed = manualQuery.trim();
+                      if (searchCandidates.length === 1) {
+                        void selectBuyerByCodeOrId(searchCandidates[0].qr_code);
+                      } else if (typed && extractEventQrCode(typed)) {
+                        // A full pass code (also one not synced to this device yet).
+                        void selectBuyerByCodeOrId(typed);
+                      }
+                    }}
                     aria-label="Find visitor (optional)"
                     placeholder="Visitor (optional): username or EV-XXXXXX..."
                     className="tm-input min-h-[40px] w-full bg-recess py-2 pl-9 pr-3 text-xs sm:min-h-0"
@@ -1643,7 +1717,30 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 Walk-up sale · Claim QR shown after payment
               </p>
             )}
-            {lookupError && <p className="mt-1 text-xs font-medium text-danger">{lookupError}</p>}
+            {verifyingPass && (
+              <p role="status" className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-ink-muted">
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                Verifying ticket…
+              </p>
+            )}
+            {selectedParticipant && passVerification?.participantId === selectedParticipant.id && (
+              <p
+                role="status"
+                className="mt-1 inline-flex max-w-full items-center gap-1.5 rounded-full bg-accent-soft px-2.5 py-1 text-[11px] font-bold text-accent-strong"
+              >
+                <BadgeCheck className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span className="truncate">{holderPillLabel(passVerification.verification)}</span>
+              </p>
+            )}
+            {selectedParticipant && passVerification?.participantId === selectedParticipant.id &&
+              passVerification.verification.warning_message && (
+                <p className="mt-1 text-[11px] text-ink-muted">{passVerification.verification.warning_message}</p>
+              )}
+            {lookupError && (
+              <p role="alert" className="mt-1 text-xs font-medium text-danger">
+                {lookupError}
+              </p>
+            )}
             {cameraError && (
               <div className="mt-2 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-xs text-ink">
                 {cameraError}

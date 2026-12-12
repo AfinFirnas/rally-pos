@@ -27,6 +27,7 @@ from .meetup_timers import (
     meetup_status,
 )
 from .roles import MERCHANT, ORGANIZER
+from .services.ticketing.redaction import mask_ticket_code
 
 ViewMode = Literal["buyer", "merchant"]
 EventStatus = Literal["draft", "active", "archived"]
@@ -230,13 +231,28 @@ class EventParticipantOut(ApiBaseModel):
     streak_expires_at: str | None = None
     created_at: str
     updated_at: str
+    # Phase 12 (migration 009). The raw external ticket code is never returned:
+    # only its mask, plus a display snapshot of the last verified holder.
+    external_ticket_masked: str | None = None
+    holder_name: str | None = None
+    ticket_tier: str | None = None
+    last_verified_at: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _mask_external_ticket(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "external_ticket_code" in data:
+            data = dict(data)
+            raw = data.pop("external_ticket_code")
+            data.setdefault("external_ticket_masked", mask_ticket_code(raw) if raw else None)
+        return data
 
     @field_validator("id", "event_id", "user_id", mode="before")
     @classmethod
     def _coerce_uuids(cls, v: Any) -> Any:
         return _to_str(v)
 
-    @field_validator("streak_expires_at", "created_at", "updated_at", mode="before")
+    @field_validator("streak_expires_at", "created_at", "updated_at", "last_verified_at", mode="before")
     @classmethod
     def _coerce_dates(cls, v: Any) -> Any:
         return _to_iso(v) if v is not None else None
@@ -604,6 +620,8 @@ class CheckInResponse(BaseModel):
     ticket_uid: TicketUidOut | None = None
     user: UserOut | None = None
     is_new_join: bool
+    # Set when the visitor checked in with an external (e.g. KYUUCON) ticket.
+    ticket_verification: TicketVerificationOut | None = None
 
 
 class LinkBoothRequest(BaseModel):
@@ -1154,6 +1172,8 @@ class ClaimOrderResponse(BaseModel):
     hidden_bounty_bonus_idr: int = 0
     # False when the same visitor re-opens a receipt they already claimed.
     newly_claimed: bool = True
+    # Phase 12: the fresh external-ticket lookup done before the claim.
+    ticket_verification: TicketVerificationOut | None = None
 
 
 class RevokeClaimResponse(BaseModel):
@@ -1166,3 +1186,205 @@ class RevokeClaimResponse(BaseModel):
     # The visitor whose claim was removed (balances already reduced), if any.
     participant: EventParticipantOut | None = None
     reversed_stamp_id: str | None = None
+
+
+# ============================================================================
+# PHASE 12: 3RD-PARTY TICKET HOLDER VERIFICATION (migration 009)
+# ============================================================================
+TicketingProviderType = Literal["kyuucon_2026", "custom_rest", "mock"]
+TicketingFailurePolicy = Literal["strict", "fail_open_if_checked_in"]
+
+_EXTERNAL_EVENT_ID_RE = r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$"
+_SCOPE_RE = r"^[A-Za-z][A-Za-z0-9_.]{0,63}$"
+
+
+class TicketVerificationOut(BaseModel):
+    """What a cashier / visitor sees about one fresh ticket lookup."""
+
+    enabled: bool = True
+    allowed: bool
+    valid: bool
+    status: str
+    ticket_status: str | None = None
+    holder_assigned: bool = False
+    holder_name: str | None = None
+    ticket_tier: str | None = None
+    external_event_id: str | None = None
+    external_event_title: str | None = None
+    check_in_scanned: bool | None = None
+    warning_message: str | None = None
+    # User-facing reason when not allowed (same text the 403/503 would carry).
+    message: str | None = None
+    ticket_code_masked: str | None = None
+    checked_at: str
+
+
+class ParticipantLookupResponse(BaseModel):
+    participant: EventParticipantOut
+    username: str
+    # None when the event does not verify tickets.
+    ticket_verification: TicketVerificationOut | None = None
+
+
+class EventTicketingStatusOut(BaseModel):
+    event_id: str
+    enabled: bool
+    provider_type: TicketingProviderType | None = None
+    provider_label: str | None = None
+
+
+class TicketingConfigOut(BaseModel):
+    """Organizer view of an event's ticketing config. Never includes secrets."""
+
+    event_id: str
+    enabled: bool
+    provider_type: TicketingProviderType
+    endpoint_url: str
+    has_api_key: bool
+    api_key_hint: str | None = None
+    api_key_source: Literal["stored", "env", "none"] = "none"
+    secret_env_key: str | None = None
+    has_signing_secret: bool
+    hmac_enabled: bool
+    accepted_event_ids: list[str]
+    requested_fields: list[str] | None = None
+    custom_adapter_config: dict[str, Any] | None = None
+    timeout_ms: int
+    failure_policy: TicketingFailurePolicy
+    locked_until: str | None = None
+    updated_at: str | None = None
+    secret_store_configured: bool = True
+
+
+class TicketingConfigIn(BaseModel):
+    """PUT body. Secrets are write-only: omit (null) to keep the saved one,
+    send a value to replace it, or set clear_* to remove it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    provider_type: TicketingProviderType = "kyuucon_2026"
+    endpoint_url: str = Field(default="", max_length=2048)
+    api_key: str | None = Field(default=None, max_length=512)
+    clear_api_key: bool = False
+    secret_env_key: str | None = Field(default=None, max_length=64)
+    signing_secret: str | None = Field(default=None, max_length=512)
+    clear_signing_secret: bool = False
+    hmac_enabled: bool = False
+    accepted_event_ids: list[str] = Field(default_factory=list, max_length=20)
+    requested_fields: list[str] | None = Field(default=None, max_length=12)
+    custom_adapter_config: dict[str, Any] | None = None
+    timeout_ms: int = Field(default=2500, ge=500, le=10000)
+    failure_policy: TicketingFailurePolicy = "strict"
+
+    @field_validator("api_key", "signing_secret", mode="before")
+    @classmethod
+    def _blank_secret_is_keep(cls, v: Any) -> Any:
+        if isinstance(v, str):
+            v = v.strip()
+            if not v:
+                return None
+            if any(ord(c) < 32 for c in v):
+                raise ValueError("Secrets must not contain control characters.")
+        return v
+
+    @field_validator("accepted_event_ids", mode="before")
+    @classmethod
+    def _event_ids(cls, v: Any) -> Any:
+        if not isinstance(v, list):
+            return v
+        import re
+
+        out: list[str] = []
+        for item in v:
+            clean = str(item).strip()
+            if not clean:
+                continue
+            if not re.fullmatch(_EXTERNAL_EVENT_ID_RE, clean):
+                raise ValueError(f"Accepted pass id '{clean[:40]}' may only use letters, digits and . _ : -")
+            if clean not in out:
+                out.append(clean)
+        return out
+
+    @field_validator("requested_fields", mode="before")
+    @classmethod
+    def _scopes(cls, v: Any) -> Any:
+        if v is None:
+            return None
+        if not isinstance(v, list):
+            return v
+        import re
+
+        out: list[str] = []
+        for item in v:
+            clean = str(item).strip()
+            if not clean:
+                continue
+            if not re.fullmatch(_SCOPE_RE, clean):
+                raise ValueError(f"Requested scope '{clean[:40]}' is not a valid field name.")
+            if clean not in out:
+                out.append(clean)
+        if len(out) > 12:
+            raise ValueError("Request at most 12 scopes.")
+        return out or None
+
+
+class TicketingTestRequest(BaseModel):
+    ticket_code: str = Field(min_length=1, max_length=128)
+    # Unsaved form values to test instead of the saved config (secrets that
+    # are omitted fall back to the saved ones).
+    config: TicketingConfigIn | None = None
+
+
+class TicketingTestResponse(BaseModel):
+    valid: bool
+    allowed: bool
+    status: str
+    ticket_status: str | None = None
+    holder_assigned: bool = False
+    holder_name: str | None = None
+    holder_pairwise_id: str | None = None
+    ticket_tier: str | None = None
+    external_event_id: str | None = None
+    external_event_title: str | None = None
+    check_in_scanned: bool | None = None
+    http_status: int | None = None
+    latency_ms: int
+    upstream_request_id: str | None = None
+    rate_limit_remaining: int | None = None
+    daily_quota_remaining: int | None = None
+    warning_message: str | None = None
+    ticket_code_masked: str
+    locked_until: str | None = None
+    provider_type: TicketingProviderType
+    tested_saved_config: bool
+
+
+class TicketingLogOut(ApiBaseModel):
+    id: str
+    event_id: str
+    participant_id: str | None = None
+    trigger_source: str
+    ticket_code_masked: str
+    result_status: str
+    allowed: bool
+    http_status: int | None = None
+    upstream_request_id: str | None = None
+    rate_limit_remaining: int | None = None
+    daily_quota_remaining: int | None = None
+    latency_ms: int
+    created_at: str
+
+    @field_validator("id", "event_id", "participant_id", mode="before")
+    @classmethod
+    def _uuids(cls, v: Any) -> Any:
+        return _to_str(v) if v is not None else None
+
+    @field_validator("created_at", mode="before")
+    @classmethod
+    def _dates(cls, v: Any) -> Any:
+        return _to_iso(v)
+
+
+class TicketingLogsResponse(BaseModel):
+    logs: list[TicketingLogOut]

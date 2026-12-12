@@ -21,6 +21,7 @@ from ..roles import (
     is_organizer,
 )
 from ..schemas import (
+    TicketVerificationOut,
     CheckInRequest,
     CheckInResponse,
     EventChatMessageOut,
@@ -39,6 +40,8 @@ from ..schemas import (
     UserOut,
 )
 from ..security import get_current_user, get_optional_current_user
+from ..services.ticketing import load_enabled_config, raise_for_outcome, verification_service
+from .ticketing import verification_out
 from ..tenant_stats import (
     attach_total_buyers,
     attach_total_buyers_one,
@@ -60,6 +63,10 @@ def _sanitize_participant_for_viewer(
     is_owner = viewer is not None and str(row["user_id"]) == str(viewer["id"])
     if not (is_owner or is_organizer(viewer)):
         copy["actual_spent_idr"] = 0
+        # Phase 12: the verified ticket holder is shown to the pass owner, the
+        # organizer and (via the POS lookup) the scanning booth only.
+        for key in ("external_ticket_code", "holder_name", "holder_pairwise_id", "ticket_tier", "last_verified_at"):
+            copy[key] = None
     return copy
 
 
@@ -348,6 +355,82 @@ def _resolve_or_create_brand(
     return cur.fetchone(), True
 
 
+def _ensure_pass_and_checkin_stamp(
+    cur: Cursor[dict[str, Any]], *, event_id: str, user_id: str, now: datetime
+) -> tuple[dict[str, Any], dict[str, Any], bool]:
+    """The caller's EV-XXXXXX pass (row-locked, created if missing) and Stamp #1.
+
+    Returns (participant, check_in_stamp, is_new_participant).
+    """
+    cur.execute(
+        "SELECT * FROM public.event_participants WHERE event_id = %s AND user_id = %s FOR UPDATE",
+        (event_id, user_id),
+    )
+    participant = cur.fetchone()
+    is_new_participant = False
+    if not participant:
+        is_new_participant = True
+        cur.execute(
+            "SELECT qr_code FROM public.event_participants WHERE event_id = %s",
+            (event_id,),
+        )
+        existing_codes = {row["qr_code"] for row in cur.fetchall()}
+        qr_code = generate_cryptographic_qr_code(existing_codes)
+
+        cur.execute(
+            """
+            INSERT INTO public.event_participants (
+                id, event_id, user_id, qr_code,
+                actual_spent_idr, leaderboard_idr, streak_expires_at,
+                created_at, updated_at
+            )
+            VALUES (%s, %s, %s, %s, 0, 0, NULL, %s, %s)
+            RETURNING *
+            """,
+            (str(uuid.uuid4()), event_id, user_id, qr_code, now, now),
+        )
+        participant = cur.fetchone()
+
+    cur.execute(
+        """
+        SELECT * FROM public.stamps
+        WHERE event_id = %s AND participant_id = %s AND stamp_type = 'checkin'
+        LIMIT 1
+        """,
+        (event_id, participant["id"]),
+    )
+    check_in_stamp = cur.fetchone()
+    if not check_in_stamp:
+        cur.execute(
+            """
+            INSERT INTO public.stamps (id, event_id, participant_id, tenant_event_id, stamp_type, unlocked_at)
+            VALUES (%s, %s, %s, NULL, 'checkin', %s)
+            RETURNING *
+            """,
+            (str(uuid.uuid4()), event_id, participant["id"], now),
+        )
+        check_in_stamp = cur.fetchone()
+    return participant, check_in_stamp, is_new_participant
+
+
+def _joined_events_count(cur: Cursor[dict[str, Any]], user_id: str) -> int:
+    cur.execute(
+        """
+        SELECT COUNT(DISTINCT eid)::INT AS cnt
+        FROM (
+            SELECT event_id AS eid FROM public.event_participants WHERE user_id = %s
+            UNION
+            SELECT te.event_id AS eid
+            FROM public.tenant_events te
+            JOIN public.tenants t ON t.id = te.tenant_id
+            WHERE t.owner_user_id = %s
+        ) sub
+        """,
+        (user_id, user_id),
+    )
+    return int(cur.fetchone()["cnt"])
+
+
 def _execute_check_in(
     conn: Connection[dict[str, Any]],
     *,
@@ -416,56 +499,9 @@ def _execute_check_in(
                 detail="This Event Ticket Code has already been claimed by another attendee.",
             )
 
-        # Ensure EventParticipant & unique EV-XXXXXX QR pass
-        cur.execute(
-            "SELECT * FROM public.event_participants WHERE event_id = %s AND user_id = %s FOR UPDATE",
-            (event_id, user_id),
+        participant, check_in_stamp, is_new_participant = _ensure_pass_and_checkin_stamp(
+            cur, event_id=event_id, user_id=user_id, now=now
         )
-        participant = cur.fetchone()
-        is_new_participant = False
-        if not participant:
-            is_new_participant = True
-            cur.execute(
-                "SELECT qr_code FROM public.event_participants WHERE event_id = %s",
-                (event_id,),
-            )
-            existing_codes = {row["qr_code"] for row in cur.fetchall()}
-            qr_code = generate_cryptographic_qr_code(existing_codes)
-
-            cur.execute(
-                """
-                INSERT INTO public.event_participants (
-                    id, event_id, user_id, qr_code,
-                    actual_spent_idr, leaderboard_idr, streak_expires_at,
-                    created_at, updated_at
-                )
-                VALUES (%s, %s, %s, %s, 0, 0, NULL, %s, %s)
-                RETURNING *
-                """,
-                (str(uuid.uuid4()), event_id, user_id, qr_code, now, now),
-            )
-            participant = cur.fetchone()
-
-        # Ensure Stamp #1 (checkin)
-        cur.execute(
-            """
-            SELECT * FROM public.stamps
-            WHERE event_id = %s AND participant_id = %s AND stamp_type = 'checkin'
-            LIMIT 1
-            """,
-            (event_id, participant["id"]),
-        )
-        check_in_stamp = cur.fetchone()
-        if not check_in_stamp:
-            cur.execute(
-                """
-                INSERT INTO public.stamps (id, event_id, participant_id, tenant_event_id, stamp_type, unlocked_at)
-                VALUES (%s, %s, %s, NULL, 'checkin', %s)
-                RETURNING *
-                """,
-                (str(uuid.uuid4()), event_id, participant["id"], now),
-            )
-            check_in_stamp = cur.fetchone()
 
         # Merchant ticket: register this event's booth for the caller's global brand.
         tenant_event = fetch_user_booth(cur, event_id=event_id, user_id=user_id, for_update=True)
@@ -558,21 +594,7 @@ def _execute_check_in(
         claimed_ticket = cur.fetchone()
 
         # Recompute distinct joined event count & update user merchant flags
-        cur.execute(
-            """
-            SELECT COUNT(DISTINCT eid)::INT AS cnt
-            FROM (
-                SELECT event_id AS eid FROM public.event_participants WHERE user_id = %s
-                UNION
-                SELECT te.event_id AS eid
-                FROM public.tenant_events te
-                JOIN public.tenants t ON t.id = te.tenant_id
-                WHERE t.owner_user_id = %s
-            ) sub
-            """,
-            (user_id, user_id),
-        )
-        events_count = int(cur.fetchone()["cnt"])
+        events_count = _joined_events_count(cur, user_id)
 
         # Role grants (idempotent). Merchant access is global, like the Phase 1
         # is_merchant flag; staff tickets grant access to this event only.
@@ -612,6 +634,134 @@ def _execute_check_in(
     }
 
 
+EXTERNAL_TICKET_TAKEN_MESSAGE = "This ticket is already linked to another attendee's pass for this event."
+
+
+def _external_check_in(
+    conn: Connection[dict[str, Any]],
+    *,
+    event_id: str,
+    current_user: dict[str, Any],
+    uid_code: str,
+) -> CheckInResponse | None:
+    """Phase 12: check in with a 3rd-party (e.g. KYUUCON) ticket code.
+
+    Applies only when the event verifies tickets AND the code is not one of
+    the event's own Event Ticket Codes. The ticket is looked up fresh, before
+    any row lock; a VALID ticket creates (or re-links) the caller's attendee
+    pass and stores the code + holder snapshot on it. Returns None when the
+    regular Event Ticket Code flow should handle the request.
+    """
+    code = uid_code.strip().upper()
+    user_id = str(current_user["id"])
+    if not code:
+        return None
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute("SELECT * FROM public.events WHERE id = %s", (event_id,))
+                event = cur.fetchone()
+                if not event or event["status"] != "active":
+                    return None
+                cur.execute(
+                    "SELECT 1 FROM public.ticket_uids WHERE event_id = %s AND UPPER(uid_code) = %s LIMIT 1",
+                    (event_id, code),
+                )
+                if cur.fetchone():
+                    return None
+                cur.execute(
+                    "SELECT * FROM public.event_participants WHERE event_id = %s AND user_id = %s",
+                    (event_id, user_id),
+                )
+                existing = cur.fetchone()
+                cur.execute(
+                    """
+                    SELECT 1 FROM public.event_participants
+                    WHERE event_id = %s AND UPPER(external_ticket_code) = %s AND user_id <> %s
+                    LIMIT 1
+                    """,
+                    (event_id, code, user_id),
+                )
+                taken = cur.fetchone() is not None
+    except (pg_errors.DataError, pg_errors.UndefinedColumn):
+        return None  # bad event id / migration 009 missing: regular flow reports it
+    config = load_enabled_config(str(event["id"]), conn)
+    if config is None:
+        return None
+    if taken:  # checked before the lookup: no upstream quota spent
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=EXTERNAL_TICKET_TAKEN_MESSAGE)
+
+    outcome = verification_service.verify_ticket_holder(
+        event_id=str(event["id"]),
+        ticket_code=code,
+        trigger_source="event_check_in",
+        participant=existing,
+        config=config,
+    )
+    raise_for_outcome(outcome)
+    result = outcome.result
+    now = datetime.now(timezone.utc)
+
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                participant, check_in_stamp, is_new = _ensure_pass_and_checkin_stamp(
+                    cur, event_id=str(event["id"]), user_id=user_id, now=now
+                )
+                verified = result.status == "VALID"
+                cur.execute(
+                    """
+                    UPDATE public.event_participants
+                    SET external_ticket_code = %s,
+                        holder_name = CASE WHEN %s THEN %s ELSE holder_name END,
+                        holder_pairwise_id = CASE WHEN %s THEN %s ELSE holder_pairwise_id END,
+                        ticket_tier = CASE WHEN %s THEN %s ELSE ticket_tier END,
+                        last_verified_at = CASE WHEN %s THEN %s ELSE last_verified_at END,
+                        updated_at = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (
+                        code,
+                        verified, result.holder_name,
+                        verified, result.holder_pairwise_id,
+                        verified, result.ticket_tier,
+                        verified, now,
+                        now,
+                        participant["id"],
+                    ),
+                )
+                participant = cur.fetchone()
+                grant_role(cur, user_id=user_id, role=BUYER)
+                cur.execute(
+                    """
+                    UPDATE public.users
+                    SET events_count = %s, updated_at = %s
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (_joined_events_count(cur, user_id), now, user_id),
+                )
+                updated_user = attach_roles_one(cur, cur.fetchone())
+    except pg_errors.UniqueViolation as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=EXTERNAL_TICKET_TAKEN_MESSAGE) from exc
+
+    verification: TicketVerificationOut = verification_out(outcome)
+    return CheckInResponse(
+        event=EventOut.model_validate(_sanitize_event_for_viewer(event, current_user)),
+        role_type=BUYER,
+        participant=EventParticipantOut.model_validate(participant),
+        tenant=None,
+        tenant_event=None,
+        is_new_brand=False,
+        check_in_stamp=StampOut.model_validate(check_in_stamp),
+        ticket_uid=None,
+        user=UserOut.model_validate(updated_user) if updated_user else None,
+        is_new_join=is_new,
+        ticket_verification=verification,
+    )
+
+
 @router.post("/{event_id}/check-in", response_model=CheckInResponse)
 def check_in_event(
     event_id: str,
@@ -619,6 +769,10 @@ def check_in_event(
     current_user: dict[str, Any] = Depends(get_current_user),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> CheckInResponse:
+    external = _external_check_in(conn, event_id=event_id, current_user=current_user, uid_code=payload.uid_code)
+    if external is not None:
+        return external
+
     with conn.transaction():
         res = _execute_check_in(
             conn,

@@ -1,12 +1,12 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from fastapi.responses import JSONResponse
-from psycopg import Connection, Cursor, errors as pg_errors
+from psycopg import Connection, Cursor, DataError, errors as pg_errors
 
 from ..config import settings
 from ..database import get_db
@@ -33,6 +33,9 @@ from ..schemas import (
     TransactionOut,
 )
 from ..security import require_booth
+from ..services.ticketing import TICKET_NOT_LINKED_MESSAGE, load_enabled_config, raise_for_outcome
+from ..services.ticketing.service import recent_allowed_scan
+from .ticketing import verify_participant_pass
 from ..tenant_stats import (
     attach_total_buyers_one,
     attach_transaction_items_one,
@@ -462,6 +465,62 @@ def _process_checkout(
     return response, notices
 
 
+# A POS pass scan (GET /api/events/{id}/participants/lookup) that let the
+# visitor through covers the checkout that follows it for this long; after
+# that, checkout performs its own fresh lookup.
+PASS_SCAN_WINDOW = timedelta(minutes=10)
+
+
+def _verify_checkout_visitor(conn: Connection[dict[str, Any]], payload: PosCheckoutRequest) -> None:
+    """Phase 12: server-side ticket check for a sale attached to a visitor.
+
+    Runs before the checkout transaction (no row locks are held during the
+    upstream call). Replays of an existing client_tx_id, walk-up sales and
+    events without verification are untouched.
+    """
+    normalized_qr = (payload.buyer_qr_code or "").strip().upper()
+    if not normalized_qr:
+        return
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT 1 FROM public.transactions WHERE client_tx_id = %s LIMIT 1",
+                    (payload.client_tx_id,),
+                )
+                if cur.fetchone():
+                    return
+                cur.execute(
+                    """
+                    SELECT * FROM public.event_participants
+                    WHERE event_id = %s AND UPPER(qr_code) = %s
+                    """,
+                    (payload.event_id, normalized_qr),
+                )
+                participant = cur.fetchone()
+    except DataError:
+        return  # malformed ids: the checkout path reports them
+    if not participant:
+        return
+    event_id = str(participant["event_id"])
+    config = load_enabled_config(event_id, conn)
+    if config is None:
+        return
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                if recent_allowed_scan(cur, participant_id=str(participant["id"]), within=PASS_SCAN_WINDOW):
+                    return
+    except pg_errors.UndefinedTable:
+        pass
+    _verification, outcome = verify_participant_pass(
+        participant, event_id=event_id, trigger_source="pos_pass_scan", config=config
+    )
+    if outcome is None:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=TICKET_NOT_LINKED_MESSAGE)
+    raise_for_outcome(outcome)
+
+
 @router.post("/checkout", response_model=PosCheckoutResponse)
 def pos_checkout(
     payload: PosCheckoutRequest,
@@ -480,6 +539,10 @@ def pos_checkout(
     key = normalize_idempotency_key(idempotency_key)
     user_id = str(current_user["id"])
     request_hash = request_fingerprint(payload) if key else ""
+
+    # Phase 12: a verified event re-checks the visitor's ticket (or trusts a
+    # pass scan from the last few minutes) before any lock is taken.
+    _verify_checkout_visitor(conn, payload)
 
     claim = KeyClaim()
     notices: Notices = []

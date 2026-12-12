@@ -10,15 +10,19 @@ from fastapi.responses import JSONResponse
 
 from .config import settings
 from .database import check_database_health, close_pool, init_pool
-from .routers import admin, auth, booths, events, leaderboard, live, meetups, orders, pos
+from .routers import admin, auth, booths, events, leaderboard, live, meetups, orders, pos, ticketing
+from .services.ticketing import http as ticketing_http
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_pool()
+    # One pooled HTTP client for 3rd-party ticket lookups (Phase 12).
+    await ticketing_http.startup()
     try:
         yield
     finally:
+        await ticketing_http.shutdown()
         close_pool()
 
 
@@ -88,3 +92,5 @@ app.include_router(booths.router)
 app.include_router(booths.tenants_router)
 app.include_router(meetups.router)
 app.include_router(admin.router)
+app.include_router(ticketing.events_router)
+app.include_router(ticketing.admin_router)
