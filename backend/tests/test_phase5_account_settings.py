@@ -309,8 +309,11 @@ def test_change_password_stores_a_new_verifiable_hash() -> None:
         conn,  # type: ignore[arg-type]
     )
     assert res.ok is True
-    (_, (new_hash, user_id)), = conn.statements("UPDATE public.users")
+    assert res.token  # fresh session for this device
+    (_, (new_hash, user_id)), (cutoff_sql, (cutoff, cutoff_user)) = conn.statements("UPDATE public.users")
     assert user_id == USER_ID
+    # Every older session of the account is signed out.
+    assert "tokens_valid_after" in cutoff_sql and cutoff_user == USER_ID and cutoff.microsecond == 0
     assert new_hash.startswith("pbkdf2_sha256$")
     assert verify_password("brand-new-pass", new_hash)
     assert not verify_password("old-password", new_hash)

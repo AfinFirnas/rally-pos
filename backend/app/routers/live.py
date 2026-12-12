@@ -21,7 +21,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 
 from ..database import pool
 from ..live_events import SSE_HEADERS, sse_stream
-from ..security import _bearer_scheme, _fetch_user_by_id, decode_access_token
+from ..security import _bearer_scheme, authenticate_token
 
 router = APIRouter(tags=["live"])
 
@@ -35,10 +35,6 @@ def canonical_event_id(raw: str) -> str:
 
 
 def _authorize_stream(token: str, event_id: str) -> dict[str, Any]:
-    payload = decode_access_token(token)
-    user_id = payload.get("sub")
-    if not user_id:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token subject.")
     with ExitStack() as stack:
         try:
             conn = stack.enter_context(pool.connection(timeout=10.0))
@@ -47,12 +43,9 @@ def _authorize_stream(token: str, event_id: str) -> dict[str, Any]:
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail="Database connection unavailable.",
             ) from exc
-        user = _fetch_user_by_id(conn, str(user_id))
-        if not user:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authenticated user no longer exists.",
-            )
+        # Same checks as every other route: signature, expiry, logout and
+        # password-change cut-off.
+        user = authenticate_token(conn, token)
         with conn.cursor() as cur:
             cur.execute("SELECT id FROM public.events WHERE id = %s", (event_id,))
             if not cur.fetchone():

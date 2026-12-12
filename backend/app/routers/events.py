@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from psycopg import Connection, Cursor, errors as pg_errors
 
+from ..account import ANONYMOUS_HANDLE, is_anonymous_on_leaderboard
 from ..database import get_db
 from ..ledger import generate_cryptographic_qr_code
 from ..roles import (
@@ -58,11 +59,20 @@ router = APIRouter(prefix="/api/events", tags=["events"])
 def _sanitize_participant_for_viewer(
     row: dict[str, Any],
     viewer: dict[str, Any] | None,
+    booth_event_ids: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
+    """Hide private pass fields from everyone but the pass owner and organizers.
+
+    The pass code (qr_code) is the visitor's POS credential: besides its owner
+    and organizers, only booths at the same event see it (their POS searches
+    and scans it, exactly what GET /participants/lookup allows them).
+    """
     copy = dict(row)
     is_owner = viewer is not None and str(row["user_id"]) == str(viewer["id"])
     if not (is_owner or is_organizer(viewer)):
         copy["actual_spent_idr"] = 0
+        if str(row["event_id"]) not in booth_event_ids:
+            copy["qr_code"] = ""
         # Phase 12: the verified ticket holder is shown to the pass owner, the
         # organizer and (via the POS lookup) the scanning booth only.
         for key in ("external_ticket_code", "holder_name", "holder_pairwise_id", "ticket_tier", "last_verified_at"):
@@ -74,10 +84,17 @@ def _sanitize_user_for_viewer(
     row: dict[str, Any],
     viewer: dict[str, Any] | None,
 ) -> dict[str, Any]:
+    """Other people's rows never carry their email; users who opted out of the
+    leaderboard also lose their handle and photo (their participant rows still
+    rank, so a real name here would undo the opt-out)."""
     copy = dict(row)
     is_owner = viewer is not None and str(row["id"]) == str(viewer["id"])
     if not (is_owner or is_organizer(viewer)):
         copy["lifetime_actual_spent_idr"] = 0
+        copy["email"] = ""
+        if is_anonymous_on_leaderboard(row):
+            copy["username"] = ANONYMOUS_HANDLE
+            copy["avatar_url"] = None
     return copy
 
 
@@ -154,20 +171,27 @@ def list_events_bootstrap(
         ticket_rows = scoped("public.ticket_uids", "created_at DESC")
         meetup_rows = scoped("public.event_chat_messages", "is_pinned DESC, created_at DESC")
 
-        if scope_id is None:
-            cur.execute("SELECT * FROM public.users ORDER BY created_at ASC")
-        else:
-            related_ids = (
-                {str(p["user_id"]) for p in participant_rows}
-                | {str(t["owner_user_id"]) for t in tenant_rows}
-                | {str(m["sender_user_id"]) for m in meetup_rows}
-                | ({str(viewer["id"])} if viewer else set())
-            )
-            cur.execute(
-                "SELECT * FROM public.users WHERE id = ANY(%s::UUID[]) ORDER BY created_at ASC",
-                (sorted(related_ids),),
-            )
+        # Only users the returned rows reference (never the whole user table).
+        related_ids = (
+            {str(p["user_id"]) for p in participant_rows}
+            | {str(t["owner_user_id"]) for t in tenant_rows}
+            | {str(m["sender_user_id"]) for m in meetup_rows}
+            | ({str(viewer["id"])} if viewer else set())
+        )
+        cur.execute(
+            "SELECT * FROM public.users WHERE id = ANY(%s::UUID[]) ORDER BY created_at ASC",
+            (sorted(related_ids),),
+        )
         user_rows = attach_roles(cur, cur.fetchall())
+
+        # Events where the viewer runs a booth: their POS needs those pass codes.
+        if viewer is None:
+            viewer_booth_event_ids: frozenset[str] = frozenset()
+        else:
+            own_brand_ids = {str(t["id"]) for t in tenant_rows if str(t["owner_user_id"]) == str(viewer["id"])}
+            viewer_booth_event_ids = frozenset(
+                str(te["event_id"]) for te in tenant_event_rows if str(te["tenant_id"]) in own_brand_ids
+            )
 
         # Privacy-aware transaction visibility
         if viewer is None:
@@ -208,7 +232,9 @@ def list_events_bootstrap(
     return EventsBootstrapResponse(
         events=[EventOut.model_validate(_sanitize_event_for_viewer(e, viewer)) for e in events_rows],
         participants=[
-            EventParticipantOut.model_validate(_sanitize_participant_for_viewer(p, viewer))
+            EventParticipantOut.model_validate(
+                _sanitize_participant_for_viewer(p, viewer, viewer_booth_event_ids)
+            )
             for p in participant_rows
         ],
         tenants=[TenantOut.model_validate(t) for t in tenant_rows],

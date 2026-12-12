@@ -44,7 +44,11 @@ Edit `.env` if your PostgreSQL credentials, port, or frontend origin differ:
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/rallypos
 JWT_SECRET=change-me-in-production
 CORS_ORIGINS=http://localhost:5173
+APP_ENV=development
+ALLOW_DEMO_LOGIN=1
 ```
+
+> **Security:** the server refuses to start with a missing, short (< 32 chars) or default `JWT_SECRET` unless `APP_ENV=development`. Demo sign-in (`POST /api/auth/demo`, including the seeded organizer) and the seeded `DEMO_HASH_*` accounts only work with `APP_ENV=development` **and** `ALLOW_DEMO_LOGIN=1`. In production set `APP_ENV=production`, a random `JWT_SECRET` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) and leave `ALLOW_DEMO_LOGIN` unset.
 
 > **Note:** When `http://localhost:5173` is configured in `CORS_ORIGINS`, the server also permits `http://localhost:3000`, `http://127.0.0.1:5173`, and `http://127.0.0.1:3000` for local Vite development flexibility.
 
@@ -105,6 +109,16 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\003_phase5_acc
 ```
 
 It prints `Migration 003 verified: ...`. Until it is applied, `PATCH /api/auth/me` with `anonymous_leaderboard` returns `503`; display name and password changes work either way.
+
+#### Session revocation (migration 010)
+
+Adds `revoked_tokens` (signed-out session ids, kept until each token expires) and `users.tokens_valid_after`. Logout is then remembered across restarts and workers, and changing a password signs out every other session of that account (the response carries a fresh `token` for the current device). Additive and idempotent; before it runs, logouts are only remembered by the current process and password changes leave other sessions valid (the server logs a warning):
+
+```powershell
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\010_session_revocation.sql
+```
+
+It prints `Migration 010 verified: ...`.
 
 #### Backend hardening (migration 005)
 

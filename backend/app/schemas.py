@@ -548,6 +548,15 @@ class ChangePasswordRequest(BaseModel):
     new_password: str = Field(min_length=1, max_length=NEW_PASSWORD_MAX_LENGTH)
 
 
+class ChangePasswordResponse(BaseModel):
+    ok: bool = True
+    # Fresh session for the caller: every token issued before the change,
+    # including the one that made this request, is no longer accepted.
+    token: str
+    # False only before migration 010 (old sessions then stay valid).
+    other_sessions_signed_out: bool = True
+
+
 class AuthResponse(BaseModel):
     token: str
     user: UserOut

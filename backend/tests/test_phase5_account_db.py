@@ -161,6 +161,42 @@ class Phase5AccountDbTests(unittest.TestCase):
             login(LoginRequest(email="change.pw@test.id", password="old-pass-123"), conn)
         self.assertEqual(ctx.exception.status_code, 401)
 
+    def test_password_change_and_logout_end_sessions_in_the_database(self) -> None:
+        from datetime import datetime, timedelta, timezone
+
+        from fastapi import HTTPException
+        from fastapi.security import HTTPAuthorizationCredentials
+
+        from app import security
+        from app.routers.auth import change_password, logout
+        from app.schemas import ChangePasswordRequest
+
+        user = self.register("sessions@test.id", "SessionsT", password="old-pass-123")
+        old = security.create_access_token(user, now=datetime.now(timezone.utc) - timedelta(seconds=5))
+        with self.request_conn() as conn:
+            self.assertEqual(str(security.authenticate_token(conn, old)["id"]), str(user["id"]))
+
+        with self.request_conn() as conn:
+            res = change_password(
+                ChangePasswordRequest(current_password="old-pass-123", new_password="new-pass-456"),
+                user,
+                conn,
+            )
+        self.assertTrue(res.other_sessions_signed_out)
+        with self.request_conn() as conn, self.assertRaises(HTTPException) as ctx:
+            security.authenticate_token(conn, old)
+        self.assertEqual(ctx.exception.status_code, 401)
+        with self.request_conn() as conn:
+            self.assertEqual(str(security.authenticate_token(conn, res.token)["id"]), str(user["id"]))
+
+        # Logout is stored in public.revoked_tokens, not only in this process.
+        with self.request_conn() as conn:
+            logout(HTTPAuthorizationCredentials(scheme="Bearer", credentials=res.token), conn)
+        security._REVOKED_JTIS.clear()
+        with self.request_conn() as conn, self.assertRaises(HTTPException) as ctx:
+            security.authenticate_token(conn, res.token)
+        self.assertEqual(ctx.exception.status_code, 401)
+
     # -------------------------------------------------------------- migration
     def test_migration_003_is_idempotent_and_upgrades_a_pre_phase5_db(self) -> None:
         # Simulate a Phase 2 database, check the API still serves the leaderboard,

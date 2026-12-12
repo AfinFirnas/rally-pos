@@ -9,12 +9,14 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg import Connection, errors as pg_errors
 
 from ..account import account_has_password, validate_new_password
+from ..config import settings
 from ..database import get_db
 from ..media import MIGRATION_004_MISSING
 from ..roles import BUYER, attach_roles_one, grant_role, is_merchant
 from ..schemas import (
     AuthResponse,
     ChangePasswordRequest,
+    ChangePasswordResponse,
     DemoAuthRequest,
     LoginRequest,
     OkResponse,
@@ -26,6 +28,7 @@ from ..schemas import (
 )
 from ..security import (
     create_access_token,
+    end_other_sessions,
     get_current_user,
     hash_password,
     revoke_token,
@@ -128,6 +131,16 @@ def login_demo(
     payload: DemoAuthRequest,
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> AuthResponse:
+    """One-click sign-in as a seeded demo account (including the organizer).
+
+    Development only: 404 unless APP_ENV is a development environment and
+    ALLOW_DEMO_LOGIN=1, so a deployment can never hand out these sessions.
+    """
+    if not settings.demo_login_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Demo sign-in is disabled on this server.",
+        )
     with conn.transaction():
         with conn.cursor() as cur:
             if payload.preset == "fresh_buyer":
@@ -243,12 +256,15 @@ def update_me(
     return UserEnvelope(user=UserOut.model_validate(updated))
 
 
-@router.post("/change-password", response_model=OkResponse)
+@router.post("/change-password", response_model=ChangePasswordResponse)
 def change_password(
     payload: ChangePasswordRequest,
     current_user: dict[str, Any] = Depends(get_current_user),
     conn: Connection[dict[str, Any]] = Depends(get_db),
-) -> OkResponse:
+) -> ChangePasswordResponse:
+    """Change the caller's password and sign out every existing session of the
+    account (other devices, and anyone holding a stolen token). The response
+    carries a fresh `token` for the device that made the change."""
     stored_hash = current_user.get("password_hash") or ""
     if not account_has_password(stored_hash):
         raise HTTPException(
@@ -266,6 +282,7 @@ def change_password(
         # Plain 422: the named constant differs between Starlette versions.
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    now = datetime.now(timezone.utc)
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute(
@@ -276,15 +293,22 @@ def change_password(
                 """,
                 (hash_password(payload.new_password), current_user["id"]),
             )
-    return OkResponse(ok=True)
+        sessions_ended = end_other_sessions(conn, current_user["id"], now=now)
+    # Issued at `now`, which is not before the cut-off just stored.
+    return ChangePasswordResponse(
+        ok=True,
+        token=create_access_token(current_user, now=now),
+        other_sessions_signed_out=sessions_ended,
+    )
 
 
 @router.post("/logout", response_model=OkResponse)
 def logout(
     credentials: HTTPAuthorizationCredentials | None = Depends(_optional_bearer),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> OkResponse:
     if credentials and credentials.credentials:
-        revoke_token(credentials.credentials)
+        revoke_token(conn, credentials.credentials)
     return OkResponse(ok=True)
 
 

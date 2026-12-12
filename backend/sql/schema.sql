@@ -46,6 +46,9 @@ CREATE TABLE IF NOT EXISTS public.users (
     anonymous_leaderboard BOOLEAN NOT NULL DEFAULT FALSE,
     -- Phase 6 (migration 004): optional 1:1 profile photo (256x256 data URL / path).
     avatar_url TEXT,
+    -- Migration 010: tokens issued before this instant are rejected (set on
+    -- password change, which signs out every other session).
+    tokens_valid_after TIMESTAMPTZ,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -524,6 +527,21 @@ CREATE TABLE IF NOT EXISTS public.idempotency_keys (
 
 CREATE INDEX IF NOT EXISTS idx_idempotency_keys_created
     ON public.idempotency_keys (created_at);
+
+-- ----------------------------------------------------------------------------
+-- 12b. REVOKED SESSION TOKENS (migration 010)
+-- Signed-out JWTs by `jti`, kept until the token's own expiry.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.revoked_tokens (
+    jti TEXT PRIMARY KEY
+        CHECK (char_length(jti) BETWEEN 1 AND 128),
+    user_id UUID REFERENCES public.users (id) ON DELETE CASCADE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    revoked_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires_at
+    ON public.revoked_tokens (expires_at);
 
 -- ----------------------------------------------------------------------------
 -- 13. EXTERNAL TICKET VERIFICATION (Phase 12, migration 009)

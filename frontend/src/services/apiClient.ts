@@ -1537,13 +1537,19 @@ export const apiClient = {
    * refuses with a clear message instead of pretending to change anything.
    */
   async changePassword(payload: ChangePasswordRequest): Promise<{ ok: boolean }> {
-    return requestWithFallback<{ ok: boolean }>(
+    const response = await requestWithFallback<{ ok: boolean; token?: string }>(
       '/api/auth/change-password',
       { method: 'POST', body: JSON.stringify(payload) },
       () => {
         throw new ApiHttpError(DEMO_PASSWORD_CHANGE_MESSAGE, 409);
       }
     );
+    // The server signs out every session issued before the change, including
+    // this one, and returns a fresh token for this device.
+    if (response.token) {
+      setAuthToken(response.token);
+    }
+    return { ok: response.ok };
   },
 
   // --------------------------------------------------------------------------
