@@ -31,12 +31,30 @@ export function isSoldOut(item: Pick<TenantItem, 'stock_qty'>): boolean {
   return stockLevel(item.stock_qty) === 'sold_out';
 }
 
-/** Booth Setup badge text. */
+const COUNT_FORMAT = new Intl.NumberFormat('en-US', { maximumFractionDigits: 0 });
+
+/** Full count with thousands separators: 30000 -> "30,000". */
+export function formatStockCount(qty: number): string {
+  return COUNT_FORMAT.format(qty);
+}
+
+/**
+ * Short count for narrow POS pills: below 10,000 the exact number, from
+ * 10,000 whole thousands ("30k"), from 1,000,000 whole millions ("1M").
+ * Rounds DOWN so a pill never promises more stock than there is.
+ */
+export function formatStockCompact(qty: number): string {
+  if (qty >= 1_000_000) return `${Math.floor(qty / 1_000_000)}M`;
+  if (qty >= 10_000) return `${Math.floor(qty / 1_000)}k`;
+  return String(qty);
+}
+
+/** Booth Setup badge text: "Unlimited", "30,000 in stock", "Sold Out". */
 export function stockBadgeLabel(stockQty: number | null | undefined): string {
   const level = stockLevel(stockQty);
   if (level === 'unlimited') return 'Unlimited';
   if (level === 'sold_out') return 'Sold Out';
-  return `${stockQty} in stock`;
+  return `${formatStockCount(stockQty as number)} in stock`;
 }
 
 /** POS tile pill text (null for unlimited items: their tiles stay clean). */
@@ -44,7 +62,68 @@ export function stockTileLabel(stockQty: number | null | undefined): string | nu
   const level = stockLevel(stockQty);
   if (level === 'unlimited') return null;
   if (level === 'sold_out') return 'Sold Out';
-  return `${stockQty} left`;
+  return `${formatStockCompact(stockQty as number)} left`;
+}
+
+// ---------------------------------------------------------------------------
+// Booth Setup draft editing: -, +, typed numbers and "Unlimited" stay local
+// until the Tenant presses "Save Stock Changes".
+// ---------------------------------------------------------------------------
+
+/** itemId -> pending stock (null = Unlimited). Missing key = no pending edit. */
+export type StockDrafts = Readonly<Record<string, number | null>>;
+
+function savedStock(item: Pick<TenantItem, 'stock_qty'>): number | null {
+  return isTracked(item.stock_qty) ? item.stock_qty : null;
+}
+
+/** What a row shows: its pending draft, else the saved value. */
+export function effectiveStock(item: Pick<TenantItem, 'id' | 'stock_qty'>, drafts: StockDrafts): number | null {
+  return Object.prototype.hasOwnProperty.call(drafts, item.id) ? drafts[item.id] : savedStock(item);
+}
+
+/** Sets a row's draft; a draft equal to the saved value is dropped (row is clean again). */
+export function setStockDraft(
+  drafts: StockDrafts,
+  item: Pick<TenantItem, 'id' | 'stock_qty'>,
+  next: number | null
+): StockDrafts {
+  const clamped = next === null ? null : Math.min(MAX_STOCK_QTY, Math.max(0, Math.trunc(next)));
+  const rest = { ...drafts };
+  delete rest[item.id];
+  return clamped === savedStock(item) ? rest : { ...rest, [item.id]: clamped };
+}
+
+/** - / + stepper on the draft. + on an Unlimited row starts tracking at 1; - stops at 0. */
+export function stepStockDraft(
+  drafts: StockDrafts,
+  item: Pick<TenantItem, 'id' | 'stock_qty'>,
+  delta: number
+): StockDrafts {
+  const current = effectiveStock(item, drafts);
+  if (current === null) return delta > 0 ? setStockDraft(drafts, item, 1) : drafts;
+  return setStockDraft(drafts, item, current + delta);
+}
+
+/** Typed input -> draft: digits only, blank = Unlimited, oversize clamps to the max. */
+export function typeStockDraft(
+  drafts: StockDrafts,
+  item: Pick<TenantItem, 'id' | 'stock_qty'>,
+  raw: string
+): StockDrafts {
+  const digits = raw.replace(/\D/g, '');
+  if (digits === '') return setStockDraft(drafts, item, null);
+  return setStockDraft(drafts, item, Number.parseInt(digits.slice(0, 7), 10));
+}
+
+/** The edits Save would send, in menu order (drafts for deleted items are skipped). */
+export function pendingStockChanges(
+  items: readonly Pick<TenantItem, 'id' | 'stock_qty'>[],
+  drafts: StockDrafts
+): { id: string; stock_qty: number | null }[] {
+  return items
+    .filter((i) => Object.prototype.hasOwnProperty.call(drafts, i.id) && drafts[i.id] !== savedStock(i))
+    .map((i) => ({ id: i.id, stock_qty: drafts[i.id] }));
 }
 
 /**

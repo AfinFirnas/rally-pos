@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Check,
   ImageIcon,
@@ -23,102 +23,102 @@ import { QrisImageSettings } from './QrisImageSettings';
 import { SquareImagePicker } from '../SquareImagePicker';
 import { cropImageToSquareDataUrl } from '../../lib/squareImage';
 import {
-  isTracked,
+  effectiveStock,
   MAX_STOCK_QTY,
   parseStockInput,
+  pendingStockChanges,
+  setStockDraft,
+  stepStockDraft,
   stockBadgeClass,
   stockBadgeLabel,
+  typeStockDraft,
+  type StockDrafts,
 } from '../../lib/itemStock';
 import type { ClientDataset, Event, EventBooth, TenantItem } from '../../types/types';
 
 /**
- * Phase 13: per-item stock badge + inline editor. A number sets / restocks the
- * count, - / + step it, and the infinity button clears it back to Unlimited.
- * Every change is one PATCH with the absolute value.
+ * Phase 13: one catalog row's stock line. Every control edits a local DRAFT
+ * (nothing is saved until "Save Stock Changes"). All four controls always
+ * render (disabled when they do not apply) and the input has a fixed width,
+ * so the line keeps the same shape from "Unlimited" to "1,000,000 in stock".
  */
 const ItemStockControl: React.FC<{
   item: TenantItem;
-  busy: boolean;
-  onSave: (stockQty: number | null) => Promise<void>;
-  onError: (message: string) => void;
-}> = ({ item, busy, onSave, onError }) => {
-  const current = isTracked(item.stock_qty) ? item.stock_qty : null;
-  const [draft, setDraft] = useState(current === null ? '' : String(current));
-  useEffect(() => {
-    setDraft(current === null ? '' : String(current));
-  }, [current]);
-
-  const commit = async (raw: string) => {
-    const parsed = parseStockInput(raw);
-    if (parsed === undefined) {
-      onError(`Stock must be a whole number from 0 to ${MAX_STOCK_QTY.toLocaleString('id-ID')}, or blank for Unlimited.`);
-      setDraft(current === null ? '' : String(current));
-      return;
-    }
-    if (parsed === current) return;
-    await onSave(parsed);
-  };
-
+  /** Draft if pending, else the saved value. null = Unlimited. */
+  value: number | null;
+  dirty: boolean;
+  disabled: boolean;
+  onStep: (delta: number) => void;
+  onType: (raw: string) => void;
+  onUnlimited: () => void;
+}> = ({ item, value, dirty, disabled, onStep, onType, onUnlimited }) => {
   const stepBtn =
-    'flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-40';
+    'flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-40';
 
   return (
-    <div className="flex items-center gap-1" role="group" aria-label={`${item.item_name} stock`}>
-      <span
-        className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${stockBadgeClass(item.stock_qty)}`}
-      >
-        {stockBadgeLabel(item.stock_qty)}
+    <div className="flex items-center justify-between gap-2">
+      <span className="flex min-w-0 items-center gap-1.5">
+        <span
+          className={`min-w-0 truncate whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${stockBadgeClass(value)}`}
+        >
+          {stockBadgeLabel(value)}
+        </span>
+        {dirty && (
+          <span className="flex shrink-0 items-center gap-1 text-[11px] font-medium text-ink-muted">
+            <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-brand" />
+            Unsaved
+          </span>
+        )}
       </span>
-      {current !== null && (
+      <div className="flex shrink-0 items-center gap-1" role="group" aria-label={`${item.item_name} stock`}>
         <button
           type="button"
           className={stepBtn}
-          disabled={busy || current <= 0}
-          onClick={() => void onSave(current - 1)}
+          disabled={disabled || value === null || value <= 0}
+          onClick={() => onStep(-1)}
           aria-label={`One less ${item.item_name} in stock`}
         >
           <Minus className="h-3.5 w-3.5" />
         </button>
-      )}
-      <input
-        type="text"
-        inputMode="numeric"
-        value={draft}
-        disabled={busy}
-        placeholder="∞"
-        onChange={(e) => setDraft(e.target.value.replace(/[^\d]/g, ''))}
-        onBlur={(e) => void commit(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') {
-            e.preventDefault();
-            (e.target as HTMLInputElement).blur();
-          }
-        }}
-        aria-label={`Set ${item.item_name} stock (blank = unlimited)`}
-        title="Stock count. Leave blank for Unlimited."
-        className="tm-input h-7 w-14 rounded-lg px-1.5 text-center text-xs tabular-nums"
-      />
-      <button
-        type="button"
-        className={stepBtn}
-        disabled={busy}
-        onClick={() => void onSave((current ?? 0) + 1)}
-        aria-label={current === null ? `Start tracking ${item.item_name} stock at 1` : `Restock one ${item.item_name}`}
-      >
-        <Plus className="h-3.5 w-3.5" />
-      </button>
-      {current !== null && (
+        <input
+          type="text"
+          inputMode="numeric"
+          maxLength={7}
+          value={value === null ? '' : String(value)}
+          disabled={disabled}
+          placeholder="∞"
+          onChange={(e) => onType(e.target.value)}
+          onKeyDown={(e) => {
+            // Enter only confirms the draft locally; saving is the footer button.
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              (e.target as HTMLInputElement).blur();
+            }
+          }}
+          aria-label={`${item.item_name} stock count (blank = unlimited)`}
+          title="Stock count. Leave blank for Unlimited."
+          className="tm-input h-7 w-20 rounded-lg px-1.5 text-center text-xs tabular-nums"
+        />
         <button
           type="button"
           className={stepBtn}
-          disabled={busy}
-          onClick={() => void onSave(null)}
+          disabled={disabled || (value !== null && value >= MAX_STOCK_QTY)}
+          onClick={() => onStep(+1)}
+          aria-label={value === null ? `Start tracking ${item.item_name} stock at 1` : `One more ${item.item_name} in stock`}
+        >
+          <Plus className="h-3.5 w-3.5" />
+        </button>
+        <button
+          type="button"
+          className={stepBtn}
+          disabled={disabled || value === null}
+          onClick={onUnlimited}
           aria-label={`Make ${item.item_name} unlimited`}
           title="Stop tracking (Unlimited)"
         >
           <InfinityIcon className="h-3.5 w-3.5" />
         </button>
-      )}
+      </div>
     </div>
   );
 };
@@ -169,7 +169,10 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   const [newItemPriceRaw, setNewItemPriceRaw] = useState('');
   const [newItemImage, setNewItemImage] = useState<string | null>(null);
   const [newItemStockRaw, setNewItemStockRaw] = useState('');
-  const [stockBusyId, setStockBusyId] = useState<string | null>(null);
+  // Phase 13: pending stock edits, saved together by "Save Stock Changes".
+  const [stockDrafts, setStockDrafts] = useState<StockDrafts>({});
+  const [savingStock, setSavingStock] = useState(false);
+  const [stockNotice, setStockNotice] = useState<string | null>(null);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editItemName, setEditItemName] = useState('');
   const [editItemPriceRaw, setEditItemPriceRaw] = useState('');
@@ -356,27 +359,73 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
     }));
   };
 
-  const handleSaveStock = async (item: TenantItem, stockQty: number | null) => {
-    setStockBusyId(item.id);
+  const pendingStock = useMemo(
+    () => pendingStockChanges(boothItems, stockDrafts),
+    [boothItems, stockDrafts]
+  );
+
+  const editStockDraft = (update: (prev: StockDrafts) => StockDrafts) => {
+    setStockNotice(null);
+    setStockDrafts(update);
+  };
+
+  const handleDiscardStock = () => {
+    setStockDrafts({});
+    setStockNotice(null);
+  };
+
+  /** Persists every pending stock edit; failed rows keep their draft. */
+  const handleSaveStockChanges = async () => {
+    if (pendingStock.length === 0) return;
+    setSavingStock(true);
     setItemError(null);
-    try {
-      const { item: updatedItem } = await apiClient.updateBoothItem(brandId, item.id, {
-        stock_qty: stockQty,
-      });
+    setStockNotice(null);
+    const results = await Promise.allSettled(
+      pendingStock.map((change) =>
+        apiClient.updateBoothItem(brandId, change.id, { stock_qty: change.stock_qty })
+      )
+    );
+    const saved: TenantItem[] = [];
+    const failedIds = new Set<string>();
+    let firstError: string | null = null;
+    results.forEach((res, idx) => {
+      if (res.status === 'fulfilled') saved.push(res.value.item);
+      else {
+        failedIds.add(pendingStock[idx].id);
+        firstError ??= res.reason instanceof Error ? res.reason.message : 'Failed to save stock.';
+      }
+    });
+    if (saved.length > 0) {
+      const byId = new Map(saved.map((i) => [i.id, i]));
       onDatasetChange((prev) => ({
         ...prev,
-        tenant_items: prev.tenant_items.map((i) => (i.id === updatedItem.id ? updatedItem : i)),
+        tenant_items: prev.tenant_items.map((i) => byId.get(i.id) ?? i),
       }));
-      await soundFeedback.playTapTick();
-    } catch (err) {
-      setItemError(err instanceof Error ? err.message : 'Failed to update stock.');
-    } finally {
-      setStockBusyId(null);
     }
+    setStockDrafts((prev) =>
+      Object.fromEntries(Object.entries(prev).filter(([id]) => failedIds.has(id)))
+    );
+    if (firstError) {
+      await soundFeedback.playErrorTone(false);
+      setItemError(
+        saved.length > 0
+          ? `Saved ${saved.length} item(s), but ${failedIds.size} failed: ${firstError}`
+          : firstError
+      );
+    } else {
+      await soundFeedback.playSuccessChime(false);
+      setStockNotice(`Stock saved for ${saved.length} item${saved.length === 1 ? '' : 's'}.`);
+    }
+    setSavingStock(false);
   };
 
   const handleDeleteItem = async (itemId: string) => {
     await apiClient.deleteBoothItem(brandId, itemId);
+    setStockDrafts((prev) => {
+      const next = { ...prev };
+      delete next[itemId];
+      return next;
+    });
     onDatasetChange((prev) => ({
       ...prev,
       tenant_items: prev.tenant_items.filter((i) => i.id !== itemId),
@@ -638,13 +687,17 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
           ) : (
             boothItems.map((item) => {
               const isEditing = editingItemId === item.id;
+              const stockValue = effectiveStock(item, stockDrafts);
+              const stockDirty = pendingStock.some((c) => c.id === item.id);
               return (
                 <div
                   key={item.id}
-                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 transition ${
-                    item.is_active
-                      ? 'border-line bg-recess'
-                      : 'border-dashed border-line-strong bg-recess'
+                  className={`space-y-2 rounded-xl border px-3.5 py-2.5 transition ${
+                    stockDirty
+                      ? 'border-brand/50 bg-recess'
+                      : item.is_active
+                        ? 'border-line bg-recess'
+                        : 'border-dashed border-line-strong bg-recess'
                   }`}
                 >
                   {isEditing ? (
@@ -689,8 +742,9 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                       </button>
                     </div>
                   ) : (
-                    <>
-                      <div className="flex min-w-0 items-center gap-2.5">
+                    /* Top row: photo + name + price (shrinks), actions pinned right */
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 flex-1 items-center gap-2.5">
                         {item.image_url ? (
                           <img
                             src={item.image_url}
@@ -715,14 +769,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                         </div>
                       </div>
 
-                      {/* Below sm the actions always sit on their own row, aligned under the title */}
-                      <div className="flex basis-full flex-wrap items-center gap-1.5 pl-[2.875rem] sm:basis-auto sm:pl-0">
-                        <ItemStockControl
-                          item={item}
-                          busy={stockBusyId === item.id}
-                          onSave={(qty) => handleSaveStock(item, qty)}
-                          onError={setItemError}
-                        />
+                      <div className="flex shrink-0 items-center gap-0.5">
                         <button
                           type="button"
                           onClick={() => void handleToggleItemActive(item)}
@@ -756,13 +803,59 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                           <Trash2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
-                    </>
+                    </div>
                   )}
+
+                  {/* Bottom row: same shape on every item, whatever the digit count */}
+                  <ItemStockControl
+                    item={item}
+                    value={stockValue}
+                    dirty={stockDirty}
+                    disabled={savingStock}
+                    onStep={(delta) => editStockDraft((prev) => stepStockDraft(prev, item, delta))}
+                    onType={(raw) => editStockDraft((prev) => typeStockDraft(prev, item, raw))}
+                    onUnlimited={() => editStockDraft((prev) => setStockDraft(prev, item, null))}
+                  />
                 </div>
               );
             })
           )}
         </div>
+
+        {/* Stock footer: drafts only persist here */}
+        {boothItems.length > 0 && (
+          <div className="mt-4 flex flex-wrap items-center justify-end gap-2 border-t border-line pt-4">
+            <p
+              role="status"
+              aria-live="polite"
+              className={`mr-auto min-w-0 text-xs ${stockNotice ? 'text-success-300' : 'text-ink-muted'}`}
+            >
+              {stockNotice ??
+                (pendingStock.length > 0
+                  ? `${pendingStock.length} unsaved stock change${pendingStock.length === 1 ? '' : 's'}`
+                  : 'Stock edits are saved together.')}
+            </p>
+            {pendingStock.length > 0 && (
+              <button
+                type="button"
+                onClick={handleDiscardStock}
+                disabled={savingStock}
+                className="tm-btn-ghost rounded-xl px-3 py-2.5 text-sm"
+              >
+                Discard
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void handleSaveStockChanges()}
+              disabled={pendingStock.length === 0 || savingStock}
+              className="tm-btn-primary gap-2 px-4 py-2.5 text-sm"
+            >
+              <Save className="h-4 w-4" />
+              {savingStock ? 'Saving…' : 'Save Stock Changes'}
+            </button>
+          </div>
+        )}
       </section>
     </div>
   );

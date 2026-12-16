@@ -1506,8 +1506,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 <div
                   className={
                     isCompactCatalog
-                      ? 'grid grid-cols-2 gap-1.5 sm:grid-cols-4 xl:grid-cols-5'
-                      : 'grid grid-cols-2 gap-2 xl:grid-cols-3'
+                      ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-1.5 xl:grid-cols-5'
+                      : 'grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-3'
                   }
                 >
                   {activeCatalogItems.map((item) => {
@@ -1517,7 +1517,24 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                     const capNote = stockCapNote?.itemId === item.id ? stockCapNote.text : null;
                     // Every tile has the same thumbnail slot (photo or a quiet
                     // placeholder, as in Booth Setup) so names and prices line up.
-                    const thumbSize = isCompactCatalog ? 'h-10 w-10' : 'h-12 w-12';
+                    // Phones (< sm) stack the tile vertically with a small thumb so
+                    // the name gets the full tile width on 360-412px screens.
+                    const thumbSize = isCompactCatalog
+                      ? 'h-9 w-9 sm:h-10 sm:w-10'
+                      : 'h-9 w-9 sm:h-12 sm:w-12';
+                    const pillEl = stockPill ? (
+                      <span
+                        className={`whitespace-nowrap rounded-md border px-1.5 py-px text-[10px] font-semibold leading-tight tabular-nums ${stockBadgeClass(item.stock_qty)}`}
+                      >
+                        {stockPill}
+                      </span>
+                    ) : null;
+                    const inCartEl =
+                      inCart > 0 ? (
+                        <span className="whitespace-nowrap rounded-md bg-brand px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-on-brand">
+                          ×{inCart}
+                        </span>
+                      ) : null;
                     return (
                       <button
                         key={item.id}
@@ -1528,8 +1545,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         aria-label={`${item.item_name}, ${formatIdr(item.price_idr)}${
                           soldOut ? ', sold out' : stockPill ? `, ${stockPill}` : ''
                         }${inCart > 0 ? `, ${inCart} in cart` : ''}`}
-                        className={`relative flex flex-row items-center rounded-xl border text-left transition ${
-                          isCompactCatalog ? 'min-h-[60px] gap-2 p-2' : 'min-h-[76px] gap-3 p-3'
+                        className={`relative flex flex-col items-stretch gap-1.5 rounded-xl border p-2.5 text-left transition sm:flex-row sm:items-center ${
+                          isCompactCatalog ? 'sm:min-h-[60px] sm:gap-2 sm:p-2' : 'sm:min-h-[76px] sm:gap-3 sm:p-3'
                         } ${
                           soldOut
                             ? 'cursor-not-allowed border-dashed border-line bg-recess/60'
@@ -1538,26 +1555,37 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                               : 'border-line bg-raised/60 hover:border-line-strong hover:bg-raised active:scale-[0.97]'
                         }`}
                       >
-                        {item.image_url ? (
-                          <img
-                            src={item.image_url}
-                            alt=""
-                            loading="lazy"
-                            decoding="async"
-                            draggable={false}
-                            className={`shrink-0 rounded-lg border border-line bg-surface object-cover ${thumbSize} ${soldOut ? 'opacity-40 grayscale' : ''}`}
-                          />
-                        ) : (
+                        {/* Phone top row: thumb left, stock pill + cart count right.
+                            From sm up this wrapper dissolves (display: contents) and
+                            the thumb sits beside the text as before. */}
+                        <span className="flex items-start justify-between gap-1.5 sm:contents">
+                          {item.image_url ? (
+                            <img
+                              src={item.image_url}
+                              alt=""
+                              loading="lazy"
+                              decoding="async"
+                              draggable={false}
+                              className={`shrink-0 rounded-lg border border-line bg-surface object-cover ${thumbSize} ${soldOut ? 'opacity-40 grayscale' : ''}`}
+                            />
+                          ) : (
+                            <span
+                              aria-hidden="true"
+                              className={`flex shrink-0 items-center justify-center rounded-lg border border-line bg-brand/[0.06] text-ink-dim ${thumbSize}`}
+                            >
+                              <ImageIcon className={isCompactCatalog ? 'h-4 w-4' : 'h-4 w-4 sm:h-5 sm:w-5'} />
+                            </span>
+                          )}
+                          {(pillEl || inCartEl) && (
+                            <span className="flex shrink-0 items-center gap-1 sm:hidden">
+                              {pillEl}
+                              {inCartEl}
+                            </span>
+                          )}
+                        </span>
+                        <span className="flex min-w-0 flex-1 flex-col sm:justify-center sm:self-stretch">
                           <span
-                            aria-hidden="true"
-                            className={`flex shrink-0 items-center justify-center rounded-lg border border-line bg-brand/[0.06] text-ink-dim ${thumbSize}`}
-                          >
-                            <ImageIcon className={isCompactCatalog ? 'h-4 w-4' : 'h-5 w-5'} />
-                          </span>
-                        )}
-                        <span className="flex min-w-0 flex-1 flex-col justify-center self-stretch">
-                          <span
-                            className={`line-clamp-2 pr-7 font-semibold leading-snug ${
+                            className={`line-clamp-2 break-words font-semibold leading-snug [overflow-wrap:anywhere] sm:pr-7 ${
                               soldOut ? 'text-ink-muted' : 'text-ink'
                             } ${isCompactCatalog ? 'text-xs' : 'text-[13px]'}`}
                           >
@@ -1569,19 +1597,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                             }`}
                           >
                             <span
-                              className={`font-semibold tabular-nums text-ink-muted ${
+                              className={`whitespace-nowrap font-semibold tabular-nums text-ink-muted ${
                                 isCompactCatalog ? 'text-xs' : 'text-sm'
                               } ${soldOut ? 'line-through decoration-ink-dim' : ''}`}
                             >
                               {formatIdr(item.price_idr)}
                             </span>
-                            {stockPill && (
-                              <span
-                                className={`rounded-md border px-1.5 py-px text-[10px] font-semibold leading-tight tabular-nums ${stockBadgeClass(item.stock_qty)}`}
-                              >
-                                {stockPill}
-                              </span>
-                            )}
+                            {pillEl && <span className="hidden sm:inline-flex">{pillEl}</span>}
                           </span>
                           {capNote && (
                             <span role="status" className="mt-0.5 text-[10px] font-semibold text-warning-300">
@@ -1589,11 +1611,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                             </span>
                           )}
                         </span>
-                        {inCart > 0 && (
-                          <span className="absolute right-2 top-2 rounded-md bg-brand px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-on-brand">
-                            ×{inCart}
-                          </span>
-                        )}
+                        {inCartEl && <span className="absolute right-2 top-2 hidden sm:block">{inCartEl}</span>}
                       </button>
                     );
                   })}

@@ -6,7 +6,15 @@ import { BRAND_IDS, DEMO_SEED_DATA, EVENT_IDS, TENANT_EVENT_IDS } from '../db/se
 import { addCatalogItem, changeLineQuantity, cartLineKey } from '../lib/posCart';
 import {
   deductStock,
+  effectiveStock,
+  formatStockCompact,
+  formatStockCount,
   mergeStockItems,
+  pendingStockChanges,
+  setStockDraft,
+  stepStockDraft,
+  typeStockDraft,
+  type StockDrafts,
   parseStockInput,
   restoreStock,
   stockBadgeClass,
@@ -110,6 +118,68 @@ test('deductStock is all-or-nothing and restoreStock skips unlimited items', () 
   );
 });
 
+test('compact badge / pill formatting for large stock counts', () => {
+  assert.equal(formatStockCount(30_000), '30,000');
+  assert.equal(stockBadgeLabel(30_000), '30,000 in stock');
+  assert.equal(stockBadgeLabel(1_000_000), '1,000,000 in stock');
+  assert.equal(stockBadgeLabel(10), '10 in stock');
+  assert.equal(formatStockCompact(9_999), '9999');
+  assert.equal(formatStockCompact(10_000), '10k');
+  assert.equal(formatStockCompact(30_999), '30k'); // rounds down, never overstates
+  assert.equal(formatStockCompact(1_000_000), '1M');
+  assert.equal(stockTileLabel(30_000), '30k left');
+  assert.equal(stockTileLabel(2), '2 left');
+});
+
+test('stock drafts: -, +, typed and Unlimited stay local until saved', () => {
+  const tracked = item({ id: 't', stock_qty: 5 });
+  const open = item({ id: 'u' });
+  let drafts: StockDrafts = {};
+
+  drafts = stepStockDraft(drafts, tracked, +1);
+  assert.equal(effectiveStock(tracked, drafts), 6);
+  assert.equal(tracked.stock_qty, 5, 'saved value untouched');
+  // Stepping back to the saved value makes the row clean again.
+  drafts = stepStockDraft(drafts, tracked, -1);
+  assert.deepEqual(drafts, {});
+
+  // - never goes below 0; + on Unlimited starts tracking at 1; - on Unlimited is a no-op.
+  assert.equal(effectiveStock(tracked, setStockDraft({}, tracked, -4)), 0);
+  assert.equal(effectiveStock(open, stepStockDraft({}, open, +1)), 1);
+  assert.deepEqual(stepStockDraft({}, open, -1), {});
+
+  // Typing: digits only, blank = Unlimited, oversize clamps to the max.
+  assert.equal(effectiveStock(tracked, typeStockDraft({}, tracked, '30000')), 30_000);
+  assert.equal(effectiveStock(tracked, typeStockDraft({}, tracked, '1a0')), 10);
+  assert.equal(effectiveStock(tracked, typeStockDraft({}, tracked, '')), null);
+  assert.equal(effectiveStock(tracked, typeStockDraft({}, tracked, '9999999')), 1_000_000);
+  assert.deepEqual(typeStockDraft({}, open, ''), {}, 'blank on an Unlimited row is no change');
+
+  // Unlimited (infinity button) on a tracked row.
+  drafts = setStockDraft({}, tracked, null);
+  assert.equal(effectiveStock(tracked, drafts), null);
+});
+
+test('pendingStockChanges lists only real edits (what Save sends; Discard clears all)', () => {
+  const a = item({ id: 'a', stock_qty: 2 });
+  const b = item({ id: 'b' });
+  const c = item({ id: 'c', stock_qty: 0 });
+  let drafts: StockDrafts = {};
+  drafts = typeStockDraft(drafts, a, '100');
+  drafts = stepStockDraft(drafts, b, +1);
+  drafts = { ...drafts, gone: 4 }; // draft for an item deleted meanwhile
+  assert.deepEqual(pendingStockChanges([a, b, c], drafts), [
+    { id: 'a', stock_qty: 100 },
+    { id: 'b', stock_qty: 1 },
+  ]);
+  // After Save the menu holds the new values: nothing is pending any more.
+  const saved = [{ ...a, stock_qty: 100 }, { ...b, stock_qty: 1 }, c];
+  assert.deepEqual(pendingStockChanges(saved, drafts), []);
+  // Discard = empty drafts: rows show their saved values again.
+  assert.deepEqual(pendingStockChanges([a, b, c], {}), []);
+  assert.equal(effectiveStock(a, {}), 2);
+});
+
 // ---------------------------------------------------------------------------
 // Demo Mode parity (apiClient fallback)
 // ---------------------------------------------------------------------------
@@ -199,6 +269,21 @@ test('Demo Mode: checkout deducts, blocks sold out with 409, void restores', asy
   );
   assert.equal(stockOf(pin.id), 2);
   assert.deepEqual(voided.stock_items?.map((i) => [i.id, i.stock_qty]), [[pin.id, 2]]);
+});
+
+test('Demo Mode: Save Stock Changes persists every pending draft', async () => {
+  await demoMerchant();
+  const x = (await apiClient.createBoothItem(booth.tenant_id, { item_name: 'X', price_idr: 1_000, stock_qty: 3 })).item;
+  const y = (await apiClient.createBoothItem(booth.tenant_id, { item_name: 'Y', price_idr: 1_000 })).item;
+  let drafts: StockDrafts = {};
+  drafts = typeStockDraft(drafts, x, '30000');
+  drafts = stepStockDraft(drafts, y, +1);
+  // Nothing persisted while editing drafts.
+  assert.deepEqual([stockOf(x.id), stockOf(y.id)], [3, null]);
+  for (const change of pendingStockChanges([x, y], drafts)) {
+    await apiClient.updateBoothItem(booth.tenant_id, change.id, { stock_qty: change.stock_qty });
+  }
+  assert.deepEqual([stockOf(x.id), stockOf(y.id)], [30_000, 1]);
 });
 
 test('Demo Mode: multi-item cart short on one line deducts nothing', async () => {
