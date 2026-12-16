@@ -3,6 +3,7 @@ import { QRCodeSVG } from 'qrcode.react';
 import { Link } from 'react-router-dom';
 import {
   ArrowRight,
+  AtSign,
   Award,
   Check,
   CheckCircle2,
@@ -200,12 +201,19 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
     });
   }, [eventBooths, stampedBoothIds, albumFilter, nowMs]);
 
-  const selectedBoothItems = useMemo(() => {
-    if (!selectedBooth) return [];
-    return dataset.tenant_items
-      .filter((i) => i.tenant_id === selectedBooth.tenant_id && i.is_active)
-      .sort((a, b) => a.sort_order - b.sort_order);
-  }, [dataset.tenant_items, selectedBooth]);
+  // Phase 13: booth details only (no menu / stock: buyers visit in person).
+  const selectedBoothStatus = useMemo(() => {
+    if (!selectedBooth) return { unlocked: false, boosted: false, remainingMs: null as number | null };
+    const expiresMs = selectedBooth.cold_bounty_expires_at
+      ? Date.parse(selectedBooth.cold_bounty_expires_at)
+      : null;
+    const remainingMs = expiresMs !== null ? Math.max(0, expiresMs - nowMs) : null;
+    return {
+      unlocked: stampedBoothIds.has(selectedBooth.id),
+      boosted: selectedBooth.is_cold_bounty && (remainingMs === null || remainingMs > 0),
+      remainingMs,
+    };
+  }, [selectedBooth, stampedBoothIds, nowMs]);
 
   const handleCopyQr = async () => {
     if (!participant) return;
@@ -490,7 +498,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
               <strong className="text-success-300 tabular-nums">
                 {formatIdr(event.min_stamp_spend_idr)}
               </strong>{' '}
-              at a booth to stamp its 1:1 badge. Tap any booth to preview its menu.
+              at a booth to stamp its 1:1 badge. Tap any booth for booth details.
             </p>
           </div>
 
@@ -790,7 +798,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         </div>
       )}
 
-      {/* Booth Directory & Merch Catalog Modal */}
+      {/* Booth Details Modal (no merchandise list: visitors see it at the booth) */}
       {selectedBooth && (
         <div
           className="motion-fade fixed inset-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
@@ -838,31 +846,54 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
               {selectedBooth.description || 'Creator booth participating in this event rally.'}
             </p>
 
-            <div className="mt-4">
-              <p className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-ink-muted">
-                <Store className="h-3.5 w-3.5" />
-                Booth Menu
-              </p>
-              {selectedBoothItems.length === 0 ? (
-                <p className="rounded-xl border border-line bg-recess p-3 text-xs text-ink-muted">
-                  No menu items listed yet &mdash; visit the booth in person!
-                </p>
-              ) : (
-                <div className="space-y-2">
-                  {selectedBoothItems.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between rounded-xl border border-line bg-recess/70 px-3.5 py-2.5 text-xs"
-                    >
-                      <span className="font-medium text-ink">{item.item_name}</span>
-                      <span className="font-mono font-bold text-success-300 tabular-nums">
-                        {formatIdr(item.price_idr)}
-                      </span>
-                    </div>
-                  ))}
+            {/* Phase 13: visitors never see what a booth sells (no menu, prices
+                or stock); they find out by visiting the booth in person. */}
+            <dl className="mt-4 space-y-2 text-xs">
+              {selectedBooth.social_handle && (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-recess/70 px-3.5 py-2.5">
+                  <dt className="flex items-center gap-1.5 font-semibold text-ink-muted">
+                    <AtSign className="h-3.5 w-3.5" />
+                    Social
+                  </dt>
+                  <dd className="min-w-0 truncate font-medium text-ink">{selectedBooth.social_handle}</dd>
                 </div>
               )}
-            </div>
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-line bg-recess/70 px-3.5 py-2.5">
+                <dt className="flex items-center gap-1.5 font-semibold text-ink-muted">
+                  <Award className="h-3.5 w-3.5" />
+                  Stamp
+                </dt>
+                <dd>
+                  {selectedBoothStatus.unlocked ? (
+                    <span className="inline-flex items-center gap-1 font-semibold text-success-300">
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Stamped
+                    </span>
+                  ) : (
+                    <span className="font-medium text-ink-soft">
+                      Spend {formatIdr(event.min_stamp_spend_idr)} to stamp
+                    </span>
+                  )}
+                </dd>
+              </div>
+              {selectedBoothStatus.boosted && (
+                <div className="flex items-center justify-between gap-3 rounded-xl border border-warning-400/50 bg-warning-500/10 px-3.5 py-2.5">
+                  <dt className="flex items-center gap-1.5 font-semibold text-warning-300">
+                    <Zap className="h-3.5 w-3.5" />
+                    Boost
+                  </dt>
+                  <dd className="font-semibold tabular-nums text-warning-300">
+                    {selectedBooth.cold_bounty_multiplier ?? event.cold_bounty_multiplier}x
+                    {selectedBoothStatus.remainingMs !== null &&
+                      ` · ${formatCountdownMmSs(selectedBoothStatus.remainingMs)} left`}
+                  </dd>
+                </div>
+              )}
+            </dl>
+            <p className="mt-3 flex items-center gap-1.5 text-[11px] text-ink-muted">
+              <Store className="h-3.5 w-3.5 shrink-0" />
+              Visit booth {selectedBooth.booth_number} in person to see what&rsquo;s on sale.
+            </p>
           </div>
         </div>
       )}

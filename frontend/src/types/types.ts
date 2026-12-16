@@ -192,6 +192,8 @@ export interface EventBooth extends TenantEvent {
   owner_user_id: string;
   brand_name: string;
   description: string;
+  /** Phase 13: the brand's public social handle / link (null = none). */
+  social_handle: string | null;
   /** tenant_events.stamp_image_url ?? tenants.default_stamp_image_url ?? '' */
   resolved_stamp_image_url: string;
 }
@@ -206,6 +208,12 @@ export interface TenantItem {
   is_active: boolean;
   /** Phase 6: optional 1:1 POS tile thumbnail. Missing / null = text-only tile. */
   image_url?: string | null;
+  /**
+   * Phase 13 (migration 011): null / missing = unlimited, > 0 = tracked stock,
+   * 0 = Sold Out. Seller-private: only the brand owner (and organizers) ever
+   * receive menu items at all.
+   */
+  stock_qty?: number | null;
   created_at: string;
 }
 

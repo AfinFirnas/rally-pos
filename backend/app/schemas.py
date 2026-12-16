@@ -330,6 +330,9 @@ class TenantItemOut(ApiBaseModel):
     is_active: bool
     # Phase 6 (migration 004): optional 1:1 POS tile thumbnail.
     image_url: str | None = None
+    # Phase 13 (migration 011): None = unlimited, > 0 = tracked, 0 = Sold Out.
+    # Seller-private: visitor-facing responses never carry menu items at all.
+    stock_qty: int | None = None
     created_at: str
 
     @field_validator("id", "tenant_id", mode="before")
@@ -753,6 +756,10 @@ class BoothEnvelope(BaseModel):
     tenant_event: TenantEventOut
 
 
+# Phase 13: upper bound for a tracked stock count (keeps INT math far from overflow).
+MAX_STOCK_QTY = 1_000_000
+
+
 class CreateBoothItemRequest(BaseModel):
     item_name: str = Field(min_length=1, max_length=100)
     price_idr: int = Field(gt=0)
@@ -760,6 +767,8 @@ class CreateBoothItemRequest(BaseModel):
     is_active: bool = True
     # Phase 6: optional 1:1 tile thumbnail (data URL / link / path).
     image_url: str | None = None
+    # Phase 13: None / omitted = unlimited; 0 = Sold Out; negatives are 422.
+    stock_qty: int | None = Field(default=None, ge=0, le=MAX_STOCK_QTY)
 
     @field_validator("image_url")
     @classmethod
@@ -775,6 +784,9 @@ class UpdateBoothItemRequest(BaseModel):
     is_active: bool | None = None
     sort_order: int | None = None
     image_url: str | None = None
+    # Phase 13: a number sets / restocks the count; null clears it back to
+    # unlimited; omitted leaves it unchanged. Negatives are 422.
+    stock_qty: int | None = Field(default=None, ge=0, le=MAX_STOCK_QTY)
 
     @field_validator("image_url")
     @classmethod
@@ -784,6 +796,10 @@ class UpdateBoothItemRequest(BaseModel):
     @property
     def image_sent(self) -> bool:
         return "image_url" in self.model_fields_set
+
+    @property
+    def stock_sent(self) -> bool:
+        return "stock_qty" in self.model_fields_set
 
 
 class BoothItemEnvelope(BaseModel):
@@ -859,6 +875,9 @@ class PosCheckoutResponse(BaseModel):
     # Walk-up sales only: the Claim Receipt QR secret and when it stops working.
     claim_token: str | None = None
     claim_expires_at: str | None = None
+    # Phase 13: current stock of every catalog item on this receipt, so the POS
+    # flips a tile to Sold Out without reloading. Seller-only response.
+    stock_items: list[TenantItemOut] = Field(default_factory=list)
 
 
 class PosReverseRequest(BaseModel):
@@ -874,6 +893,8 @@ class PosReverseResponse(BaseModel):
     reversed_stamp_id: str | None = None
     deduct_actual_idr: int
     deduct_leaderboard_idr: int
+    # Phase 13: catalog items whose stock the void restored (current values).
+    stock_items: list[TenantItemOut] = Field(default_factory=list)
 
 
 # ============================================================================

@@ -10,9 +10,11 @@ import { buildEventBooths, findUserBooth, upsertById } from '../lib/booths';
 import { isMerchant } from '../lib/roles';
 import { offlineQueue, type SyncOutcome } from '../lib/offlineQueue';
 import { mergeEventMeetups, mergeEventScope } from '../lib/eventScope';
+import { mergeStockItems } from '../lib/itemStock';
 import {
   API_BASE_URL,
   ApiHttpError,
+  isOutOfStockError,
   apiClient,
   isRemoteApiConfigured,
   DEMO_STORE_KEY,
@@ -312,7 +314,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const syncTransactionHandler = useCallback(
     async (queued: OfflineQueuedTransaction): Promise<SyncOutcome> => {
       try {
-        await apiClient.processPosCheckout(
+        const res = await apiClient.processPosCheckout(
           {
             client_tx_id: queued.clientTxId,
             event_id: queued.eventId,
@@ -325,9 +327,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           { idempotencyKey: queued.clientTxId }
         );
         setIsFallbackMode(apiClient.isFallbackActive());
+        // Phase 13: the synced sale took stock on the server; refresh the tiles.
+        if (res.stock_items?.length) {
+          setDataset((prev) => ({
+            ...prev,
+            tenant_items: mergeStockItems(prev.tenant_items, res.stock_items),
+          }));
+        }
         return { outcome: 'synced' };
       } catch (err) {
         const message = err instanceof Error ? err.message : 'Sync failed';
+        // Phase 13: sold out while the sale sat in the queue. Retrying cannot
+        // help until the seller restocks, so park it as failed (retry by hand).
+        if (isOutOfStockError(err)) {
+          return { outcome: 'permanent_error', message };
+        }
         if (
           err instanceof ApiHttpError &&
           err.status >= 400 &&

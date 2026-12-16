@@ -307,6 +307,10 @@ CREATE TABLE IF NOT EXISTS public.tenant_items (
     is_active BOOLEAN NOT NULL DEFAULT TRUE,
     -- Phase 6 (migration 004): optional 1:1 POS tile thumbnail.
     image_url TEXT,
+    -- Phase 13 (migration 011): NULL = unlimited, > 0 = tracked, 0 = Sold Out.
+    -- Seller-private: never returned to visitors.
+    stock_qty INTEGER
+        CONSTRAINT chk_tenant_items_stock_qty_nonneg CHECK (stock_qty IS NULL OR stock_qty >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 

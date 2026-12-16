@@ -120,6 +120,16 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\010_session_re
 
 It prints `Migration 010 verified: ...`.
 
+#### Item stock & Sold Out (migration 011)
+
+Phase 13 adds `tenant_items.stock_qty` (`NULL` = unlimited, the default for every existing item; `> 0` = tracked; `0` = Sold Out) with a `CHECK (stock_qty IS NULL OR stock_qty >= 0)` guard. `POST /api/pos/checkout` decrements tracked stock in the order's own transaction (`409` with a `stock` payload naming the item and what is left, and nothing deducted, when any line does not fit; idempotent replays never deduct again), and `POST /api/pos/reverse` restores it. Menus and stock are seller-private: the event endpoints only return a brand's items to its owner and to organizers. Additive and idempotent; before it runs, checkout ignores stock and setting a stock count returns `503`:
+
+```powershell
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\011_phase13_item_stock.sql
+```
+
+It prints `Migration 011 verified: ...`.
+
 #### Backend hardening (migration 005)
 
 Phase 9 adds the `idempotency_keys` table (checkout `Idempotency-Key` replay cache, 24-hour TTL), verifies the one-booth-stamp-per-visitor unique index, adds `(event_id, created_at DESC)` indexes for transactions and meetups, renames the role labels to **Visitor** / **Tenant**, and replaces the `kyuufest` placeholder description. It is additive and idempotent, refuses to run (without deleting anything) if duplicate booth stamps exist, and the API keeps serving checkouts before it runs:

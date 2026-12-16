@@ -95,6 +95,13 @@ import {
   type TicketTriggerSource,
   type TicketVerification,
 } from '../lib/ticketVerification';
+import {
+  deductStock,
+  OUT_OF_STOCK_CODE,
+  outOfStockMessage,
+  restoreStock,
+  type OutOfStockInfo,
+} from '../lib/itemStock';
 import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import type {
   ChatMessageType,
@@ -138,11 +145,20 @@ export type DemoPresetRole = 'fresh_buyer' | 'active_buyer' | 'merchant' | 'admi
 export class ApiHttpError extends Error {
   public readonly status: number;
 
-  constructor(message: string, status: number) {
+  /** Phase 13: set on a 409 out-of-stock checkout (which item, how many left). */
+  public readonly stock?: OutOfStockInfo;
+
+  constructor(message: string, status: number, stock?: OutOfStockInfo) {
     super(message);
     this.name = 'ApiHttpError';
     this.status = status;
+    if (stock) this.stock = stock;
   }
+}
+
+/** Phase 13: the sale was rejected because an item is sold out / short. */
+export function isOutOfStockError(err: unknown): err is ApiHttpError & { stock: OutOfStockInfo } {
+  return err instanceof ApiHttpError && err.status === 409 && err.stock?.code === OUT_OF_STOCK_CODE;
 }
 
 // ============================================================================
@@ -247,6 +263,30 @@ export function priceCheckoutLines(
     throw new ApiHttpError(CHECKOUT_ZERO_TOTAL_MESSAGE, 422);
   }
   return { lines: priced, totalIdr };
+}
+
+/** Demo Mode mirror of the backend 422 for a negative / non-integer stock. */
+function assertValidStock(stockQty: number | null | undefined): void {
+  if (stockQty === undefined || stockQty === null) return;
+  if (!Number.isSafeInteger(stockQty) || stockQty < 0) {
+    throw new ApiHttpError('Stock must be a whole number of 0 or more.', 422);
+  }
+}
+
+/** Demo Mode mirror of backend deduct_stock(): throws the same 409. */
+function demoDeductStock(
+  menu: readonly TenantItem[],
+  lines: readonly CheckoutItemInput[]
+): { menu: TenantItem[]; touched: TenantItem[] } {
+  const res = deductStock(menu, lines);
+  if (!res.ok) {
+    throw new ApiHttpError(
+      outOfStockMessage(res.error.item_name, res.error.available_qty),
+      409,
+      res.error
+    );
+  }
+  return res;
 }
 
 /** Immutable receipt lines for a Demo Mode checkout (lines already server-priced). */
@@ -395,6 +435,8 @@ export interface PosCheckoutResponse {
   /** Walk-up sales only: Claim Receipt QR secret and its expiry. */
   claim_token?: string | null;
   claim_expires_at?: string | null;
+  /** Phase 13: current stock of this receipt's catalog items (live tile sync). */
+  stock_items?: TenantItem[];
 }
 
 export interface ClaimOrderResponse {
@@ -479,6 +521,8 @@ export interface PosReverseResponse {
   reversed_stamp_id: string | null;
   deduct_actual_idr: number;
   deduct_leaderboard_idr: number;
+  /** Phase 13: catalog items whose stock the void put back (current values). */
+  stock_items?: TenantItem[];
 }
 
 export interface LeaderboardResponse {
@@ -785,9 +829,15 @@ async function requestWithFallback<T>(
 
   if (!response.ok) {
     let message = `Request failed (${response.status})`;
+    let stockInfo: OutOfStockInfo | undefined;
     try {
-      const body = (await response.json()) as { error?: string; message?: string };
+      const body = (await response.json()) as {
+        error?: string;
+        message?: string;
+        stock?: OutOfStockInfo;
+      };
       message = body.error || body.message || message;
+      if (body.stock?.code === OUT_OF_STOCK_CODE) stockInfo = body.stock;
     } catch {
       // Response body wasn't JSON
     }
@@ -796,7 +846,7 @@ async function requestWithFallback<T>(
       console.warn(`[RallyPOS apiClient] ${path} -> ${response.status}: ${message}`);
       message = toUserFacingMessage(message);
     }
-    throw new ApiHttpError(message, response.status);
+    throw new ApiHttpError(message, response.status, stockInfo);
   }
 
   if (response.status === 204) {
@@ -2233,8 +2283,11 @@ export const apiClient = {
       is_active?: boolean;
       /** Phase 6: optional 1:1 tile photo. */
       image_url?: string | null;
+      /** Phase 13: null / omitted = unlimited, 0 = Sold Out. */
+      stock_qty?: number | null;
     }
   ): Promise<{ item: TenantItem }> {
+    assertValidStock(payload.stock_qty);
     const imageUrl = payload.image_url ? cleanImageUrl(payload.image_url) : null;
     const body = { ...payload, image_url: undefined, ...(imageUrl ? { image_url: imageUrl } : {}) };
     return requestWithFallback<{ item: TenantItem }>(
@@ -2259,6 +2312,7 @@ export const apiClient = {
             sort_order: nextSort,
             is_active: payload.is_active ?? true,
             image_url: imageUrl,
+            stock_qty: payload.stock_qty ?? null,
             created_at: new Date().toISOString(),
           };
           return {
@@ -2280,8 +2334,11 @@ export const apiClient = {
       sort_order?: number;
       /** Phase 6: new 1:1 tile photo, or null to remove it. Omitted = unchanged. */
       image_url?: string | null;
+      /** Phase 13: a count sets / restocks, null = unlimited, omitted = unchanged. */
+      stock_qty?: number | null;
     }
   ): Promise<{ item: TenantItem }> {
+    assertValidStock(payload.stock_qty);
     const body =
       payload.image_url === undefined
         ? payload
@@ -2385,6 +2442,10 @@ export const apiClient = {
                 hidden_bounty_bonus_idr: existingTx.hidden_bounty_bonus_idr,
                 claim_token: unclaimed ? existingTx.claim_token ?? null : null,
                 claim_expires_at: unclaimed ? existingTx.claim_expires_at ?? null : null,
+                // A replay never deducts again; it only reports current stock.
+                stock_items: prev.tenant_items.filter((i) =>
+                  existingTx.items.some((line) => line.tenant_item_id === i.id)
+                ),
               },
             };
           }
@@ -2422,6 +2483,7 @@ export const apiClient = {
               booth.tenant_id,
               payload.actual_amount_idr
             );
+            const stock = demoDeductStock(prev.tenant_items, priced.lines);
             const nowMs = Date.now();
             const fraud = validateAntiFraudAndCooldown({
               participantId: '',
@@ -2472,6 +2534,7 @@ export const apiClient = {
                 ...prev,
                 transactions: nextTransactions,
                 tenant_events: upsertById(prev.tenant_events, updatedBooth),
+                tenant_items: stock.menu,
                 users: prev.users.map((u) =>
                   brand && u.id === brand.owner_user_id
                     ? { ...u, lifetime_sales_idr: u.lifetime_sales_idr + priced.totalIdr }
@@ -2487,6 +2550,7 @@ export const apiClient = {
                 hidden_bounty_bonus_idr: 0,
                 claim_token: claimToken,
                 claim_expires_at: claimExpiresAt,
+                stock_items: stock.touched,
               },
             };
           }
@@ -2536,6 +2600,9 @@ export const apiClient = {
           if (!calc.allowed) {
             throw new Error(`COOLDOWN_ACTIVE: ${calc.blockReason ?? 'Wait 180s.'}`);
           }
+
+          // Phase 13: all-or-nothing stock deduction (409 names the short item).
+          const stock = demoDeductStock(prev.tenant_items, priced.lines);
 
           const nowIso = new Date().toISOString();
           const txId = createUuid();
@@ -2595,6 +2662,7 @@ export const apiClient = {
               p.id === participant.id ? updatedParticipant : p
             ),
             tenant_events: upsertById(prev.tenant_events, updatedBooth),
+            tenant_items: stock.menu,
             stamps: unlockedStamp ? [...prev.stamps, unlockedStamp] : prev.stamps,
             users: prev.users.map((u) => {
               if (u.id === participant.user_id) {
@@ -2623,6 +2691,7 @@ export const apiClient = {
               unlocked_stamp: unlockedStamp,
               hidden_bounty_triggered: calc.hiddenBounty.triggered,
               hidden_bounty_bonus_idr: calc.hiddenBounty.bonusIdr,
+              stock_items: stock.touched,
             },
           };
         })
@@ -2749,6 +2818,8 @@ export const apiClient = {
 
           const reversedStampId =
             reversal.shouldReverseBoothStamp && boothStamp ? boothStamp.id : null;
+          // Phase 13: sold units go back on the shelf (tracked items only).
+          const restored = restoreStock(prev.tenant_items, tx.items);
 
           const next: DemoSeedDataset = {
             ...prev,
@@ -2759,6 +2830,7 @@ export const apiClient = {
                 )
               : prev.event_participants,
             tenant_events: upsertById(prev.tenant_events, updatedBooth),
+            tenant_items: restored.menu,
             stamps: reversedStampId
               ? prev.stamps.filter((s) => s.id !== reversedStampId)
               : prev.stamps,
@@ -2791,6 +2863,7 @@ export const apiClient = {
               reversed_stamp_id: reversedStampId,
               deduct_actual_idr: reversal.deductActualIdr,
               deduct_leaderboard_idr: reversal.deductLeaderboardIdr,
+              stock_items: restored.touched,
             },
           };
         })

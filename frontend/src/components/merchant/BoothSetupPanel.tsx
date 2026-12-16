@@ -1,8 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Check,
   ImageIcon,
   ImagePlus,
+  Infinity as InfinityIcon,
+  Minus,
   Pencil,
   Plus,
   Save,
@@ -20,7 +22,106 @@ import { IdrInput } from '../IdrInput';
 import { QrisImageSettings } from './QrisImageSettings';
 import { SquareImagePicker } from '../SquareImagePicker';
 import { cropImageToSquareDataUrl } from '../../lib/squareImage';
+import {
+  isTracked,
+  MAX_STOCK_QTY,
+  parseStockInput,
+  stockBadgeClass,
+  stockBadgeLabel,
+} from '../../lib/itemStock';
 import type { ClientDataset, Event, EventBooth, TenantItem } from '../../types/types';
+
+/**
+ * Phase 13: per-item stock badge + inline editor. A number sets / restocks the
+ * count, - / + step it, and the infinity button clears it back to Unlimited.
+ * Every change is one PATCH with the absolute value.
+ */
+const ItemStockControl: React.FC<{
+  item: TenantItem;
+  busy: boolean;
+  onSave: (stockQty: number | null) => Promise<void>;
+  onError: (message: string) => void;
+}> = ({ item, busy, onSave, onError }) => {
+  const current = isTracked(item.stock_qty) ? item.stock_qty : null;
+  const [draft, setDraft] = useState(current === null ? '' : String(current));
+  useEffect(() => {
+    setDraft(current === null ? '' : String(current));
+  }, [current]);
+
+  const commit = async (raw: string) => {
+    const parsed = parseStockInput(raw);
+    if (parsed === undefined) {
+      onError(`Stock must be a whole number from 0 to ${MAX_STOCK_QTY.toLocaleString('id-ID')}, or blank for Unlimited.`);
+      setDraft(current === null ? '' : String(current));
+      return;
+    }
+    if (parsed === current) return;
+    await onSave(parsed);
+  };
+
+  const stepBtn =
+    'flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-40';
+
+  return (
+    <div className="flex items-center gap-1" role="group" aria-label={`${item.item_name} stock`}>
+      <span
+        className={`whitespace-nowrap rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${stockBadgeClass(item.stock_qty)}`}
+      >
+        {stockBadgeLabel(item.stock_qty)}
+      </span>
+      {current !== null && (
+        <button
+          type="button"
+          className={stepBtn}
+          disabled={busy || current <= 0}
+          onClick={() => void onSave(current - 1)}
+          aria-label={`One less ${item.item_name} in stock`}
+        >
+          <Minus className="h-3.5 w-3.5" />
+        </button>
+      )}
+      <input
+        type="text"
+        inputMode="numeric"
+        value={draft}
+        disabled={busy}
+        placeholder="∞"
+        onChange={(e) => setDraft(e.target.value.replace(/[^\d]/g, ''))}
+        onBlur={(e) => void commit(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            (e.target as HTMLInputElement).blur();
+          }
+        }}
+        aria-label={`Set ${item.item_name} stock (blank = unlimited)`}
+        title="Stock count. Leave blank for Unlimited."
+        className="tm-input h-7 w-14 rounded-lg px-1.5 text-center text-xs tabular-nums"
+      />
+      <button
+        type="button"
+        className={stepBtn}
+        disabled={busy}
+        onClick={() => void onSave((current ?? 0) + 1)}
+        aria-label={current === null ? `Start tracking ${item.item_name} stock at 1` : `Restock one ${item.item_name}`}
+      >
+        <Plus className="h-3.5 w-3.5" />
+      </button>
+      {current !== null && (
+        <button
+          type="button"
+          className={stepBtn}
+          disabled={busy}
+          onClick={() => void onSave(null)}
+          aria-label={`Make ${item.item_name} unlimited`}
+          title="Stop tracking (Unlimited)"
+        >
+          <InfinityIcon className="h-3.5 w-3.5" />
+        </button>
+      )}
+    </div>
+  );
+};
 
 interface BoothSetupPanelProps {
   event: Event;
@@ -67,6 +168,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   const [newItemName, setNewItemName] = useState('');
   const [newItemPriceRaw, setNewItemPriceRaw] = useState('');
   const [newItemImage, setNewItemImage] = useState<string | null>(null);
+  const [newItemStockRaw, setNewItemStockRaw] = useState('');
+  const [stockBusyId, setStockBusyId] = useState<string | null>(null);
   const [editingItemId, setEditingItemId] = useState<string | null>(null);
   const [editItemName, setEditItemName] = useState('');
   const [editItemPriceRaw, setEditItemPriceRaw] = useState('');
@@ -152,6 +255,11 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       setItemError('Price must be greater than Rp 0.');
       return;
     }
+    const stockQty = parseStockInput(newItemStockRaw);
+    if (stockQty === undefined) {
+      setItemError('Stock must be a whole number of 0 or more (blank = Unlimited).');
+      return;
+    }
 
     setItemBusy(true);
     setItemError(null);
@@ -165,6 +273,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
         sort_order: nextSort,
         is_active: true,
         ...(newItemImage ? { image_url: newItemImage } : {}),
+        ...(stockQty !== null ? { stock_qty: stockQty } : {}),
       });
 
       onDatasetChange((prev) => ({
@@ -175,6 +284,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       setNewItemName('');
       setNewItemPriceRaw('');
       setNewItemImage(null);
+      setNewItemStockRaw('');
       await soundFeedback.playTapTick();
     } catch (err) {
       setItemError(err instanceof Error ? err.message : 'Failed to add item.');
@@ -244,6 +354,25 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
         i.id === updatedItem.id ? updatedItem : i
       ),
     }));
+  };
+
+  const handleSaveStock = async (item: TenantItem, stockQty: number | null) => {
+    setStockBusyId(item.id);
+    setItemError(null);
+    try {
+      const { item: updatedItem } = await apiClient.updateBoothItem(brandId, item.id, {
+        stock_qty: stockQty,
+      });
+      onDatasetChange((prev) => ({
+        ...prev,
+        tenant_items: prev.tenant_items.map((i) => (i.id === updatedItem.id ? updatedItem : i)),
+      }));
+      await soundFeedback.playTapTick();
+    } catch (err) {
+      setItemError(err instanceof Error ? err.message : 'Failed to update stock.');
+    } finally {
+      setStockBusyId(null);
+    }
   };
 
   const handleDeleteItem = async (itemId: string) => {
@@ -435,7 +564,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
               <h2 className="text-lg font-semibold text-ink">Quick-Tap POS Catalog</h2>
               <p className="text-xs text-ink-muted">
                 1-tap merchandise buttons for your brand, reused at every event. Add an
-                optional 1:1 photo per item. Price edits never change past receipts.
+                optional 1:1 photo per item. Price edits never change past receipts. Stock
+                is optional (blank = Unlimited) and only you see it.
               </p>
             </div>
           </div>
@@ -477,6 +607,16 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
             onValueChange={(v) => setNewItemPriceRaw(v === null ? '' : String(v))}
             placeholder="15.000"
             className="min-w-0 flex-1 sm:min-w-[7rem] sm:flex-[2]"
+          />
+          <input
+            type="text"
+            inputMode="numeric"
+            value={newItemStockRaw}
+            onChange={(e) => setNewItemStockRaw(e.target.value.replace(/[^\d]/g, ''))}
+            placeholder="Stock: ∞"
+            aria-label="Stock (optional, blank = Unlimited)"
+            title="Optional stock count. Leave blank for Unlimited."
+            className="tm-input w-24 shrink-0 rounded-lg px-3 py-2 text-xs tabular-nums"
           />
           <button
             type="submit"
@@ -576,7 +716,13 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                       </div>
 
                       {/* Below sm the actions always sit on their own row, aligned under the title */}
-                      <div className="flex basis-full items-center gap-1.5 pl-[2.875rem] sm:basis-auto sm:pl-0">
+                      <div className="flex basis-full flex-wrap items-center gap-1.5 pl-[2.875rem] sm:basis-auto sm:pl-0">
+                        <ItemStockControl
+                          item={item}
+                          busy={stockBusyId === item.id}
+                          onSave={(qty) => handleSaveStock(item, qty)}
+                          onError={setItemError}
+                        />
                         <button
                           type="button"
                           onClick={() => void handleToggleItemActive(item)}

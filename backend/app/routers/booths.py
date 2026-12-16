@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg import Connection, errors as pg_errors
 
 from ..database import get_db
+from ..item_stock import migration_011_missing
 from ..media import MIGRATION_004_MISSING
 from ..qris import QrisError, clean_qris_payload
 from ..roles import BUYER, MERCHANT, attach_roles_one, grant_role, is_organizer
@@ -52,6 +53,13 @@ MIGRATION_007_MISSING = (
 
 def _migration_004_missing(exc: pg_errors.UndefinedColumn) -> HTTPException:
     return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_004_MISSING)
+
+
+def _item_column_missing(exc: pg_errors.UndefinedColumn) -> HTTPException:
+    """tenant_items.stock_qty -> migration 011; anything else (image_url) -> 004."""
+    if "stock_qty" in str(exc):
+        return migration_011_missing()
+    return _migration_004_missing(exc)
 
 
 def _missing_column_error(exc: pg_errors.UndefinedColumn) -> HTTPException:
@@ -343,6 +351,9 @@ def create_menu_item(
     columns = ["id", "tenant_id", "item_name", "price_idr", "sort_order", "is_active", "created_at"]
     if payload.image_url:
         columns.append("image_url")
+    # Same for stock (migration 011): unlimited items never name the column.
+    if payload.stock_qty is not None:
+        columns.append("stock_qty")
     try:
         with conn.transaction():
             with conn.cursor() as cur:
@@ -365,6 +376,8 @@ def create_menu_item(
                 ]
                 if payload.image_url:
                     values.append(payload.image_url)
+                if payload.stock_qty is not None:
+                    values.append(payload.stock_qty)
                 cur.execute(
                     f"""
                     INSERT INTO public.tenant_items ({", ".join(columns)})
@@ -375,7 +388,7 @@ def create_menu_item(
                 )
                 item = cur.fetchone()
     except pg_errors.UndefinedColumn as exc:
-        raise _migration_004_missing(exc) from exc
+        raise _item_column_missing(exc) from exc
 
     return BoothItemEnvelope(item=TenantItemOut.model_validate(item))
 
@@ -411,13 +424,25 @@ def update_menu_item(
                     image_assignment = ", image_url = %s"
                     image_params = (payload.image_url,)
 
+                # Phase 13: stock is only touched when sent. A number sets the
+                # count (restock / correction), null makes the item unlimited.
+                # The row is locked FOR UPDATE above, so a checkout running at
+                # the same moment waits and then sees the new count.
+                stock_assignment = ""
+                stock_params: tuple[Any, ...] = ()
+                if payload.stock_sent and (
+                    payload.stock_qty is not None or "stock_qty" in existing
+                ):
+                    stock_assignment = ", stock_qty = %s"
+                    stock_params = (payload.stock_qty,)
+
                 cur.execute(
                     f"""
                     UPDATE public.tenant_items
                     SET item_name = %s,
                         price_idr = %s,
                         is_active = %s,
-                        sort_order = %s{image_assignment}
+                        sort_order = %s{image_assignment}{stock_assignment}
                     WHERE id = %s AND tenant_id = %s
                     RETURNING *
                     """,
@@ -427,13 +452,14 @@ def update_menu_item(
                         payload.is_active if payload.is_active is not None else existing["is_active"],
                         payload.sort_order if payload.sort_order is not None else existing["sort_order"],
                         *image_params,
+                        *stock_params,
                         item_id,
                         tenant_id,
                     ),
                 )
                 updated = cur.fetchone()
     except pg_errors.UndefinedColumn as exc:
-        raise _migration_004_missing(exc) from exc
+        raise _item_column_missing(exc) from exc
 
     return BoothItemEnvelope(item=TenantItemOut.model_validate(updated))
 

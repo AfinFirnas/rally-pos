@@ -108,6 +108,26 @@ def _sanitize_event_for_viewer(
     return copy
 
 
+def _menu_items_for_viewer(
+    item_rows: list[dict[str, Any]],
+    brand_rows: list[dict[str, Any]],
+    viewer: dict[str, Any] | None,
+) -> list[dict[str, Any]]:
+    """Phase 13 buyer privacy: a brand's menu (names, prices, stock_qty) is seller-private.
+
+    Visitors see booths, never what a booth sells: they visit in person. Only
+    the brand's owner gets its menu (Booth Setup + POS), and organizers get
+    every menu because they may run any booth's POS terminal.
+    """
+    if viewer is None:
+        return []
+    if is_organizer(viewer):
+        return item_rows
+    viewer_id = str(viewer["id"])
+    own_brand_ids = {str(b["id"]) for b in brand_rows if str(b["owner_user_id"]) == viewer_id}
+    return [i for i in item_rows if str(i["tenant_id"]) in own_brand_ids]
+
+
 @router.get("", response_model=EventsBootstrapResponse)
 def list_events_bootstrap(
     viewer: dict[str, Any] | None = Depends(get_optional_current_user),
@@ -164,7 +184,7 @@ def list_events_bootstrap(
                 """,
                 ([str(t["id"]) for t in tenant_rows],),
             )
-        item_rows = cur.fetchall()
+        item_rows = _menu_items_for_viewer(cur.fetchall(), tenant_rows, viewer)
 
         stamp_rows = scoped("public.stamps", "unlocked_at ASC")
         tx_rows = scoped("public.transactions", "created_at DESC")
@@ -286,7 +306,7 @@ def get_event_detail(
                 """,
                 (brand_ids,),
             )
-            items = cur.fetchall()
+            items = _menu_items_for_viewer(cur.fetchall(), brands, viewer)
 
         cur.execute(
             "SELECT COUNT(*)::INT AS cnt FROM public.event_participants WHERE event_id = %s",

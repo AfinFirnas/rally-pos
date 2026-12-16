@@ -16,6 +16,7 @@ import {
   cartTotalIdr,
   formatIdr,
 } from './ledgerEngine';
+import { stockCap } from './itemStock';
 
 /** Same per-line ceiling the backend enforces (unit_price_idr <= 999.999.999). */
 export const POS_MAX_AMOUNT_IDR = 999_999_999;
@@ -60,12 +61,18 @@ function fitsCeiling(cart: readonly CartLine[], addedIdr: number): boolean {
   return cartTotalIdr(cart) + addedIdr <= POS_MAX_AMOUNT_IDR;
 }
 
+/**
+ * Adds one unit of a menu item. Phase 13: a tracked item (stock_qty set) never
+ * goes past its remaining stock, and a Sold Out item (0) is not added at all.
+ */
 export function addCatalogItem(
   cart: readonly CartLine[],
-  item: Pick<TenantItem, 'id' | 'item_name' | 'price_idr'>
+  item: Pick<TenantItem, 'id' | 'item_name' | 'price_idr'> & Partial<Pick<TenantItem, 'stock_qty'>>
 ): CartLine[] {
   if (item.price_idr <= 0 || !fitsCeiling(cart, item.price_idr)) return [...cart];
+  const cap = stockCap(item);
   const existing = cart.find((line) => line.tenant_item_id === item.id);
+  if ((existing?.quantity ?? 0) >= cap) return [...cart];
   if (existing) {
     if (existing.quantity >= POS_MAX_LINE_QUANTITY) return [...cart];
     return cart.map((line) =>
@@ -97,16 +104,21 @@ export function addCustomAmount(cart: readonly CartLine[], amountIdr: number): C
   ];
 }
 
-/** +1 / -1 stepper. A line that reaches 0 is removed. */
+/**
+ * +1 / -1 stepper. A line that reaches 0 is removed. Phase 13: `maxQty` (the
+ * item's remaining stock) blocks + past the cap; - always works.
+ */
 export function changeLineQuantity(
   cart: readonly CartLine[],
   key: string,
-  delta: number
+  delta: number,
+  maxQty: number = Number.POSITIVE_INFINITY
 ): CartLine[] {
   const target = cart.find((line) => cartLineKey(line) === key);
   if (!target || delta === 0) return [...cart];
   const nextQty = target.quantity + Math.trunc(delta);
   if (nextQty > POS_MAX_LINE_QUANTITY) return [...cart];
+  if (delta > 0 && nextQty > maxQty) return [...cart];
   if (delta > 0 && !fitsCeiling(cart, target.unit_price_idr * delta)) return [...cart];
   if (nextQty <= 0) return cart.filter((line) => line !== target);
   return cart.map((line) => (line === target ? { ...line, quantity: nextQty } : line));

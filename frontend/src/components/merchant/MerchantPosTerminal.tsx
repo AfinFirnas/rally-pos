@@ -66,7 +66,14 @@ import { resolveCheckoutAttempt, type PendingCheckout } from '../../lib/checkout
 import { voidErrorForDisplay } from '../../lib/voidPinGuard';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { readPreference, usePosPreference } from '../../lib/posPreferences';
-import { apiClient } from '../../services/apiClient';
+import { apiClient, isOutOfStockError } from '../../services/apiClient';
+import {
+  isSoldOut,
+  mergeStockItems,
+  stockBadgeClass,
+  stockCap,
+  stockTileLabel,
+} from '../../lib/itemStock';
 import { subscribeLiveEvents } from '../../lib/liveEventBus';
 import { UNCLAIMED_LABEL, WALK_UP_LABEL } from '../../lib/walkUp';
 import { QrisPaymentPanel } from './QrisPaymentPanel';
@@ -334,6 +341,18 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     [dataset.tenant_items, booth.tenant_id]
   );
 
+  const catalogItemById = useMemo(
+    () => new Map(activeCatalogItems.map((i) => [i.id, i])),
+    [activeCatalogItems]
+  );
+  // Phase 13: brief inline "Max stock (N)" note after a capped tap / +.
+  const [stockCapNote, setStockCapNote] = useState<{ itemId: string; text: string } | null>(null);
+  useEffect(() => {
+    if (!stockCapNote) return undefined;
+    const t = window.setTimeout(() => setStockCapNote(null), 2500);
+    return () => window.clearTimeout(t);
+  }, [stockCapNote]);
+
   const cartQuantityByItemId = useMemo(
     () =>
       new Map(
@@ -450,13 +469,55 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
 
   // Cart helpers
   const tapCatalogItem = (item: (typeof activeCatalogItems)[number]) => {
+    if (isSoldOut(item)) return;
+    const cap = stockCap(item);
+    if ((cartQuantityByItemId.get(item.id) ?? 0) >= cap) {
+      setStockCapNote({ itemId: item.id, text: `Max stock (${cap})` });
+      return;
+    }
     void soundFeedback.playTapTick();
     setCart((prev) => addCatalogItem(prev, item));
   };
 
   const stepCartLine = (key: string, delta: number) => {
+    const line = cart.find((l) => cartLineKey(l) === key);
+    const item = line?.tenant_item_id ? catalogItemById.get(line.tenant_item_id) : undefined;
+    const cap = stockCap(item);
+    if (delta > 0 && line && line.quantity + delta > cap) {
+      setStockCapNote({ itemId: line.tenant_item_id ?? key, text: `Max stock (${cap})` });
+      return;
+    }
     void soundFeedback.playTapTick();
-    setCart((prev) => changeLineQuantity(prev, key, delta));
+    setCart((prev) => changeLineQuantity(prev, key, delta, cap));
+  };
+
+  /**
+   * Phase 13: a 409 means another device sold the last units. Show what is
+   * left right away (from the error), trim the cart to it, then re-read the
+   * booth's menu so every tile is current.
+   */
+  const handleOutOfStock = async (err: unknown): Promise<string | null> => {
+    if (!isOutOfStockError(err)) return null;
+    const { tenant_item_id: itemId, available_qty: left } = err.stock;
+    onDatasetChange((prev) => ({
+      ...prev,
+      tenant_items: prev.tenant_items.map((i) => (i.id === itemId ? { ...i, stock_qty: left } : i)),
+    }));
+    setCart((prev) =>
+      prev.flatMap((l) =>
+        l.tenant_item_id === itemId ? (left > 0 ? [{ ...l, quantity: Math.min(l.quantity, left) }] : []) : [l]
+      )
+    );
+    try {
+      const scope = await apiClient.getEventScope(event.id);
+      const fresh = scope.tenant_items.filter((i) => i.tenant_id === booth.tenant_id);
+      onDatasetChange((prev) => ({ ...prev, tenant_items: mergeStockItems(prev.tenant_items, fresh) }));
+    } catch {
+      // The error payload already updated the item that matters.
+    }
+    return left > 0
+      ? `${err.message} The cart now holds ${left}; review it and charge again.`
+      : `${err.message} It was removed from the cart.`;
   };
 
   const removeCartLine = (key: string) => {
@@ -725,6 +786,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             ...prev.transactions.filter((tx) => tx.id !== res.transaction.id),
           ],
           tenant_events: upsertById(prev.tenant_events, res.tenant_event),
+          tenant_items: mergeStockItems(prev.tenant_items, res.stock_items),
           users: isReplay
             ? prev.users
             : prev.users.map((u) =>
@@ -765,10 +827,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     } catch (err) {
       await soundFeedback.playErrorTone();
       triggerBorderFlash('crimson');
+      const stockDetail = await handleOutOfStock(err);
+      if (stockDetail) pendingCheckoutRef.current = null; // the cart changed: new attempt
       setLastReceiptBanner({
         type: 'error',
-        title: 'Checkout Rejected',
-        detail: err instanceof Error ? err.message : 'Unable to process transaction.',
+        title: stockDetail ? 'Sold Out' : 'Checkout Rejected',
+        detail: stockDetail ?? (err instanceof Error ? err.message : 'Unable to process transaction.'),
       });
     } finally {
       setCheckoutBusy(false);
@@ -984,6 +1048,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           checkoutRes.participant && p.id === checkoutRes.participant.id ? checkoutRes.participant : p
         ),
         tenant_events: upsertById(prev.tenant_events, checkoutRes.tenant_event),
+        tenant_items: mergeStockItems(prev.tenant_items, checkoutRes.stock_items),
         stamps: checkoutRes.unlocked_stamp
           ? [...prev.stamps, checkoutRes.unlocked_stamp]
           : prev.stamps,
@@ -1030,10 +1095,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     } catch (err) {
       await soundFeedback.playErrorTone();
       triggerBorderFlash('crimson');
+      const stockDetail = await handleOutOfStock(err);
+      if (stockDetail) pendingCheckoutRef.current = null; // the cart changed: new attempt
       setLastReceiptBanner({
         type: 'error',
-        title: 'Checkout Rejected',
-        detail: err instanceof Error ? err.message : 'Unable to process transaction.',
+        title: stockDetail ? 'Sold Out' : 'Checkout Rejected',
+        detail: stockDetail ?? (err instanceof Error ? err.message : 'Unable to process transaction.'),
       });
     } finally {
       setCheckoutBusy(false);
@@ -1261,6 +1328,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           reverseRes.participant && p.id === reverseRes.participant.id ? reverseRes.participant : p
         ),
         tenant_events: upsertById(prev.tenant_events, reverseRes.tenant_event),
+        tenant_items: mergeStockItems(prev.tenant_items, reverseRes.stock_items),
         stamps: reverseRes.reversed_stamp_id
           ? prev.stamps.filter((s) => s.id !== reverseRes.reversed_stamp_id)
           : prev.stamps,
@@ -1444,6 +1512,9 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 >
                   {activeCatalogItems.map((item) => {
                     const inCart = cartQuantityByItemId.get(item.id) ?? 0;
+                    const soldOut = isSoldOut(item);
+                    const stockPill = stockTileLabel(item.stock_qty);
+                    const capNote = stockCapNote?.itemId === item.id ? stockCapNote.text : null;
                     // Every tile has the same thumbnail slot (photo or a quiet
                     // placeholder, as in Booth Setup) so names and prices line up.
                     const thumbSize = isCompactCatalog ? 'h-10 w-10' : 'h-12 w-12';
@@ -1452,13 +1523,19 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         key={item.id}
                         type="button"
                         onClick={() => tapCatalogItem(item)}
-                        aria-label={`${item.item_name}, ${formatIdr(item.price_idr)}${inCart > 0 ? `, ${inCart} in cart` : ''}`}
-                        className={`relative flex flex-row items-center rounded-xl border text-left transition active:scale-[0.97] ${
+                        disabled={soldOut}
+                        aria-disabled={soldOut}
+                        aria-label={`${item.item_name}, ${formatIdr(item.price_idr)}${
+                          soldOut ? ', sold out' : stockPill ? `, ${stockPill}` : ''
+                        }${inCart > 0 ? `, ${inCart} in cart` : ''}`}
+                        className={`relative flex flex-row items-center rounded-xl border text-left transition ${
                           isCompactCatalog ? 'min-h-[60px] gap-2 p-2' : 'min-h-[76px] gap-3 p-3'
                         } ${
-                          inCart > 0
-                            ? 'border-brand/50 bg-raised'
-                            : 'border-line bg-raised/60 hover:border-line-strong hover:bg-raised'
+                          soldOut
+                            ? 'cursor-not-allowed border-dashed border-line bg-recess/60'
+                            : inCart > 0
+                              ? 'border-brand/50 bg-raised active:scale-[0.97]'
+                              : 'border-line bg-raised/60 hover:border-line-strong hover:bg-raised active:scale-[0.97]'
                         }`}
                       >
                         {item.image_url ? (
@@ -1468,7 +1545,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                             loading="lazy"
                             decoding="async"
                             draggable={false}
-                            className={`shrink-0 rounded-lg border border-line bg-surface object-cover ${thumbSize}`}
+                            className={`shrink-0 rounded-lg border border-line bg-surface object-cover ${thumbSize} ${soldOut ? 'opacity-40 grayscale' : ''}`}
                           />
                         ) : (
                           <span
@@ -1480,19 +1557,37 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         )}
                         <span className="flex min-w-0 flex-1 flex-col justify-center self-stretch">
                           <span
-                            className={`line-clamp-2 pr-7 font-semibold leading-snug text-ink ${
-                              isCompactCatalog ? 'text-xs' : 'text-[13px]'
-                            }`}
+                            className={`line-clamp-2 pr-7 font-semibold leading-snug ${
+                              soldOut ? 'text-ink-muted' : 'text-ink'
+                            } ${isCompactCatalog ? 'text-xs' : 'text-[13px]'}`}
                           >
                             {item.item_name}
                           </span>
                           <span
-                            className={`font-semibold tabular-nums text-ink-muted ${
-                              isCompactCatalog ? 'mt-0.5 text-xs' : 'mt-1 text-sm'
+                            className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${
+                              isCompactCatalog ? 'mt-0.5' : 'mt-1'
                             }`}
                           >
-                            {formatIdr(item.price_idr)}
+                            <span
+                              className={`font-semibold tabular-nums text-ink-muted ${
+                                isCompactCatalog ? 'text-xs' : 'text-sm'
+                              } ${soldOut ? 'line-through decoration-ink-dim' : ''}`}
+                            >
+                              {formatIdr(item.price_idr)}
+                            </span>
+                            {stockPill && (
+                              <span
+                                className={`rounded-md border px-1.5 py-px text-[10px] font-semibold leading-tight tabular-nums ${stockBadgeClass(item.stock_qty)}`}
+                              >
+                                {stockPill}
+                              </span>
+                            )}
                           </span>
+                          {capNote && (
+                            <span role="status" className="mt-0.5 text-[10px] font-semibold text-warning-300">
+                              {capNote}
+                            </span>
+                          )}
                         </span>
                         {inCart > 0 && (
                           <span className="absolute right-2 top-2 rounded-md bg-brand px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-on-brand">
@@ -1787,6 +1882,10 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               ) : (
                 cart.map((line) => {
                   const key = cartLineKey(line);
+                  const lineCap = stockCap(
+                    line.tenant_item_id ? catalogItemById.get(line.tenant_item_id) : undefined
+                  );
+                  const atCap = line.quantity >= lineCap;
                   return (
                     <li
                       key={key}
@@ -1825,11 +1924,18 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         <button
                           type="button"
                           onClick={() => stepCartLine(key, +1)}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink"
-                          aria-label={`Add one ${line.item_name}`}
+                          disabled={atCap}
+                          title={atCap ? `Max stock (${lineCap})` : undefined}
+                          className="flex h-7 w-7 items-center justify-center rounded-lg border border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink disabled:cursor-not-allowed disabled:opacity-40"
+                          aria-label={atCap ? `Add one ${line.item_name} (max stock ${lineCap} reached)` : `Add one ${line.item_name}`}
                         >
                           <Plus className="h-3.5 w-3.5" />
                         </button>
+                        {atCap && (
+                          <span className="ml-1 whitespace-nowrap text-[10px] font-semibold tabular-nums text-warning-300">
+                            Max stock ({lineCap})
+                          </span>
+                        )}
                         <span className="ml-1 truncate text-[10px] tabular-nums text-ink-dim sm:hidden">
                           @ {formatIdr(line.unit_price_idr)}
                         </span>

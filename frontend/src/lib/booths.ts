@@ -22,6 +22,7 @@ export function toEventBooth(booth: TenantEvent, brand: Tenant | null | undefine
     owner_user_id: brand?.owner_user_id ?? '',
     brand_name: brand?.brand_name ?? 'Unknown Booth',
     description: brand?.description ?? '',
+    social_handle: brand?.social_handle?.trim() || null,
     resolved_stamp_image_url: resolveStampImageUrl(booth, brand),
   };
 }

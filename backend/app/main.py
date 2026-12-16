@@ -45,13 +45,18 @@ app.add_middleware(
 @app.exception_handler(HTTPException)
 async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse:
     message = str(exc.detail)
+    content: dict[str, Any] = {
+        "error": message,
+        "message": message,
+        "detail": exc.detail,
+    }
+    # Phase 13: a 409 out-of-stock checkout names the item and what is left.
+    stock = getattr(exc, "stock", None)
+    if stock is not None:
+        content["stock"] = stock
     return JSONResponse(
         status_code=exc.status_code,
-        content={
-            "error": message,
-            "message": message,
-            "detail": exc.detail,
-        },
+        content=content,
         headers=exc.headers,
     )
 

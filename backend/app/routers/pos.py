@@ -10,6 +10,7 @@ from psycopg import Connection, Cursor, DataError, errors as pg_errors
 
 from ..config import settings
 from ..database import get_db
+from ..item_stock import deduct_stock, fetch_items, restore_stock, transaction_item_ids
 from ..idempotency import (
     IDEMPOTENCY_HEADER,
     KeyClaim,
@@ -30,6 +31,7 @@ from ..schemas import (
     PosReverseResponse,
     StampOut,
     TenantEventOut,
+    TenantItemOut,
     TransactionOut,
 )
 from ..security import require_booth
@@ -57,6 +59,10 @@ router = APIRouter(prefix="/api/pos", tags=["pos"])
 CLIENT_TX_ID_REUSED_MESSAGE = "client_tx_id was already used for a sale at a different booth."
 
 Notices = list[tuple[str, dict[str, Any]]]
+
+
+def _stock_out(rows: list[dict[str, Any]]) -> list[TenantItemOut]:
+    return [TenantItemOut.model_validate(r) for r in rows]
 
 
 def visitor_qr_not_registered(normalized_qr: str) -> str:
@@ -96,6 +102,8 @@ def _replay_existing_transaction(
         hidden_bounty_bonus_idr=int(existing_tx["hidden_bounty_bonus_idr"]),
         claim_token=existing_tx["claim_token"] if unclaimed else None,
         claim_expires_at=tx_out.claim_expires_at if unclaimed else None,
+        # A replay never touches stock again; it only reports the current counts.
+        stock_items=_stock_out(fetch_items(cur, transaction_item_ids(cur, existing_tx["id"]))),
     )
 
 
@@ -139,6 +147,10 @@ def _process_walk_up_checkout(
         now=now,
         cooldown_seconds=0,
     )
+
+    # Phase 13: take tracked stock in this same transaction (409 + full
+    # rollback when any line does not fit).
+    stock_rows = deduct_stock(cur, priced_lines)
 
     tx_id = str(uuid.uuid4())
     claim_token = new_claim_token()
@@ -207,6 +219,7 @@ def _process_walk_up_checkout(
         hidden_bounty_bonus_idr=0,
         claim_token=claim_token,
         claim_expires_at=tx_out.claim_expires_at,
+        stock_items=_stock_out(stock_rows),
     )
     notice = {"transaction_id": tx_id, "tenant_event_id": str(booth["id"])}
     return response, [("order.created", notice)]
@@ -343,7 +356,11 @@ def _process_checkout(
             detail=calc.block_reason or "COOLDOWN_ACTIVE: Duplicate scan cooldown active.",
         )
 
-    # 6. Atomic ledger insert: transaction + its keranjang line items + rollups
+    # 6. Phase 13: take tracked stock atomically (UPDATE ... WHERE stock_qty >= qty).
+    #    Any line that does not fit raises 409 and rolls back the whole sale.
+    stock_rows = deduct_stock(cur, priced_lines)
+
+    # 7. Atomic ledger insert: transaction + its keranjang line items + rollups
     tx_id = str(uuid.uuid4())
     cur.execute(
         """
@@ -457,6 +474,7 @@ def _process_checkout(
         unlocked_stamp=StampOut.model_validate(unlocked_stamp) if unlocked_stamp else None,
         hidden_bounty_triggered=calc.hidden_bounty_triggered,
         hidden_bounty_bonus_idr=calc.hidden_bounty_bonus_idr,
+        stock_items=_stock_out(stock_rows),
     )
     notice = {"transaction_id": tx_id, "tenant_event_id": str(booth["id"])}
     notices: Notices = [("order.created", notice)]
@@ -698,6 +716,8 @@ def pos_reverse(
                 (now, current_user["id"], tx["id"]),
             )
             voided_tx = attach_transaction_items_one(cur, cur.fetchone())
+            # Phase 13: the sold units go back on the shelf (tracked items only).
+            restored_stock = restore_stock(cur, tx["id"])
 
             updated_participant = None
             if participant is not None:
@@ -774,4 +794,5 @@ def pos_reverse(
         reversed_stamp_id=reversed_stamp_id,
         deduct_actual_idr=reversal.deduct_actual_idr,
         deduct_leaderboard_idr=reversal.deduct_leaderboard_idr,
+        stock_items=_stock_out(restored_stock),
     )
