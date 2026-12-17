@@ -199,26 +199,30 @@ const STRIP_STAMPS: readonly ShowcaseStamp[] = [...PHONE_STAMPS.slice(0, 3), { l
 /** Mobile (< lg) compact preview: four mini 1:1 stamps + progress pill. */
 export const MiniStampStrip: React.FC = () => (
   <div
-    className="flex flex-wrap items-center gap-2.5 lg:hidden"
+    className="flex flex-wrap items-center gap-2 lg:hidden"
     aria-label={`${SHOWCASE_STAMPS_COLLECTED} of ${SHOWCASE_STAMPS_TOTAL} stamps collected, ${SHOWCASE_STREAK} streak`}
   >
-    <div className="flex items-center -space-x-1.5">
+    <div className="flex items-center gap-1.5">
       {STRIP_STAMPS.map((s) => {
         const Icon = s.stamped ? s.icon : Lock;
         return (
+          // 32x32 1:1 mini stamp badge. The flame / line scales are theme-adaptive
+          // (bright on the dark skies, deep ink on pale tint in Morning Haze).
           <span
             key={s.label}
-            title={s.label}
-            className={`flex h-9 w-9 items-center justify-center rounded-lg border-2 bg-surface ${
-              s.stamped ? 'border-dashed border-flame-400/80 text-flame-300' : 'border-line text-ink-dim'
+            title={s.stamped ? `${s.label} (stamped)` : `${s.label} (locked)`}
+            className={`landing-mini-stamp flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border-2 ${
+              s.stamped
+                ? 'border-flame-400 bg-flame-500/20 text-flame-200'
+                : 'border-dashed border-line-strong bg-raised text-ink-soft'
             }`}
           >
-            <Icon className="h-4 w-4" aria-hidden="true" />
+            <Icon className="h-4 w-4" strokeWidth={2.25} aria-hidden="true" />
           </span>
         );
       })}
     </div>
-    <span className="landing-eyebrow whitespace-nowrap rounded-full px-2.5 py-1 text-xs font-semibold tabular-nums">
+    <span className="landing-eyebrow whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-semibold tabular-nums min-[380px]:px-2.5 min-[380px]:text-xs">
       {SHOWCASE_STAMPS_COLLECTED}/{SHOWCASE_STAMPS_TOTAL} Stamps · {SHOWCASE_STREAK} Streak
     </span>
   </div>

@@ -26,7 +26,7 @@ import { soundFeedback } from '../../../lib/soundFeedback';
 import { formatEventDateRange } from '../../events/eventSchedule';
 import { DemoPresetPicker, DemoTicketHint } from '../../identity/components/DemoPresetPicker';
 import { AUTH_REGISTER_PATH, EVENT_HUB_PATH, LANDING_SECTIONS, publicEventDestination } from '../landingRoutes';
-import { publicEventPhase, publicEventsApi, type PublicEvent } from '../publicEvents';
+import { eventGridClass, publicEventPhase, publicEventsApi, type PublicEvent } from '../publicEvents';
 import { LandingNavbar } from '../components/LandingNavbar';
 import { MiniStampStrip, PassportShowcase } from '../components/PassportShowcase';
 
@@ -82,8 +82,8 @@ const Hero: React.FC = () => {
     <section className="relative overflow-hidden" aria-labelledby="landing-hero-title">
       <div className="landing-stars" aria-hidden="true" />
       <div className="landing-glow" aria-hidden="true" />
-      <div className="relative mx-auto grid max-w-7xl items-center gap-8 px-4 pb-12 pt-8 sm:pt-12 lg:grid-cols-2 lg:gap-6 lg:pb-16 lg:pt-14">
-        <div className="min-w-0 space-y-5 sm:space-y-6">
+      <div className="relative mx-auto grid max-w-7xl items-center gap-8 px-4 pb-12 pt-8 sm:pt-12 lg:grid-cols-2 lg:gap-6 lg:pb-10 lg:pt-6">
+        <div className="min-w-0 space-y-5 sm:space-y-6 lg:space-y-4">
           <p className="landing-eyebrow inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold">
             <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Convention Pass &amp; Digital Stamp Rally</span>
@@ -97,7 +97,7 @@ const Hero: React.FC = () => {
             <span className="landing-accent-text block">Every Stamp Collected.</span>
           </h1>
 
-          <p className="max-w-xl text-sm leading-relaxed text-ink-soft sm:text-base">
+          <p className="max-w-xl text-sm leading-relaxed text-ink-soft sm:text-base lg:text-[15px]">
             Connect your KYUUCON 2026 or event ticket to unlock your Digital Stamp Passport. Explore artist booths,
             collect custom 1:1 stamps with every purchase, trigger live leaderboard streaks, and track your convention
             haul in real time.
@@ -231,7 +231,7 @@ const FeatureGrid: React.FC<{ items: readonly FeatureCard[]; numbered?: boolean 
 );
 
 const HowItWorks: React.FC = () => (
-  <section id="how-it-works" className="landing-section mx-auto max-w-7xl px-4 py-14 sm:py-20" aria-labelledby="hiw-title">
+  <section id="how-it-works" className="scroll-mt-20 mx-auto max-w-7xl px-4 py-14 sm:py-20" aria-labelledby="hiw-title">
     <SectionHeading
       id="hiw-title"
       eyebrow="For Visitors"
@@ -250,7 +250,7 @@ const HowItWorks: React.FC = () => (
 );
 
 const ForBooths: React.FC = () => (
-  <section id="for-booths" className="landing-section mx-auto max-w-7xl px-4 py-14 sm:py-20" aria-labelledby="fb-title">
+  <section id="for-booths" className="scroll-mt-20 mx-auto max-w-7xl px-4 py-14 sm:py-20" aria-labelledby="fb-title">
     <SectionHeading
       id="fb-title"
       eyebrow="For Artist Alley & Booth Tenants"
@@ -354,7 +354,7 @@ const LiveEvents: React.FC = () => {
   }, []);
 
   return (
-    <section id="live-events" className="landing-section mx-auto max-w-7xl px-4 py-14 sm:py-20" aria-labelledby="le-title">
+    <section id="live-events" className="scroll-mt-20 mx-auto max-w-7xl px-4 py-14 sm:py-20" aria-labelledby="le-title">
       <SectionHeading
         id="le-title"
         eyebrow="Live & Upcoming"
@@ -378,7 +378,7 @@ const LiveEvents: React.FC = () => {
           No live events right now. New conventions are announced here first.
         </p>
       ) : (
-        <ul className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <ul className={`mt-8 grid gap-4 ${eventGridClass(events.length)}`}>
           {events.map((ev) => (
             <EventCard key={ev.id} event={ev} signedIn={Boolean(currentUser)} />
           ))}

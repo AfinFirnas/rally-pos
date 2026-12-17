@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo } from 'react';
 import {
   BrowserRouter,
   Link,
@@ -329,6 +329,18 @@ const RequireAuth: React.FC<{
   return children;
 };
 
+/**
+ * Start every new page at the top (e.g. / scrolled down -> /auth). Hash links
+ * (/#for-booths) are left alone so the landing page can scroll to the section.
+ */
+export const ScrollToTop: React.FC = () => {
+  const { pathname, hash } = useLocation();
+  useEffect(() => {
+    if (!hash) window.scrollTo(0, 0);
+  }, [pathname, hash]);
+  return null;
+};
+
 const RootRedirect: React.FC = () => {
   const { currentUser, isLoading } = useApp();
   if (isLoading) {
@@ -344,7 +356,9 @@ const RootRedirect: React.FC = () => {
 export const App: React.FC = () => {
   return (
     <AppProvider>
-      <BrowserRouter>
+      {/* Opt into the v7 behaviours now (also silences the v6 future-flag warnings). */}
+      <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+        <ScrollToTop />
         <AppShell>
           <Routes>
             <Route path={LANDING_PATH} element={<LandingPage />} />

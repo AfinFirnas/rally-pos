@@ -649,11 +649,6 @@
  * tokens (--tm-*, --scale-*), so all four skies restyle it live.
  * ======================================================================== */
 
-/* Anchored sections clear the sticky landing navbar. */
-.landing-section {
-  scroll-margin-top: 72px;
-}
-
 /* "Every Stamp Collected." — warm festival gradient on dark skies. */
 .landing-accent-text {
   color: rgb(var(--scale-flame-400));
@@ -772,4 +767,24 @@
     transition: none;
     transform: none;
   }
+}
+
+/*
+ * Morning Haze navbar: the frosted bar sits over a blue sky, so step the
+ * section links and the theme / sync controls up to the strong ink tokens.
+ */
+[data-theme='morning'] .landing-nav-link {
+  color: rgb(var(--tm-ink-soft));
+}
+[data-theme='morning'] .landing-nav-link:hover,
+[data-theme='morning'] .landing-nav-control {
+  color: rgb(var(--tm-ink));
+}
+
+/* Mobile mini stamp strip: a soft lift so the 1:1 badges read on every sky. */
+.landing-mini-stamp {
+  box-shadow: 0 2px 8px -2px rgb(var(--tm-scrim) / 0.45);
+}
+[data-theme='morning'] .landing-mini-stamp {
+  box-shadow: 0 1px 3px rgb(var(--tm-scrim) / 0.12);
 }

@@ -15,6 +15,7 @@ import {
   publicEventDestination,
 } from './landingRoutes';
 import {
+  eventGridClass,
   localPublicEvents,
   publicEventPhase,
   publicTicketingLabel,
@@ -230,4 +231,86 @@ test('demo role buttons never truncate and stack below 380px', () => {
   const picker = read('features/identity/components/DemoPresetPicker.tsx');
   assert.match(picker, /grid-cols-1[^"]*min-\[380px\]:grid-cols-2/);
   assert.doesNotMatch(picker, /\btruncate\b/);
+});
+
+// ---------------------------------------------------------------------------
+// Polish pass: navbar stability, /auth focus, scroll, grid, PWA icons
+// ---------------------------------------------------------------------------
+
+test('navbar is a centered 3-column grid and the theme trigger has a fixed width', () => {
+  const nav = read('features/landing/components/LandingNavbar.tsx');
+  assert.match(nav, /md:grid-cols-\[1fr_auto_1fr\]/);
+  assert.match(nav, /justify-self-start/);
+  assert.match(nav, /justify-self-end/);
+  const picker = read('features/landing/components/ThemePicker.tsx');
+  assert.match(picker, /w-\[196px\] items-center justify-between/);
+  assert.match(picker, /min-w-\[260px\]/);
+  assert.match(picker, /justify-between gap-2 whitespace-nowrap/);
+  // Every option uses full-strength ink (slate-900 on white in Morning Haze).
+  assert.match(picker, /landing-theme-option[^`]*text-ink /);
+  assert.doesNotMatch(picker, /\(Default\)/, 'Default is a pill, not trailing text');
+});
+
+test('Morning Haze darkens the landing nav links and controls', () => {
+  assert.match(css, /\[data-theme='morning'\] \.landing-nav-link \{\s*color: rgb\(var\(--tm-ink-soft\)\)/);
+  assert.match(css, /\[data-theme='morning'\] \.landing-nav-control \{\s*color: rgb\(var\(--tm-ink\)\)/);
+});
+
+test('/auth is the focused card only: no duplicate marketing hero', () => {
+  const auth = read('features/identity/pages/AuthPage.tsx');
+  for (const gone of ['Every Booth Visited', 'Visitor Pass Ready', 'Optional Tenant Switch']) {
+    assert.ok(!auth.includes(gone), `${gone} removed from /auth`);
+  }
+  assert.match(auth, /max-w-md/);
+  assert.match(auth, /Try Interactive Demo/);
+  assert.match(auth, /Continue with Google/);
+});
+
+test('route changes scroll to top (except #hash links); router v7 future flags on', () => {
+  const app = read('App.tsx');
+  assert.match(app, /if \(!hash\) window\.scrollTo\(0, 0\)/);
+  assert.match(app, /<ScrollToTop \/>/);
+  assert.match(app, /future=\{\{ v7_startTransition: true, v7_relativeSplatPath: true \}\}/);
+});
+
+test('landing sections share scroll-mt-20 below the sticky navbar', () => {
+  const page = read('features/landing/pages/LandingPage.tsx');
+  for (const s of LANDING_SECTIONS) {
+    assert.match(page, new RegExp(`id="${s.id}" className="scroll-mt-20 `));
+  }
+});
+
+test('live events grid never leaves empty columns', () => {
+  assert.equal(eventGridClass(0), 'mx-auto w-full max-w-xl grid-cols-1');
+  assert.equal(eventGridClass(1), 'mx-auto w-full max-w-xl grid-cols-1');
+  assert.equal(eventGridClass(2), 'md:grid-cols-2');
+  assert.ok(!eventGridClass(2).includes('grid-cols-3'));
+  assert.equal(eventGridClass(3), 'sm:grid-cols-2 lg:grid-cols-3');
+  assert.equal(eventGridClass(7), 'sm:grid-cols-2 lg:grid-cols-3');
+});
+
+test('mobile mini stamps are 32x32 theme-adaptive badges', () => {
+  const show = read('features/landing/components/PassportShowcase.tsx');
+  assert.match(show, /landing-mini-stamp flex h-8 w-8/);
+  assert.match(css, /\.landing-mini-stamp \{/);
+});
+
+test('every manifest / index.html icon is a real PNG of the declared size', () => {
+  const root = path.join(process.cwd());
+  const manifest = JSON.parse(readFileSync(path.join(root, 'public', 'manifest.json'), 'utf8')) as {
+    icons: { src: string; sizes: string; type: string }[];
+  };
+  const html = readFileSync(path.join(root, 'index.html'), 'utf8');
+  const htmlIcons = [...html.matchAll(/href="(\/icons\/[^"]+\.png)"/g)].map((m) => m[1]);
+  assert.ok(manifest.icons.length >= 2 && htmlIcons.length >= 1);
+  const declared = new Map(manifest.icons.map((i) => [i.src, i.sizes]));
+  for (const src of new Set([...declared.keys(), ...htmlIcons])) {
+    const buf = readFileSync(path.join(root, 'public', src));
+    assert.equal(buf.subarray(1, 4).toString('latin1'), 'PNG', `${src} is a PNG`);
+    const w = buf.readUInt32BE(16);
+    const h = buf.readUInt32BE(20);
+    const size = declared.get(src);
+    if (size) assert.equal(`${w}x${h}`, size, `${src} matches its manifest size`);
+  }
+  assert.match(html, /<meta name="mobile-web-app-capable" content="yes" \/>/);
 });

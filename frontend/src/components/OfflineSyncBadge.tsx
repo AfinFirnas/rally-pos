@@ -9,19 +9,26 @@ import { useApp } from '../context/AppContext';
 interface OfflineSyncBadgeProps {
   /** Landing navbar: show the idle / syncing states as a bordered pill. */
   pill?: boolean;
+  /** Breakpoint from which the "Synced" / "Syncing" text shows (dot / icon only below). */
+  labelFrom?: 'sm' | 'lg';
 }
 
-export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false }) => {
+export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false, labelFrom = 'sm' }) => {
   const { offlineStatus, triggerManualSync } = useApp();
+  // Full class strings so Tailwind's scanner keeps both variants.
+  const label = labelFrom === 'lg' ? 'hidden lg:inline' : 'hidden sm:inline';
+  const srLabel = labelFrom === 'lg' ? 'sr-only lg:hidden' : 'sr-only sm:hidden';
   const quiet = pill
-    ? 'inline-flex min-h-[28px] items-center gap-1.5 rounded-full border border-line bg-surface/70 px-2 text-xs font-medium text-ink-muted whitespace-nowrap shrink-0 sm:px-2.5'
+    ? `landing-nav-control inline-flex min-h-[28px] items-center gap-1.5 rounded-full border border-line bg-surface/70 px-2 text-xs font-medium text-ink-muted whitespace-nowrap shrink-0 ${
+        labelFrom === 'lg' ? 'lg:px-2.5' : 'sm:px-2.5'
+      }`
     : 'inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted whitespace-nowrap shrink-0';
 
   if (offlineStatus.badgeState === 'syncing') {
     return (
       <span className={quiet}>
         <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-        <span className="hidden sm:inline">Syncing</span>
+        <span className={label}>Syncing</span>
       </span>
     );
   }
@@ -60,8 +67,8 @@ export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false
         <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-money/50 [animation-duration:2.5s] motion-reduce:animate-none" />
         <span className="relative inline-flex h-2 w-2 rounded-full bg-money" />
       </span>
-      <span className="hidden sm:inline">Synced</span>
-      <span className="sr-only sm:hidden">Synced</span>
+      <span className={label}>Synced</span>
+      <span className={srLabel}>Synced</span>
     </span>
   );
 };

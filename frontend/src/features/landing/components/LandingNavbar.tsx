@@ -35,8 +35,10 @@ export const LandingNavbar: React.FC = () => {
 
   return (
     <header className="sticky top-0 z-40 border-b border-line sky-chrome">
-      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4">
-        <Link to="/" className="flex min-w-0 items-center gap-2 text-ink" aria-label="RallyPOS home">
+      {/* 3-column grid on md+: the section links stay dead-center whatever the
+          side columns hold (theme name, sync state, signed-in CTA). */}
+      <div className="mx-auto grid h-14 max-w-7xl grid-cols-[1fr_auto] items-center gap-2 px-3 sm:gap-3 sm:px-4 md:grid-cols-[1fr_auto_1fr]">
+        <Link to="/" className="flex min-w-0 items-center gap-2 justify-self-start text-ink" aria-label="RallyPOS home">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand">
             <QrCode className="h-4 w-4 text-on-brand" aria-hidden="true" />
           </span>
@@ -54,19 +56,19 @@ export const LandingNavbar: React.FC = () => {
               key={s.id}
               href={`#${s.id}`}
               onClick={(e) => onAnchor(e, s.id)}
-              className="rounded-lg px-3 py-2 text-sm font-medium text-ink-muted transition hover:text-ink"
+              className="landing-nav-link whitespace-nowrap rounded-lg px-2 py-2 text-sm font-medium text-ink-muted transition hover:text-ink lg:px-3"
             >
               {s.label}
             </a>
           ))}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-          <OfflineSyncBadge pill />
-          <span className="hidden md:block">
+        <div className="flex shrink-0 items-center gap-1.5 justify-self-end sm:gap-2">
+          <OfflineSyncBadge pill labelFrom="lg" />
+          <span className="hidden lg:block">
             <ThemePicker />
           </span>
-          <span className="md:hidden">
+          <span className="lg:hidden">
             <ThemePicker compact />
           </span>
 

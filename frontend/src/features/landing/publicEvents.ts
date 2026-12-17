@@ -97,6 +97,17 @@ export function publicEventPhase(
   return (ev.end_date ?? ev.date) >= todayIso ? 'live' : 'open';
 }
 
+/**
+ * Grid columns for the Live Events list, so a short list never leaves empty
+ * columns: 1 event is a centered card, 2 sit side by side, 3+ use three columns.
+ * Full class strings (not built) so Tailwind keeps them.
+ */
+export function eventGridClass(count: number): string {
+  if (count <= 1) return 'mx-auto w-full max-w-xl grid-cols-1';
+  if (count === 2) return 'md:grid-cols-2';
+  return 'sm:grid-cols-2 lg:grid-cols-3';
+}
+
 export const publicEventsApi = {
   async listPublicEvents(): Promise<PublicEvent[]> {
     const res = await requestWithFallback<PublicEventsResponse>('/api/events/public', { method: 'GET' }, () =>

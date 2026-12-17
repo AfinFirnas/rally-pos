@@ -63,16 +63,19 @@ export const ThemePicker: React.FC<ThemePickerProps> = ({ compact = false }) => 
         className={
           compact
             ? 'inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface/70 text-ink-muted transition hover:border-line-strong hover:text-ink'
-            : 'inline-flex min-h-[28px] items-center gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface/70 px-2.5 text-xs font-medium text-ink-soft transition hover:border-line-strong hover:text-ink'
+            : // Fixed width (fits "Astronomical Dawn") so nothing in the navbar shifts on theme switch.
+              'landing-nav-control inline-flex min-h-[28px] w-[196px] items-center justify-between gap-1.5 whitespace-nowrap rounded-full border border-line bg-surface/70 px-2.5 text-xs font-medium text-ink-soft transition hover:border-line-strong hover:text-ink'
         }
       >
         {compact ? (
           <Palette className="h-4 w-4" aria-hidden="true" />
         ) : (
           <>
-            <Palette className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-            <span>{active.label}</span>
-            <ChevronDown className={`h-3.5 w-3.5 text-ink-muted transition ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
+            <span className="flex min-w-0 items-center gap-1.5">
+              <Palette className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span className="truncate">{active.label}</span>
+            </span>
+            <ChevronDown className={`h-3.5 w-3.5 shrink-0 transition ${open ? 'rotate-180' : ''}`} aria-hidden="true" />
           </>
         )}
       </button>
@@ -85,7 +88,7 @@ export const ThemePicker: React.FC<ThemePickerProps> = ({ compact = false }) => 
           onKeyDown={onListKey}
           className={`motion-pop z-50 rounded-xl border border-line-strong bg-overlay p-1.5 shadow-2xl shadow-black/30 ${
             // Compact (mobile): a full-width sheet under the navbar, never off-screen on 360px.
-            compact ? 'fixed inset-x-3 top-[60px]' : 'absolute right-0 top-full mt-2 w-64'
+            compact ? 'fixed inset-x-3 top-[60px]' : 'absolute right-0 top-full mt-2 min-w-[260px]'
           }`}
         >
           {THEMES.map((t) => {
@@ -100,20 +103,28 @@ export const ThemePicker: React.FC<ThemePickerProps> = ({ compact = false }) => 
                   setTheme(t.id);
                   setOpen(false);
                 }}
-                className={`flex min-h-[40px] w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-sm transition ${
-                  selected ? 'bg-raised text-ink' : 'text-ink-soft hover:bg-raised hover:text-ink'
+                // Full-strength ink on the solid overlay in every sky (Morning Haze: slate-900 on white).
+                className={`landing-theme-option flex min-h-[40px] w-full items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 text-left text-sm font-medium text-ink transition hover:bg-raised ${
+                  selected ? 'bg-raised' : ''
                 }`}
               >
-                <span
-                  className="h-5 w-5 shrink-0 rounded-full border border-line-strong"
-                  style={{ backgroundImage: skyGradientCss(t.id) }}
+                <span className="flex items-center gap-2.5">
+                  <span
+                    className="h-5 w-5 shrink-0 rounded-full border border-line-strong"
+                    style={{ backgroundImage: skyGradientCss(t.id) }}
+                    aria-hidden="true"
+                  />
+                  <span>{t.label}</span>
+                  {t.isDefault && (
+                    <span className="rounded-full border border-line-strong bg-recess px-1.5 py-px text-[10px] font-semibold text-ink-muted">
+                      Default
+                    </span>
+                  )}
+                </span>
+                <Check
+                  className={`h-4 w-4 shrink-0 text-brand-highlight ${selected ? '' : 'invisible'}`}
                   aria-hidden="true"
                 />
-                <span className="flex-1">
-                  {t.label}
-                  {t.isDefault && <span className="ml-1 text-xs text-ink-dim">(Default)</span>}
-                </span>
-                {selected && <Check className="h-4 w-4 text-brand-highlight" aria-hidden="true" />}
               </button>
             );
           })}
