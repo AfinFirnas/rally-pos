@@ -55,6 +55,9 @@ CREATE TABLE IF NOT EXISTS public.users (
 
 CREATE INDEX IF NOT EXISTS idx_users_email_lower ON public.users (LOWER(email));
 CREATE INDEX IF NOT EXISTS idx_users_username_lower ON public.users (LOWER(username));
+-- Phase 14 (migration 012): display names are unique case-insensitively.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_display_name_lower
+    ON public.users (LOWER(TRIM(username)));
 
 -- ----------------------------------------------------------------------------
 -- 1b. USER TYPES (Role Catalog)

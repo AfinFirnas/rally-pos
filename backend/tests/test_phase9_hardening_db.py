@@ -523,7 +523,7 @@ class Phase9HardeningDbTests(unittest.TestCase):
             close_meetup(ACTIVE_EVENT, posted.message.id, organizer, conn)
         types = [(p[1], p[2].get("message_id")) for p in self.published]
         self.assertIn(("meetup.created", posted.message.id), types)
-        self.assertIn(("meetup.closed", posted.message.id), types)
+        self.assertIn(("meetup.deleted", posted.message.id), types)
 
     # ================================================== 6. ledger pagination
     def _ledger(self, **kwargs: Any):

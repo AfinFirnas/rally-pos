@@ -60,6 +60,8 @@ LIVE_EVENT_TYPES = frozenset(
         "meetup.created",
         "meetup.closed",
         "meetup.updated",
+        # Phase 14: a closed or expired meetup was permanently deleted.
+        "meetup.deleted",
     }
 )
 

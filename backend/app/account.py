@@ -44,6 +44,27 @@ def normalize_display_name(raw: str) -> str:
     return name
 
 
+DISPLAY_NAME_TAKEN = "Display name is already taken."
+
+
+def display_name_key(name: str) -> str:
+    """The value idx_users_display_name_lower compares: LOWER(TRIM(username)).
+
+    Python's lower() matches PostgreSQL LOWER() for the names people type here;
+    the SQL checks use LOWER(TRIM(...)) directly so the index stays the judge.
+    """
+    return name.strip().lower()
+
+
+def display_name_format_error(raw: str) -> str | None:
+    """None when `raw` is an acceptable display name, else the user-facing reason."""
+    try:
+        normalize_display_name(raw)
+    except ValueError as exc:
+        return str(exc)
+    return None
+
+
 def account_has_password(stored_hash: str | None) -> bool:
     """False for accounts that only sign in through an external provider."""
     if not stored_hash:

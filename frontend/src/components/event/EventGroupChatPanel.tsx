@@ -1,6 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUp,
   ChevronDown,
+  MapPin,
+  Tag,
   Megaphone,
   MessageSquare,
   Pin,
@@ -28,8 +31,9 @@ import {
 } from '../../lib/meetupTimers';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { useNow } from '../../lib/useNow';
+import { useViewportFillHeight } from '../../lib/useViewportFillHeight';
 import { LG_MEDIA_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
-import { apiClient } from '../../services/apiClient';
+import { ApiHttpError, apiClient } from '../../services/apiClient';
 import { isOrganizer } from '../../lib/roles';
 import { ModalShell } from '../ModalShell';
 import { UserAvatar } from '../UserAvatar';
@@ -64,10 +68,10 @@ const ACTIVITY_TAGS = [
   'Hangout',
 ] as const;
 
-const ROLE_META: Record<ChatSenderRole, { label: string; dot: string }> = {
-  buyer: { label: 'Visitor', dot: 'bg-ink-dim' },
-  merchant: { label: 'Tenant', dot: 'bg-brand' },
-  organizer: { label: 'Organizer', dot: 'bg-gold' },
+const ROLE_META: Record<ChatSenderRole, { label: string; pill: string }> = {
+  buyer: { label: 'Visitor', pill: 'border-line bg-raised text-ink-muted' },
+  merchant: { label: 'Tenant', pill: 'border-brand/40 bg-brand/10 text-brand-highlight' },
+  organizer: { label: 'Organizer', pill: 'border-gold/40 bg-gold/10 text-gold-ink' },
 };
 
 const formatClock = (iso: string) =>
@@ -113,9 +117,8 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   const pinnedButtonRef = useRef<HTMLButtonElement>(null);
   const [postingError, setPostingError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  // Live feed: shared 1-second ticker drives countdowns and active/ended moves.
+  // Live feed: shared 1-second ticker drives countdowns and expiry removal.
   const nowMs = useNow();
-  const [showEnded, setShowEnded] = useState(false);
   const [feedError, setFeedError] = useState<string | null>(null);
   const [confirmCloseId, setConfirmCloseId] = useState<string | null>(null);
   const [closingId, setClosingId] = useState<string | null>(null);
@@ -125,6 +128,26 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   // Below lg the composer lives in a slide-up sheet so the live feed comes first.
   const isDesktop = useMediaQuery(LG_MEDIA_QUERY);
   const [composerOpen, setComposerOpen] = useState(false);
+  // Phase 14: WhatsApp-style board locked to the viewport; the feed scrolls inside.
+  const boardRef = useRef<HTMLDivElement>(null);
+  const feedRef = useRef<HTMLDivElement>(null);
+  const boardHeight = useViewportFillHeight(boardRef);
+  const [showBackToTop, setShowBackToTop] = useState(false);
+
+  const scrollFeedToTop = (behavior: ScrollBehavior = 'smooth') => {
+    feedRef.current?.scrollTo({ top: 0, behavior });
+  };
+  const handleFeedScroll = (e: React.UIEvent<HTMLDivElement>) => {
+    const away = e.currentTarget.scrollTop > 320;
+    setShowBackToTop((prev) => (prev === away ? prev : away));
+  };
+
+  /** Drop meetups from the local copy (closed / expired ones are deleted). */
+  const removeMessages = (ids: ReadonlySet<string>) =>
+    onDatasetChange((prev) => ({
+      ...prev,
+      event_chat_messages: prev.event_chat_messages.filter((m) => !ids.has(m.id)),
+    }));
 
   // A pending "Confirm close?" reverts after a few seconds.
   useEffect(() => {
@@ -252,16 +275,41 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     });
   }, [allEventMessages, characterFilter, locationFilter, activityFilter, filtersActive]);
 
-  // Active feed: announcements (never expire) + open, unexpired meetups.
-  // Ended: closed or expired meetups, behind the "Show ended (N)" toggle.
+  // Phase 14: only live posts exist. Announcements never expire; a meetup
+  // that closes or expires is deleted, so there is no "ended" list.
   const feedMessages = useMemo(
     () => unpinnedMessages.filter((m) => getMeetupStatus(m, nowMs) === 'active'),
     [unpinnedMessages, nowMs]
   );
-  const endedMessages = useMemo(
-    () => unpinnedMessages.filter((m) => getMeetupStatus(m, nowMs) !== 'active'),
-    [unpinnedMessages, nowMs]
+
+  const activeMeetupCount = useMemo(
+    () =>
+      allEventMessages.filter(
+        (m) => m.message_type === 'looking_for' && getMeetupStatus(m, nowMs) === 'active'
+      ).length,
+    [allEventMessages, nowMs]
   );
+
+  // The moment a meetup expires (by this device's clock) it leaves the local
+  // copy too; the server / Demo store deletes it and tells everyone else.
+  const expiredIdsKey = useMemo(
+    () =>
+      allEventMessages
+        .filter((m) => m.message_type === 'looking_for' && getMeetupStatus(m, nowMs) !== 'active')
+        .map((m) => m.id)
+        .join(','),
+    [allEventMessages, nowMs]
+  );
+  useEffect(() => {
+    if (!expiredIdsKey) return;
+    removeMessages(new Set(expiredIdsKey.split(',')));
+    // Demo Mode: purge the persisted store as well (synced mode: the server's
+    // fetch-time purge + periodic cleanup broadcast meetup.deleted).
+    if (apiClient.isFallbackActive() || !apiClient.isRemoteConfigured()) {
+      void apiClient.getEventMeetups(event.id).catch(() => undefined);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [expiredIdsKey, event.id]);
 
   const avatarByUserId = useMemo(
     () => new Map(dataset.users.map((u) => [u.id, u.avatar_url ?? null])),
@@ -362,6 +410,8 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
         event_chat_messages: [newMsg, ...prev.event_chat_messages],
       }));
       setFreshMeetupId(newMsg.id);
+      // New post lands at the top of the feed: glide there.
+      requestAnimationFrame(() => scrollFeedToTop());
       setTargetCharacter('');
       setComposerOpen(false);
       showToast('Meetup posted');
@@ -395,6 +445,12 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
       );
       replaceMessage(updatedMsg);
     } catch (err) {
+      if (err instanceof ApiHttpError && (err.status === 409 || err.status === 404)) {
+        // It ended (and was deleted) a moment ago.
+        removeMessages(new Set([msg.id]));
+        showToast('That meetup has ended');
+        return;
+      }
       setFeedError(err instanceof Error ? err.message : 'Could not update your interest.');
     }
   };
@@ -410,11 +466,15 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     setFeedError(null);
     setClosingId(msg.id);
     try {
-      const { message: closedMsg } = await apiClient.closeMeetup(event.id, msg.id, currentUser);
-      replaceMessage(closedMsg);
-      showToast('Meetup closed');
+      await apiClient.closeMeetup(event.id, msg.id, currentUser);
+      removeMessages(new Set([msg.id]));
+      showToast('Meetup closed and removed');
       await soundFeedback.playTapTick();
     } catch (err) {
+      if (err instanceof ApiHttpError && err.status === 404) {
+        removeMessages(new Set([msg.id])); // already gone
+        return;
+      }
       setFeedError(err instanceof Error ? err.message : 'Could not close this meetup.');
     } finally {
       setClosingId(null);
@@ -423,14 +483,18 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
 
   const renderCountdown = (msg: EventChatMessage) => {
     const msLeft = meetupMsLeft(msg, nowMs);
-    if (msLeft === null) return null;
+    if (msLeft === null) {
+      return (
+        <span className="text-[11px] text-ink-dim tabular-nums">{formatClock(msg.created_at)}</span>
+      );
+    }
     const urgent = isCountdownUrgent(msLeft);
     return (
       <span
         className={`inline-flex shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-semibold tabular-nums ${
           urgent ? 'border-gold/40 bg-gold/10 text-gold-ink' : 'border-line bg-recess text-ink-muted'
         }`}
-        title={`Ends at ${formatClock(msg.expires_at ?? '')}`}
+        title={`Posted ${formatClock(msg.created_at)} · ends ${formatClock(msg.expires_at ?? '')}`}
       >
         <Timer className="h-3 w-3" aria-hidden="true" />
         {formatMeetupCountdown(msLeft)}
@@ -446,7 +510,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
         disabled={disabled}
         onClick={() => void handleToggleInterested(msg)}
         aria-pressed={isInterested}
-        className={`inline-flex min-h-[32px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold tabular-nums transition disabled:cursor-not-allowed disabled:opacity-50 ${
+        className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold tabular-nums transition disabled:cursor-not-allowed disabled:opacity-50 ${
           isInterested
             ? 'border-brand/60 bg-brand/15 text-ink'
             : 'border-line bg-raised text-ink-muted hover:border-line-strong hover:text-ink'
@@ -458,73 +522,106 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     );
   };
 
-  // Compact two-row card: who + timer on top, the request + action below.
+  // Chat-message card (Phase 14): who + countdown on top, the full-width
+  // message in the middle, location/activity chips + actions at the bottom.
   const renderMeetupCard = (msg: EventChatMessage) => {
-    const status = getMeetupStatus(msg, nowMs);
-    const ended = status !== 'active';
     const isOwnPost = Boolean(currentUser && msg.sender_user_id === currentUser.id);
     const canClose =
-      !ended && !isEventArchived && canCloseMeetup(msg, currentUser?.id, viewerIsOrganizer);
+      !isEventArchived && canCloseMeetup(msg, currentUser?.id, viewerIsOrganizer);
     const role = ROLE_META[msg.sender_role] ?? ROLE_META.buyer;
     const confirming = confirmCloseId === msg.id;
 
     return (
       <article
         key={msg.id}
-        className={`rounded-xl border border-line bg-surface px-3.5 py-2.5 transition ${
-          ended ? 'opacity-60' : 'hover:border-line-strong'
-        } ${msg.id === freshMeetupId ? 'motion-enter' : ''}`}
+        data-meetup-id={msg.id}
+        aria-label={`Meetup by ${msg.sender_username}`}
+        className={`rounded-2xl border border-line bg-surface px-3.5 py-3 transition hover:border-line-strong ${
+          msg.id === freshMeetupId ? 'motion-enter' : ''
+        } ${closingId === msg.id ? 'opacity-60' : ''}`}
       >
-        <div className="flex items-center gap-2">
+        {/* Top row: avatar, name, role | countdown */}
+        <header className="flex items-center gap-2">
           <UserAvatar
             name={msg.sender_username}
             src={avatarByUserId.get(msg.sender_user_id)}
-            className="h-6 w-6 shrink-0 rounded-full border border-line"
-            initialClassName="text-[10px]"
+            className="h-8 w-8 shrink-0 rounded-full border border-line"
+            initialClassName="text-xs"
           />
-          <span className="min-w-0 truncate text-sm font-semibold text-ink">
-            {msg.sender_username}
-          </span>
-          <span className="inline-flex shrink-0 items-center gap-1 text-[11px] text-ink-dim">
-            <span className={`h-1.5 w-1.5 rounded-full ${role.dot}`} aria-hidden="true" />
-            {role.label}
-          </span>
-          <span className="ml-auto flex shrink-0 items-center gap-2">
-            {ended ? (
-              <span className="rounded-full border border-line bg-raised px-2 py-0.5 text-[11px] font-semibold text-ink-muted">
-                {status === 'closed' ? 'Closed' : 'Ended'}
-              </span>
-            ) : (
-              renderCountdown(msg)
-            )}
-            <span className="text-[11px] text-ink-dim tabular-nums">
-              {formatClock(msg.created_at)}
+          <div className="flex min-w-0 flex-1 items-center gap-1.5">
+            <span className="min-w-0 truncate text-sm font-semibold text-ink">
+              {msg.sender_username}
             </span>
-          </span>
-        </div>
+            <span
+              className={`inline-flex shrink-0 items-center rounded-full border px-1.5 py-px text-[10px] font-semibold ${role.pill}`}
+            >
+              {role.label}
+            </span>
+          </div>
+          {renderCountdown(msg)}
+        </header>
 
-        <div className="mt-1.5 flex items-center gap-3">
-          <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink-muted">
-            Looking for <strong className="font-semibold text-ink">{msg.target_character}</strong>{' '}
-            at <strong className="font-semibold text-ink">{msg.target_location}</strong> for{' '}
-            <strong className="font-semibold text-ink">{msg.target_activity}</strong>
-          </p>
-          <div className="flex shrink-0 items-center gap-2">
-            {isOwnPost && (
+        {/* Middle: the message itself, full card width */}
+        <p className="mt-2 text-[14px] leading-relaxed text-ink-muted [overflow-wrap:anywhere]">
+          Looking for <strong className="font-semibold text-ink">{msg.target_character}</strong>
+          {msg.target_activity ? (
+            <>
+              {' '}for <strong className="font-semibold text-ink">{msg.target_activity}</strong>
+            </>
+          ) : null}
+          {msg.target_location ? (
+            <>
+              {' '}at <strong className="font-semibold text-ink">{msg.target_location}</strong>
+            </>
+          ) : null}
+          .
+        </p>
+
+        {/* Bottom row: chips | actions */}
+        <footer className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-2">
+          {/* min-w: when the actions are too wide (own post: count + Close),
+              they wrap under the chips instead of squeezing them. */}
+          <div className="flex min-w-[6.5rem] flex-1 flex-wrap items-center gap-1.5">
+            {msg.target_location && (
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-line bg-recess px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+                <MapPin className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{msg.target_location}</span>
+              </span>
+            )}
+            {msg.target_activity && (
+              <span className="inline-flex min-w-0 max-w-full items-center gap-1 rounded-full border border-line bg-recess px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+                <Tag className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">{msg.target_activity}</span>
+              </span>
+            )}
+          </div>
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {isOwnPost && !canClose && (
               <span className="text-[11px] text-ink-dim tabular-nums">
                 {msg.interested_user_ids.length} interested
               </span>
             )}
-            {/* Poster (or an organizer) can close; organizers also keep Interested. */}
+            {!isOwnPost && renderInterestedPill(msg, !canPostToEvent)}
+            {isOwnPost && canClose && (
+              <span
+                className="inline-flex min-h-[36px] items-center gap-1 rounded-full border border-line bg-recess px-2.5 text-xs font-semibold text-ink-muted tabular-nums"
+                title="People interested in your meetup"
+              >
+                <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                {msg.interested_user_ids.length}
+              </span>
+            )}
+            {/* Poster (or an organizer) can close: that deletes the meetup. */}
             {canClose && (
               <button
                 type="button"
                 disabled={closingId === msg.id}
                 onClick={() => void handleCloseMeetup(msg)}
-                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition disabled:opacity-50 ${
+                aria-label={confirming ? 'Confirm: close and delete this meetup' : 'Close Meetup'}
+                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-semibold transition disabled:opacity-50 ${
                   confirming
-                    ? 'border-danger/60 bg-danger/10 text-danger'
-                    : 'border-line bg-raised text-ink-muted hover:border-danger/50 hover:text-danger'
+                    ? 'border-danger/60 bg-danger/10 text-danger-300'
+                    : 'border-line bg-raised text-ink-muted hover:border-danger/50 hover:text-danger-300'
                 }`}
               >
                 <XCircle className="h-3.5 w-3.5" aria-hidden="true" />
@@ -537,33 +634,33 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                 </span>
               </button>
             )}
-            {!isOwnPost && renderInterestedPill(msg, !canPostToEvent || ended)}
           </div>
-        </div>
+        </footer>
       </article>
     );
   };
 
-  // Same two-row rhythm for official announcements (feed + pinned dropdown).
+  // Same chat rhythm for official announcements (feed + pinned dropdown).
   const renderAnnouncement = (msg: EventChatMessage) => (
     <>
       <div className="flex items-center gap-2 text-xs">
-        <Megaphone className="h-3.5 w-3.5 shrink-0 text-gold-ink" aria-hidden="true" />
-        <span className="font-semibold text-ink">Official Announcement</span>
+        <Megaphone className="h-4 w-4 shrink-0 text-gold-ink" aria-hidden="true" />
+        <span className="min-w-0 truncate font-semibold text-ink">Official Announcement</span>
         {msg.is_pinned && (
           <span className="inline-flex shrink-0 items-center gap-0.5 text-[11px] text-ink-dim">
             <Pin className="h-3 w-3" aria-hidden="true" /> Pinned
           </span>
         )}
-        <span className="ml-auto min-w-0 truncate text-[11px] text-ink-dim tabular-nums">
-          {msg.sender_username} &middot; {formatClock(msg.created_at)}
+        <span className="ml-auto shrink-0 text-[11px] text-ink-dim tabular-nums">
+          {formatClock(msg.created_at)}
         </span>
       </div>
-      <div className="mt-1.5 flex items-center gap-3">
-        <p className="min-w-0 flex-1 text-[13px] leading-snug text-ink">
-          {msg.announcement_text}
-        </p>
-        {renderInterestedPill(msg, !canPostToEvent)}
+      <p className="mt-2 text-[14px] leading-relaxed text-ink [overflow-wrap:anywhere]">
+        {msg.announcement_text}
+      </p>
+      <div className="mt-2.5 flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-[11px] text-ink-dim">{msg.sender_username}</span>
+        <div className="ml-auto shrink-0">{renderInterestedPill(msg, !canPostToEvent)}</div>
       </div>
     </>
   );
@@ -839,13 +936,18 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   );
 
   return (
-    <div className="grid gap-5 lg:grid-cols-12">
+    // Phase 14: viewport-locked board. The page itself never scrolls here; the
+    // meetup feed scrolls inside its own container, chat-style.
+    <div
+      ref={boardRef}
+      style={boardHeight ? { height: boardHeight } : undefined}
+      className="grid min-h-[360px] gap-5 lg:grid-cols-12"
+    >
       {toast}
-      {/* Left 5 Cols (lg+): Cosplay & Meetup Finder. Sticky on desktop and sized to fit
-          a laptop screen; the max-height guard only scrolls on very short screens. */}
+      {/* Left 5 Cols (lg+): Cosplay & Meetup Finder, scrolling on its own if tall. */}
       {isDesktop && (
-      <div className="min-w-0 lg:col-span-5">
-        <div className="rounded-2xl border border-line bg-surface p-4 sm:p-5 lg:sticky lg:top-[116px] lg:max-h-[calc(100vh-132px)] lg:overflow-y-auto">
+      <div className="min-h-0 min-w-0 lg:col-span-5">
+        <div className="h-full overflow-y-auto overscroll-contain rounded-2xl border border-line bg-surface p-4 sm:p-5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <MessageSquare className="h-5 w-5 text-ink-muted" />
@@ -875,39 +977,45 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
         <div className="-mt-3">{composerBody}</div>
       </ModalShell>
 
-      {/* Right 7 Cols: Filterable Live Meetup Board */}
-      <div className="min-w-0 space-y-3 lg:col-span-7">
-        {!isDesktop && (
+      {/* Right 7 Cols: the live meetup feed (fixed header + scrolling feed) */}
+      <section
+        aria-label="Live meetups"
+        className="relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-2xl border border-line bg-recess/60 lg:col-span-7"
+      >
+        {/* Fixed header strip: title + Post (mobile), search, filters, pinned */}
+        <div className="relative z-20 shrink-0 space-y-2 border-b border-line bg-chrome px-3 py-2.5 backdrop-blur-md">
           <div className="flex items-center justify-between gap-2">
             <div className="flex min-w-0 items-center gap-2">
-              <MessageSquare className="h-5 w-5 shrink-0 text-ink-muted" aria-hidden="true" />
-              <h2 className="truncate text-base font-semibold text-ink">Live Meetups</h2>
+              <MessageSquare className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />
+              <h2 className="truncate text-sm font-semibold text-ink">Live Meetups</h2>
+              <span className="shrink-0 rounded-full border border-line bg-raised px-1.5 text-[11px] font-semibold text-ink-muted tabular-nums">
+                {activeMeetupCount}
+              </span>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setPostingError(null);
-                setComposerOpen(true);
-              }}
-              aria-haspopup="dialog"
-              className="tm-btn-primary min-h-[44px] shrink-0 gap-1.5 px-4 py-2 text-xs"
-            >
-              <Plus className="h-4 w-4" aria-hidden="true" />
-              <span>Post Meetup</span>
-            </button>
+            {!isDesktop && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPostingError(null);
+                  setComposerOpen(true);
+                }}
+                aria-haspopup="dialog"
+                className="tm-btn-primary min-h-[40px] shrink-0 gap-1.5 px-3.5 py-1.5 text-xs"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+                <span>Post Meetup</span>
+              </button>
+            )}
           </div>
-        )}
-        {/* One slim toolbar: search | location | activity | N Pinned. Sticky on
-            desktop; the ::before strip fills the gap up to the event sub-nav. */}
-        {showToolbar && (
-          <div className="relative z-20 border-b border-line bg-chrome pb-2 backdrop-blur-md lg:sticky lg:top-[116px] lg:before:absolute lg:before:inset-x-0 lg:before:bottom-full lg:before:h-4 lg:before:bg-chrome lg:before:backdrop-blur-md lg:before:content-['']">
-            <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+
+          {showToolbar && (
+            <div className="flex flex-wrap items-center gap-2">
               {showMeetupFilters && (
                 <>
-                  <div className="relative min-w-0 basis-full sm:basis-auto sm:flex-1">
+                  <div className="relative min-w-0 basis-full xl:basis-auto xl:flex-1">
                     <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-ink-dim" />
                     <input
-                      type="text"
+                      type="search"
                       value={characterFilter}
                       onChange={(e) => setCharacterFilter(e.target.value)}
                       placeholder="Search character..."
@@ -930,7 +1038,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                     value={locationFilter}
                     onChange={(e) => setLocationFilter(e.target.value)}
                     aria-label="Filter by location"
-                    className="tm-input h-9 min-w-0 flex-1 px-2.5 text-xs sm:w-40 sm:flex-none"
+                    className="tm-input h-9 min-w-0 flex-1 px-2.5 text-xs xl:w-40 xl:flex-none"
                   >
                     <option value="ALL">All Locations</option>
                     {locationOptions.map((loc) => (
@@ -944,7 +1052,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                     value={activityFilter}
                     onChange={(e) => setActivityFilter(e.target.value)}
                     aria-label="Filter by activity"
-                    className="tm-input h-9 min-w-0 flex-1 px-2.5 text-xs sm:w-36 sm:flex-none"
+                    className="tm-input h-9 min-w-0 flex-1 px-2.5 text-xs xl:w-36 xl:flex-none"
                   >
                     <option value="ALL">All Activities</option>
                     {ACTIVITY_TAGS.map((act) => (
@@ -969,22 +1077,24 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
               )}
 
               {pinnedAnnouncements.length > 0 && (
-                // Not positioned: the dropdown anchors to the full toolbar width.
-                <div ref={pinnedWrapRef} className="shrink-0 sm:ml-auto">
+                // Not positioned: the dropdown anchors to the full header width.
+                <div ref={pinnedWrapRef} className="shrink-0">
                   <button
                     ref={pinnedButtonRef}
                     type="button"
                     onClick={() => setPinnedOpen((prev) => !prev)}
                     aria-expanded={pinnedOpen}
                     aria-controls="pinned-announcements"
-                    className={`inline-flex h-9 items-center gap-1.5 rounded-full border px-3 text-xs font-semibold tabular-nums text-gold-ink transition ${
+                    aria-label={`${pinnedAnnouncements.length} pinned announcements`}
+                    className={`inline-flex h-9 items-center gap-1 rounded-full border px-2.5 text-xs sm:gap-1.5 sm:px-3 font-semibold tabular-nums text-gold-ink transition ${
                       pinnedOpen
                         ? 'border-gold/60 bg-gold/15'
                         : 'border-gold/35 bg-gold/10 hover:border-gold/60'
                     }`}
                   >
                     <Pin className="h-3.5 w-3.5" aria-hidden="true" />
-                    {pinnedAnnouncements.length} Pinned
+                    {pinnedAnnouncements.length}
+                    <span className="hidden sm:inline">Pinned</span>
                     <ChevronDown
                       className={`h-3.5 w-3.5 transition-transform ${pinnedOpen ? 'rotate-180' : ''}`}
                       aria-hidden="true"
@@ -996,7 +1106,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                       id="pinned-announcements"
                       role="region"
                       aria-label="Pinned announcements"
-                      className="absolute inset-x-0 top-full z-30 mt-1 max-h-[50vh] divide-y divide-line overflow-y-auto rounded-xl border border-line border-l-[3px] border-l-gold bg-surface shadow-2xl shadow-black/50"
+                      className="absolute inset-x-2 top-full z-30 mt-1 max-h-[50vh] divide-y divide-line overflow-y-auto overscroll-contain rounded-xl border border-line border-l-[3px] border-l-gold bg-surface shadow-2xl shadow-black/50"
                     >
                       {pinnedAnnouncements.map((msg) => (
                         <div key={msg.id} className="px-3.5 py-2.5">
@@ -1008,42 +1118,52 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                 </div>
               )}
             </div>
-          </div>
-        )}
+          )}
 
-        {feedError && (
-          <div
-            role="alert"
-            className="flex items-start justify-between gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs font-medium text-ink"
-          >
-            <span>{feedError}</span>
-            <button
-              type="button"
-              onClick={() => setFeedError(null)}
-              className="shrink-0 text-ink-dim hover:text-ink"
-              aria-label="Dismiss"
+          {feedError && (
+            <div
+              role="alert"
+              className="flex items-start justify-between gap-2 rounded-xl border border-danger/40 bg-danger/10 px-3 py-2 text-xs font-medium text-ink"
             >
-              <X className="h-3.5 w-3.5" />
-            </button>
-          </div>
-        )}
+              <span>{feedError}</span>
+              <button
+                type="button"
+                onClick={() => setFeedError(null)}
+                className="shrink-0 text-ink-dim hover:text-ink"
+                aria-label="Dismiss"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
 
-        {/* Feed Messages */}
-        <div className="space-y-2">
+        {/* Scrolling feed: newest on top, scrolls inside the board only */}
+        <div
+          ref={feedRef}
+          onScroll={handleFeedScroll}
+          role="feed"
+          aria-busy={false}
+          aria-label="Meetup posts"
+          tabIndex={0}
+          className={`min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain scroll-smooth px-2.5 pt-3 ${
+            showBackToTop ? 'pb-16' : 'pb-3'
+          } focus:outline-none focus-visible:ring-2 focus-visible:ring-brand/40 sm:px-3`}
+        >
           {feedMessages.length === 0 ? (
-            <div className="rounded-2xl border border-dashed border-line py-10 text-center text-xs text-ink-muted">
+            <div className="flex h-full min-h-[160px] items-center justify-center rounded-2xl border border-dashed border-line px-4 text-center text-xs text-ink-muted">
               {isEventArchived && meetupPostCount === 0
                 ? 'No meetup posts were made during this event.'
-                : endedMessages.length > 0
-                  ? 'No active meetups right now.'
-                  : 'No matching meetup requests yet.'}
+                : filtersActive
+                  ? 'No matching meetup requests.'
+                  : 'No active meetups right now. Be the first to post one!'}
             </div>
           ) : (
             feedMessages.map((msg) =>
               msg.message_type === 'admin_announcement' ? (
                 <article
                   key={msg.id}
-                  className="rounded-xl border border-line border-l-[3px] border-l-gold bg-surface px-3.5 py-2.5"
+                  className="rounded-2xl border border-line border-l-[3px] border-l-gold bg-surface px-3.5 py-3"
                 >
                   {renderAnnouncement(msg)}
                 </article>
@@ -1054,31 +1174,17 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
           )}
         </div>
 
-        {/* Ended (closed / expired) meetups, collapsed by default */}
-        {endedMessages.length > 0 && (
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={() => setShowEnded((prev) => !prev)}
-              aria-expanded={showEnded}
-              aria-controls="ended-meetups"
-              className="mx-auto flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold text-ink-muted transition hover:bg-raised hover:text-ink"
-            >
-              <span className="tabular-nums">
-                {showEnded ? 'Hide ended' : 'Show ended'} ({endedMessages.length})
-              </span>
-              <ChevronDown
-                className={`h-3.5 w-3.5 transition-transform ${showEnded ? 'rotate-180' : ''}`}
-              />
-            </button>
-            {showEnded && (
-              <div id="ended-meetups" className="mt-2 space-y-2">
-                {endedMessages.map((msg) => renderMeetupCard(msg))}
-              </div>
-            )}
-          </div>
+        {showBackToTop && (
+          <button
+            type="button"
+            onClick={() => scrollFeedToTop()}
+            className="absolute bottom-3 left-1/2 z-10 inline-flex min-h-[36px] -translate-x-1/2 items-center gap-1.5 rounded-full border border-line-strong bg-overlay px-3.5 text-xs font-semibold text-ink shadow-lg shadow-black/30 transition hover:bg-raised"
+          >
+            <ArrowUp className="h-3.5 w-3.5" aria-hidden="true" />
+            Newest
+          </button>
         )}
-      </div>
+      </section>
     </div>
   );
 };

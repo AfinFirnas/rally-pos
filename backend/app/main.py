@@ -1,6 +1,8 @@
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+import logging
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Request, status
@@ -14,14 +16,31 @@ from .routers import admin, auth, booths, events, leaderboard, live, meetups, or
 from .services.ticketing import http as ticketing_http
 
 
+logger = logging.getLogger(__name__)
+
+
+async def _meetup_cleanup_loop() -> None:
+    """Phase 14: delete expired meetups every minute (and tell live clients)."""
+    while True:
+        await asyncio.sleep(meetups.MEETUP_CLEANUP_INTERVAL_SECONDS)
+        try:
+            await asyncio.to_thread(meetups.purge_expired_meetups_everywhere)
+        except Exception:
+            logger.exception("Periodic meetup cleanup failed; retrying next interval.")
+
+
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_pool()
     # One pooled HTTP client for 3rd-party ticket lookups (Phase 12).
     await ticketing_http.startup()
+    cleanup_task = asyncio.create_task(_meetup_cleanup_loop())
     try:
         yield
     finally:
+        cleanup_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await cleanup_task
         await ticketing_http.shutdown()
         close_pool()
 

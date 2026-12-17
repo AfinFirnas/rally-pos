@@ -497,8 +497,21 @@ class LoginRequest(BaseModel):
 
 class RegisterRequest(BaseModel):
     email: str = Field(min_length=3)
-    username: str = Field(min_length=2, max_length=40)
+    username: str = Field(min_length=1, max_length=200)
     password: str = Field(min_length=4)
+
+    @field_validator("username")
+    @classmethod
+    def _clean_username(cls, v: str) -> str:
+        # Phase 14: same 2-32 char rule as PATCH /api/auth/me, trimmed.
+        return normalize_display_name(v)
+
+
+class DisplayNameAvailabilityResponse(BaseModel):
+    """GET /api/auth/display-name-available. Never names who holds the name."""
+
+    available: bool
+    reason: str | None = None
 
 
 class DemoAuthRequest(BaseModel):
@@ -944,7 +957,21 @@ class MeetupsListResponse(BaseModel):
     # Phase 6: counts over the event's looking_for posts (announcements excluded),
     # independent of the requested filter. Drives the "Meetups (N)" badge.
     active_count: int = 0
+    # Phase 14: closed / expired meetups are deleted, so this is always 0. Kept
+    # for older clients.
     ended_count: int = 0
+
+
+class MeetupDeletedResponse(BaseModel):
+    """POST /api/events/{event_id}/meetups/{meetup_id}/close (Phase 14).
+
+    Closing permanently deletes the meetup; there is no "ended" copy left.
+    """
+
+    ok: bool = True
+    deleted: bool = True
+    message_id: str
+    event_id: str
 
 
 class CreateMeetupRequest(BaseModel):

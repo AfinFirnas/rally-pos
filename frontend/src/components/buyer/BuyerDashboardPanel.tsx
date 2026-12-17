@@ -38,6 +38,7 @@ import type {
   EventParticipant,
   LeaderboardEntry,
 } from '../../types/types';
+import { resolveStampImage } from '../../lib/stampBadge';
 
 interface BuyerDashboardPanelProps {
   event: Event;
@@ -577,7 +578,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
             const isColdBoosted =
               booth.is_cold_bounty && (coldRemainingMs === null || coldRemainingMs > 0);
             const stampImg =
-              booth.resolved_stamp_image_url ||
+              resolveStampImage(booth.resolved_stamp_image_url, booth.brand_name) ||
               makeFallbackBoothBadge(booth.booth_number, booth.brand_name);
 
             return (
@@ -814,7 +815,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
               <div className="flex items-center gap-3">
                 <img
                   src={
-                    selectedBooth.resolved_stamp_image_url ||
+                    resolveStampImage(selectedBooth.resolved_stamp_image_url, selectedBooth.brand_name) ||
                     makeFallbackBoothBadge(
                       selectedBooth.booth_number,
                       selectedBooth.brand_name

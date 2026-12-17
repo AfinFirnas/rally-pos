@@ -13,7 +13,9 @@ export type LiveEventType =
   | 'bounty.updated'
   | 'meetup.created'
   | 'meetup.closed'
-  | 'meetup.updated';
+  | 'meetup.updated'
+  /** Phase 14: a closed or expired meetup was permanently deleted. */
+  | 'meetup.deleted';
 
 export interface LiveEvent {
   id: string;
@@ -43,6 +45,7 @@ const KNOWN_TYPES: ReadonlySet<string> = new Set<LiveEventType>([
   'meetup.created',
   'meetup.closed',
   'meetup.updated',
+  'meetup.deleted',
 ]);
 
 export function isLiveEventType(value: string): value is LiveEventType {
@@ -73,6 +76,7 @@ export function refreshPlanFor(type: LiveEventType): LiveRefreshPlan {
     case 'meetup.created':
     case 'meetup.closed':
     case 'meetup.updated':
+    case 'meetup.deleted':
       return { eventData: false, meetups: true, leaderboard: false };
   }
 }

@@ -26,6 +26,7 @@ import { formatIdr } from '../lib/ledgerEngine';
 import { buildEventBooths } from '../lib/booths';
 import { isMerchant, isOrganizer } from '../lib/roles';
 import type { EventBooth } from '../types/types';
+import { resolveStampImage } from '../lib/stampBadge';
 
 interface BadgeDefinition {
   id: string;
@@ -586,7 +587,10 @@ export const GlobalProfilePage: React.FC = () => {
                             >
                               {booth.resolved_stamp_image_url ? (
                                 <img
-                                  src={booth.resolved_stamp_image_url}
+                                  src={
+                                    resolveStampImage(booth.resolved_stamp_image_url, booth.brand_name) ??
+                                    undefined
+                                  }
                                   alt={booth.brand_name}
                                   className="h-full w-full object-cover"
                                 />

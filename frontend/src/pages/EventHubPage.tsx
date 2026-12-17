@@ -310,8 +310,15 @@ export const EventHubPage: React.FC = () => {
   };
 
   return (
-    // pb-24 below md clears the fixed bottom tab bar (56px + safe area).
-    <div className="pb-24 md:pb-10">
+    // pb-24 below md clears the fixed bottom tab bar (56px + safe area). The
+    // Meetups board fills the viewport itself, so it only needs to clear the bar.
+    <div
+      className={
+        activeTab === 'chat'
+          ? 'pb-[calc(3.5rem+env(safe-area-inset-bottom)+0.75rem)] md:pb-4'
+          : 'pb-24 md:pb-10'
+      }
+    >
       {/* Bar 2: unified event sub-nav (~48px) */}
       <div className="sticky top-0 md:top-[52px] z-30 border-b border-line sky-chrome">
         <div className="mx-auto flex max-w-7xl flex-wrap items-center gap-x-4 px-4 lg:flex-nowrap">

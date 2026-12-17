@@ -33,6 +33,42 @@ export function normalizeDisplayName(raw: string): string {
   return name;
 }
 
+/** Phase 14: the server's 409 message (backend/app/account.py DISPLAY_NAME_TAKEN). */
+export const DISPLAY_NAME_TAKEN = 'Display name is already taken.';
+
+/** The value idx_users_display_name_lower compares: LOWER(TRIM(username)). */
+export function displayNameKey(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+/** User-facing reason `raw` is not an acceptable display name, or null. */
+export function displayNameFormatError(raw: string): string | null {
+  try {
+    normalizeDisplayName(raw);
+    return null;
+  } catch (err) {
+    return err instanceof Error ? err.message : 'Invalid display name.';
+  }
+}
+
+export interface DisplayNameAvailability {
+  available: boolean;
+  reason: string | null;
+}
+
+/** Demo Mode twin of GET /api/auth/display-name-available. */
+export function localDisplayNameAvailability(
+  raw: string,
+  users: ReadonlyArray<Pick<UserRecord, 'id' | 'username'>>,
+  excludeUserId?: string
+): DisplayNameAvailability {
+  const formatError = displayNameFormatError(raw);
+  if (formatError) return { available: false, reason: formatError };
+  const key = displayNameKey(raw);
+  const taken = users.some((u) => u.id !== excludeUserId && displayNameKey(u.username) === key);
+  return taken ? { available: false, reason: DISPLAY_NAME_TAKEN } : { available: true, reason: null };
+}
+
 /** The handle a public leaderboard shows for this user. */
 export function leaderboardHandle(
   user: Pick<UserRecord, 'username' | 'anonymous_leaderboard'> | undefined

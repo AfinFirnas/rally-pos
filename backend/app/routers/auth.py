@@ -4,11 +4,16 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from psycopg import Connection, errors as pg_errors
 
-from ..account import account_has_password, validate_new_password
+from ..account import (
+    DISPLAY_NAME_TAKEN,
+    account_has_password,
+    display_name_format_error,
+    validate_new_password,
+)
 from ..config import settings
 from ..database import get_db
 from ..media import MIGRATION_004_MISSING
@@ -18,6 +23,7 @@ from ..schemas import (
     ChangePasswordRequest,
     ChangePasswordResponse,
     DemoAuthRequest,
+    DisplayNameAvailabilityResponse,
     LoginRequest,
     OkResponse,
     RegisterRequest,
@@ -34,8 +40,63 @@ from ..security import (
     revoke_token,
     verify_password,
 )
+from ..void_guard import SlidingWindowLimiter
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
+
+# Phase 14: the live "already taken" check is public, so cap it per client
+# (a debounced form sends a few requests a second at most).
+DISPLAY_NAME_CHECK_MAX_REQUESTS = 40
+DISPLAY_NAME_CHECK_WINDOW_SECONDS = 60.0
+display_name_check_limiter = SlidingWindowLimiter(
+    max_failures=DISPLAY_NAME_CHECK_MAX_REQUESTS,
+    window_seconds=DISPLAY_NAME_CHECK_WINDOW_SECONDS,
+)
+
+
+def display_name_taken(cur: Any, name: str, exclude_user_id: Any = None) -> bool:
+    """Case-insensitive, whitespace-insensitive (idx_users_display_name_lower)."""
+    if exclude_user_id is None:
+        cur.execute(
+            "SELECT 1 FROM public.users WHERE LOWER(TRIM(username)) = LOWER(TRIM(%s)) LIMIT 1",
+            (name,),
+        )
+    else:
+        cur.execute(
+            """
+            SELECT 1 FROM public.users
+            WHERE LOWER(TRIM(username)) = LOWER(TRIM(%s)) AND id <> %s
+            LIMIT 1
+            """,
+            (name, exclude_user_id),
+        )
+    return cur.fetchone() is not None
+
+
+@router.get("/display-name-available", response_model=DisplayNameAvailabilityResponse)
+def display_name_available(
+    request: Request,
+    name: str = Query(default="", max_length=200),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
+) -> DisplayNameAvailabilityResponse:
+    """Live sign-up check. Returns only {available, reason}: never an email or id."""
+    client_key = request.client.host if request.client else "unknown"
+    retry_after = display_name_check_limiter.retry_after(client_key)
+    if retry_after is not None:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many display name checks. Please slow down.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    display_name_check_limiter.record_failure(client_key)
+
+    format_error = display_name_format_error(name)
+    if format_error is not None:
+        return DisplayNameAvailabilityResponse(available=False, reason=format_error)
+    with conn.cursor() as cur:
+        if display_name_taken(cur, name):
+            return DisplayNameAvailabilityResponse(available=False, reason=DISPLAY_NAME_TAKEN)
+    return DisplayNameAvailabilityResponse(available=True, reason=None)
 _optional_bearer = HTTPBearer(auto_error=False)
 
 DEMO_PRESET_USER_IDS = {
@@ -80,8 +141,26 @@ def register(
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> AuthResponse:
     normalized_email = payload.email.strip().lower()
-    clean_username = payload.username.strip()
+    clean_username = payload.username  # trimmed + validated by RegisterRequest
 
+    try:
+        user = _register_user(conn, normalized_email, clean_username, payload.password)
+    except pg_errors.UniqueViolation as exc:
+        # Lost a race between the check and the INSERT.
+        if "username" in str(exc) or "display_name" in str(exc):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DISPLAY_NAME_TAKEN) from exc
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists.",
+        ) from exc
+
+    token = create_access_token(user)
+    return AuthResponse(token=token, user=UserOut.model_validate(user))
+
+
+def _register_user(
+    conn: Connection[dict[str, Any]], normalized_email: str, clean_username: str, password: str
+) -> dict[str, Any]:
     with conn.transaction():
         with conn.cursor() as cur:
             cur.execute(
@@ -94,15 +173,8 @@ def register(
                     detail="An account with this email already exists.",
                 )
 
-            cur.execute(
-                "SELECT id FROM public.users WHERE LOWER(username) = %s LIMIT 1",
-                (clean_username.lower(),),
-            )
-            if cur.fetchone():
-                raise HTTPException(
-                    status_code=status.HTTP_409_CONFLICT,
-                    detail="That username is already taken.",
-                )
+            if display_name_taken(cur, clean_username):
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=DISPLAY_NAME_TAKEN)
 
             new_id = str(uuid.uuid4())
             now = datetime.now(timezone.utc)
@@ -116,14 +188,11 @@ def register(
                 VALUES (%s, %s, %s, %s, 'buyer', 0, 0, 0, '{}'::TEXT[], %s, %s)
                 RETURNING *
                 """,
-                (new_id, normalized_email, clean_username, hash_password(payload.password), now, now),
+                (new_id, normalized_email, clean_username, hash_password(password), now, now),
             )
             created = cur.fetchone()
             grant_role(cur, user_id=new_id, role=BUYER)
-            user = attach_roles_one(cur, created)
-
-    token = create_access_token(user)
-    return AuthResponse(token=token, user=UserOut.model_validate(user))
+            return attach_roles_one(cur, created)
 
 
 @router.post("/demo", response_model=AuthResponse)
@@ -186,7 +255,7 @@ def get_me(current_user: dict[str, Any] = Depends(get_current_user)) -> UserEnve
     return UserEnvelope(user=UserOut.model_validate(current_user))
 
 
-_USERNAME_TAKEN = "That display name is already taken."
+_USERNAME_TAKEN = DISPLAY_NAME_TAKEN
 _MIGRATION_003_MISSING = (
     "Leaderboard privacy is not available yet: apply sql/migrations/003_phase5_account_privacy.sql."
 )
@@ -224,11 +293,7 @@ def update_me(
         with conn.transaction():
             with conn.cursor() as cur:
                 if rename:
-                    cur.execute(
-                        "SELECT id FROM public.users WHERE LOWER(username) = LOWER(%s) AND id <> %s LIMIT 1",
-                        (payload.username, current_user["id"]),
-                    )
-                    if cur.fetchone():
+                    if display_name_taken(cur, payload.username, current_user["id"]):
                         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_USERNAME_TAKEN)
 
                 cur.execute(

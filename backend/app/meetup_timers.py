@@ -73,3 +73,32 @@ def can_close_meetup(row: Mapping[str, Any], user_id: str, user_is_organizer: bo
     if row.get("message_type") != "looking_for":
         return False
     return user_is_organizer or str(row.get("sender_user_id")) == str(user_id)
+
+
+# Phase 14: closed and expired meetups are DELETED instead of kept as "ended".
+# to_jsonb() keeps this valid before migration 004 (no timer columns -> nothing
+# matches). Announcements never carry a timer, so they are never purged.
+_PURGE_FINISHED_SQL = """
+    DELETE FROM public.event_chat_messages m
+    WHERE m.message_type = 'looking_for'
+      AND (
+          (to_jsonb(m) ->> 'closed_at') IS NOT NULL
+          OR (
+              (to_jsonb(m) ->> 'expires_at') IS NOT NULL
+              AND (to_jsonb(m) ->> 'expires_at')::TIMESTAMPTZ <= NOW()
+          )
+      )
+"""
+
+
+def purge_finished_meetups(cur: Any, event_id: str | None = None) -> list[dict[str, Any]]:
+    """Delete finished meetups (one event, or every event when None).
+
+    Returns the deleted rows' {id, event_id} so the caller can broadcast
+    meetup.deleted after committing.
+    """
+    if event_id is None:
+        cur.execute(_PURGE_FINISHED_SQL + " RETURNING m.id, m.event_id")
+    else:
+        cur.execute(_PURGE_FINISHED_SQL + " AND m.event_id = %s RETURNING m.id, m.event_id", (event_id,))
+    return list(cur.fetchall())

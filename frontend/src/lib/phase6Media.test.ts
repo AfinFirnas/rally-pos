@@ -167,12 +167,13 @@ test('Demo Mode close: poster and organizer may, others 403, announcements prote
     (err: Error & { status?: number }) => err.status === 403
   );
 
-  const { message: closed } = await apiClient.closeMeetup(EVENT_IDS.ACTIVE_COMIFURO, message.id, buyer);
-  assert.ok(closed.closed_at);
-  // Ended meetups refuse new interest.
+  // Phase 14: closing deletes the meetup outright.
+  const closed = await apiClient.closeMeetup(EVENT_IDS.ACTIVE_COMIFURO, message.id, buyer);
+  assert.equal(closed.deleted, true);
+  // It is gone, so interest is refused.
   await assert.rejects(
     apiClient.toggleMeetupInterest(message.id, USER_IDS.BUYER_02),
-    /ended/
+    (err: Error & { status?: number }) => err.status === 404
   );
 
   const { message: second } = await apiClient.createMeetupMessage(
@@ -180,12 +181,8 @@ test('Demo Mode close: poster and organizer may, others 403, announcements prote
     meetupBody,
     other
   );
-  const { message: byOrganizer } = await apiClient.closeMeetup(
-    EVENT_IDS.ACTIVE_COMIFURO,
-    second.id,
-    admin
-  );
-  assert.ok(byOrganizer.closed_at);
+  const byOrganizer = await apiClient.closeMeetup(EVENT_IDS.ACTIVE_COMIFURO, second.id, admin);
+  assert.equal(byOrganizer.deleted, true);
 
   const { message: ann } = await apiClient.createMeetupMessage(
     EVENT_IDS.ACTIVE_COMIFURO,

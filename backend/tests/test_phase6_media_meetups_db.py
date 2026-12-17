@@ -129,7 +129,7 @@ class Phase6MediaMeetupsDbTests(unittest.TestCase):
         from app.routers.meetups import close_meetup
 
         with self.request_conn() as conn:
-            return close_meetup(ACTIVE_EVENT, meetup_id, self.load_user(user_id), conn).message
+            return close_meetup(ACTIVE_EVENT, meetup_id, self.load_user(user_id), conn)
 
     def feed(self, status: str = "all"):
         from app.routers.meetups import list_event_meetups
@@ -208,7 +208,7 @@ class Phase6MediaMeetupsDbTests(unittest.TestCase):
         self.assertIsNone(plain.image_url)
 
     # ---------------------------------------------------------- meetup timers
-    def test_meetup_expiry_and_ended_feed(self) -> None:
+    def test_expired_meetups_are_deleted_and_never_listed(self) -> None:
         from app.routers.meetups import toggle_meetup_interest
 
         before_active = self.feed().active_count
@@ -223,19 +223,52 @@ class Phase6MediaMeetupsDbTests(unittest.TestCase):
         self.assertEqual(self.feed().active_count, before_active + 1)
         self.assertIn(msg.id, [m.id for m in self.feed("active").messages])
 
-        # Fast-forward: the database clock decides what is ended.
+        # Fast-forward: the database clock decides what has expired.
         self.run_sql(
             "UPDATE public.event_chat_messages SET expires_at = NOW() - INTERVAL '1 second' WHERE id = %s",
             (msg.id,),
         )
         feed = self.feed()
         self.assertEqual(feed.active_count, before_active)
-        self.assertNotIn(msg.id, [m.id for m in self.feed("active").messages])
-        ended = {m.id: m for m in self.feed("ended").messages}
-        self.assertEqual(ended[msg.id].status, "expired")
-
+        self.assertEqual(feed.ended_count, 0)
+        self.assertNotIn(msg.id, [m.id for m in feed.messages])
+        self.assertEqual(self.feed("ended").messages, [])
+        # The fetch deleted the row itself.
+        self.assertIsNone(
+            self.query_one("SELECT 1 FROM public.event_chat_messages WHERE id = %s", (msg.id,))
+        )
         with self.request_conn() as conn:
-            self.assert_http(409, toggle_meetup_interest, msg.id, self.load_user(MERCHANT_ID), conn)
+            self.assert_http(404, toggle_meetup_interest, msg.id, self.load_user(MERCHANT_ID), conn)
+
+        # Touching an expired meetup (interest) deletes it too: 409, then gone.
+        other = self.post_meetup(BUYER_ID, duration_minutes=5)
+        self.run_sql(
+            "UPDATE public.event_chat_messages SET expires_at = NOW() - INTERVAL '1 second' WHERE id = %s",
+            (other.id,),
+        )
+        with self.request_conn() as conn:
+            self.assert_http(409, toggle_meetup_interest, other.id, self.load_user(MERCHANT_ID), conn)
+        self.assertIsNone(
+            self.query_one("SELECT 1 FROM public.event_chat_messages WHERE id = %s", (other.id,))
+        )
+
+    def test_periodic_cleanup_deletes_expired_meetups_everywhere(self) -> None:
+        from app.meetup_timers import purge_finished_meetups
+
+        expired = self.post_meetup(BUYER_ID, duration_minutes=5)
+        live = self.post_meetup(BUYER_ID, duration_minutes=60)
+        self.run_sql(
+            "UPDATE public.event_chat_messages SET expires_at = NOW() - INTERVAL '1 minute' WHERE id = %s",
+            (expired.id,),
+        )
+        with self.request_conn() as conn:
+            with conn.cursor() as cur:
+                purged = {str(r["id"]) for r in purge_finished_meetups(cur)}
+        self.assertIn(expired.id, purged)
+        self.assertNotIn(live.id, purged)
+        self.assertIsNotNone(
+            self.query_one("SELECT 1 FROM public.event_chat_messages WHERE id = %s", (live.id,))
+        )
 
     def test_default_duration_is_30_minutes_and_announcements_have_no_timer(self) -> None:
         msg = self.post_meetup(BUYER_ID)
@@ -274,18 +307,21 @@ class Phase6MediaMeetupsDbTests(unittest.TestCase):
         assert row is not None
         self.assertIsNone(row["closed_at"])
 
-        # The poster closes it; it leaves the active feed with status closed.
-        closed = self.close(msg.id, BUYER_ID)
-        self.assertEqual(closed.status, "closed")
-        self.assertIsNotNone(closed.closed_at)
-        self.assertNotIn(msg.id, [m.id for m in self.feed("active").messages])
-        self.assertEqual({m.id: m.status for m in self.feed("ended").messages}[msg.id], "closed")
-        # Closing again is a no-op that keeps the first timestamp.
-        self.assertEqual(self.close(msg.id, BUYER_ID).closed_at, closed.closed_at)
+        # Phase 14: the poster closes it and the row is permanently deleted.
+        res = self.close(msg.id, BUYER_ID)
+        self.assertTrue(res.deleted)
+        self.assertEqual(res.message_id, msg.id)
+        self.assertIsNone(
+            self.query_one("SELECT 1 FROM public.event_chat_messages WHERE id = %s", (msg.id,))
+        )
+        self.assertNotIn(msg.id, [m.id for m in self.feed().messages])
+        self.assertEqual(self.feed("ended").messages, [])
+        # Closing again: it is gone.
+        self.assert_http(404, self.close, msg.id, BUYER_ID)
 
         # Organizers may close anyone's meetup.
         other = self.post_meetup(MERCHANT_ID, duration_minutes=15)
-        self.assertEqual(self.close(other.id, ORGANIZER_ID).status, "closed")
+        self.assertTrue(self.close(other.id, ORGANIZER_ID).deleted)
 
         # Official announcements stay protected, even from organizers.
         ann = self.post_meetup(
@@ -342,7 +378,12 @@ class Phase6MediaMeetupsDbTests(unittest.TestCase):
             # Writes that need a new column fail cleanly with a pointer to 004.
             err = self.assert_http(503, self.patch_me, BUYER_ID, avatar_url=PNG)
             self.assertIn("004", str(err.detail))
-            self.assert_http(503, self.close, legacy_post.id, BUYER_ID)
+            # Phase 14: closing deletes, which needs no timer columns.
+            doomed = self.post_meetup(BUYER_ID, duration_minutes=15)
+            self.assertTrue(self.close(doomed.id, BUYER_ID).deleted)
+            self.assertIsNone(
+                self.query_one("SELECT 1 FROM public.event_chat_messages WHERE id = %s", (doomed.id,))
+            )
         finally:
             migration = MIGRATION_004.read_text(encoding="utf-8")
             self.run_sql(migration)

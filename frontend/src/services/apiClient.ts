@@ -28,6 +28,9 @@ import {
   leaderboardAvatar,
   leaderboardHandle,
   normalizeDisplayName,
+  DISPLAY_NAME_TAKEN,
+  localDisplayNameAvailability,
+  type DisplayNameAvailability,
 } from '../lib/accountSettings';
 import {
   MEETUP_DURATION_DEFAULT_MINUTES,
@@ -560,6 +563,37 @@ export interface MeetupsListResponse {
   messages: EventChatMessage[];
 }
 
+/** POST .../meetups/{id}/close (Phase 14): closing permanently deletes the meetup. */
+export interface MeetupDeletedResponse {
+  ok: boolean;
+  deleted: boolean;
+  message_id: string;
+  event_id: string;
+}
+
+/**
+ * Phase 14 Demo Mode twin of the server purge: closed or expired looking_for
+ * posts are removed (announcements never expire). Returns the survivors and
+ * the removed rows.
+ */
+export function purgeFinishedMeetups(
+  messages: readonly EventChatMessage[],
+  nowMs: number,
+  eventId?: string
+): { kept: EventChatMessage[]; removed: EventChatMessage[] } {
+  const kept: EventChatMessage[] = [];
+  const removed: EventChatMessage[] = [];
+  for (const m of messages) {
+    const inScope = eventId === undefined || m.event_id === eventId;
+    if (inScope && m.message_type === 'looking_for' && getMeetupStatus(m, nowMs) !== 'active') {
+      removed.push(m);
+    } else {
+      kept.push(m);
+    }
+  }
+  return { kept, removed };
+}
+
 export interface CreateMeetupRequest {
   message_type: ChatMessageType;
   announcement_text?: string | null;
@@ -812,6 +846,9 @@ async function requestWithFallback<T>(
       headers,
     });
   } catch (err) {
+    // A caller-cancelled request (AbortController) is not an outage: never
+    // fall back to Demo Mode for it.
+    if (options.signal?.aborted) throw err;
     if (isNetworkFailure(err)) {
       inMemoryFallbackFlag = true;
       if (!warnedUnreachableOnce) {
@@ -1313,13 +1350,29 @@ export const apiClient = {
     return res;
   },
 
+  /**
+   * GET /api/auth/display-name-available (Phase 14 live sign-up check).
+   * Returns only {available, reason}. Demo Mode checks the local users. Pass an
+   * AbortSignal to cancel stale checks; an aborted check rejects with AbortError.
+   */
+  async checkDisplayNameAvailable(
+    name: string,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<DisplayNameAvailability> {
+    return requestWithFallback<DisplayNameAvailability>(
+      `/api/auth/display-name-available?name=${encodeURIComponent(name)}`,
+      { method: 'GET', signal: options.signal },
+      () => localDisplayNameAvailability(name, loadLocalDataset().users)
+    );
+  },
+
   async register(payload: {
     email: string;
     username: string;
     password: string;
   }): Promise<AuthResponse> {
     const normalizedEmail = payload.email.trim().toLowerCase();
-    const cleanUsername = payload.username.trim();
+    const cleanUsername = normalizeDisplayName(payload.username);
 
     const res = await requestWithFallback<AuthResponse>(
       '/api/auth/register',
@@ -1336,12 +1389,8 @@ export const apiClient = {
           if (prev.users.some((u) => u.email.toLowerCase() === normalizedEmail)) {
             throw new Error('An account with this email already exists.');
           }
-          if (
-            prev.users.some(
-              (u) => u.username.toLowerCase() === cleanUsername.toLowerCase()
-            )
-          ) {
-            throw new Error('That username is already taken.');
+          if (!localDisplayNameAvailability(cleanUsername, prev.users).available) {
+            throw new ApiHttpError(DISPLAY_NAME_TAKEN, 409);
           }
           const nowIso = new Date().toISOString();
           const newUser: UserRecord = {
@@ -1551,11 +1600,9 @@ export const apiClient = {
           const nextName = body.username;
           if (
             nextName !== undefined &&
-            prev.users.some(
-              (u) => u.id !== targetId && u.username.toLowerCase() === nextName.toLowerCase()
-            )
+            !localDisplayNameAvailability(nextName, prev.users, targetId).available
           ) {
-            throw new ApiHttpError('That display name is already taken.', 409);
+            throw new ApiHttpError(DISPLAY_NAME_TAKEN, 409);
           }
           let updatedUser: UserRecord | null = null;
           const nextUsers = prev.users.map((u) => {
@@ -3187,11 +3234,17 @@ export const apiClient = {
       `/api/events/${encodeURIComponent(eventId)}/meetups`,
       { method: 'GET' },
       () => {
-        const ds = loadLocalDataset();
-        return {
-          event_id: eventId,
-          messages: ds.event_chat_messages.filter((m) => m.event_id === eventId),
-        };
+        const { messages, removed } = mutateLocalDataset((prev) => {
+          const { kept, removed } = purgeFinishedMeetups(prev.event_chat_messages, Date.now(), eventId);
+          return {
+            next: removed.length > 0 ? { ...prev, event_chat_messages: kept } : prev,
+            result: { messages: kept.filter((m) => m.event_id === eventId), removed },
+          };
+        });
+        for (const m of removed) {
+          publishDemoLiveEvent('meetup.deleted', eventId, { message_id: m.id });
+        }
+        return { event_id: eventId, messages };
       }
     );
   },
@@ -3245,10 +3298,12 @@ export const apiClient = {
             created_at: new Date(nowMs).toISOString(),
           };
 
+          // Phase 14: expired posts never pile up in the local store either.
+          const { kept } = purgeFinishedMeetups(prev.event_chat_messages, nowMs, eventId);
           return {
             next: {
               ...prev,
-              event_chat_messages: [message, ...prev.event_chat_messages],
+              event_chat_messages: [message, ...kept],
             },
             result: { message },
           };
@@ -3266,55 +3321,64 @@ export const apiClient = {
         method: 'POST',
         body: JSON.stringify({}),
       },
-      () =>
-        mutateLocalDataset((prev) => {
+      () => {
+        const outcome = mutateLocalDataset<
+          | { kind: 'ended'; message: EventChatMessage }
+          | { kind: 'ok'; message: EventChatMessage; interested: boolean }
+        >((prev) => {
           const actorId = resolveCurrentLocalUserId(userId);
-          let updatedMessage: EventChatMessage | null = null;
-          let interested = false;
-
           const target = prev.event_chat_messages.find((m) => m.id === messageId);
-          if (target && getMeetupStatus(target, Date.now()) !== 'active') {
-            throw new ApiHttpError('This meetup has ended.', 409);
-          }
-          const event_chat_messages = prev.event_chat_messages.map((m) => {
-            if (m.id !== messageId) return m;
-            const exists = m.interested_user_ids.includes(actorId);
-            interested = !exists;
-            updatedMessage = {
-              ...m,
-              interested_user_ids: exists
-                ? m.interested_user_ids.filter((id) => id !== actorId)
-                : [...m.interested_user_ids, actorId],
+          if (!target) throw new ApiHttpError('Meetup post not found.', 404);
+          if (target.message_type === 'looking_for' && getMeetupStatus(target, Date.now()) !== 'active') {
+            // Phase 14: a finished meetup is deleted the moment anyone touches it.
+            return {
+              next: {
+                ...prev,
+                event_chat_messages: prev.event_chat_messages.filter((m) => m.id !== messageId),
+              },
+              result: { kind: 'ended', message: target },
             };
-            return updatedMessage;
-          });
-
-          if (!updatedMessage) {
-            throw new Error('Meetup post not found.');
           }
-          return {
-            next: { ...prev, event_chat_messages },
-            result: { message: updatedMessage, interested },
+          const exists = target.interested_user_ids.includes(actorId);
+          const updated: EventChatMessage = {
+            ...target,
+            interested_user_ids: exists
+              ? target.interested_user_ids.filter((id) => id !== actorId)
+              : [...target.interested_user_ids, actorId],
           };
-        })
+          return {
+            next: {
+              ...prev,
+              event_chat_messages: prev.event_chat_messages.map((m) => (m.id === messageId ? updated : m)),
+            },
+            result: { kind: 'ok', message: updated, interested: !exists },
+          };
+        });
+        if (outcome.kind === 'ended') {
+          publishDemoLiveEvent('meetup.deleted', outcome.message.event_id, { message_id: messageId });
+          throw new ApiHttpError('This meetup has ended.', 409);
+        }
+        return { message: outcome.message, interested: outcome.interested };
+      }
     );
   },
 
   /**
-   * POST /api/events/{eventId}/meetups/{messageId}/close: end a meetup early.
-   * Only its poster or an organizer may (403 otherwise); announcements never
-   * close. Closing an already-closed meetup returns it unchanged.
+   * POST /api/events/{eventId}/meetups/{messageId}/close. Phase 14: closing
+   * PERMANENTLY DELETES the meetup (no "ended" copy is kept). Only its poster
+   * or an organizer may (403 otherwise); announcements never close; a meetup
+   * that is already gone is a 404.
    */
   async closeMeetup(
     eventId: string,
     messageId: string,
     actorUser?: User
-  ): Promise<{ message: EventChatMessage }> {
-    return requestWithFallback<{ message: EventChatMessage }>(
+  ): Promise<MeetupDeletedResponse> {
+    return requestWithFallback<MeetupDeletedResponse>(
       `/api/events/${encodeURIComponent(eventId)}/meetups/${encodeURIComponent(messageId)}/close`,
       { method: 'POST', body: JSON.stringify({}) },
-      () =>
-        mutateLocalDataset((prev) => {
+      () => {
+        const res = mutateLocalDataset((prev) => {
           const actorId = actorUser?.id ?? resolveCurrentLocalUserId();
           const actorRecord = prev.users.find((u) => u.id === actorId);
           const actor = actorUser ?? (actorRecord ? hydrateUser(prev, actorRecord) : null);
@@ -3330,20 +3394,17 @@ export const apiClient = {
           if (!canCloseMeetup(target, actor.id, isOrganizer(actor))) {
             throw new ApiHttpError('Only the poster or an organizer can close this meetup.', 403);
           }
-          if (target.closed_at) {
-            return { next: prev, result: { message: target } };
-          }
-          const closed: EventChatMessage = { ...target, closed_at: new Date().toISOString() };
           return {
             next: {
               ...prev,
-              event_chat_messages: prev.event_chat_messages.map((m) =>
-                m.id === messageId ? closed : m
-              ),
+              event_chat_messages: prev.event_chat_messages.filter((m) => m.id !== messageId),
             },
-            result: { message: closed },
+            result: { ok: true, deleted: true, message_id: messageId, event_id: eventId },
           };
-        })
+        });
+        publishDemoLiveEvent('meetup.deleted', eventId, { message_id: messageId });
+        return res;
+      }
     );
   },
 

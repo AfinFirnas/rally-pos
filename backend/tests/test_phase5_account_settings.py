@@ -211,7 +211,7 @@ def test_account_has_password(stored: str | None, expected: bool) -> None:
 
 def test_update_me_renames_and_returns_updated_user() -> None:
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
-        if sql.startswith("SELECT id FROM public.users"):
+        if sql.startswith("SELECT 1 FROM public.users"):
             return []  # name is free
         if sql.startswith("UPDATE public.users"):
             return [user_row(username=params[0])]
@@ -221,8 +221,8 @@ def test_update_me_renames_and_returns_updated_user() -> None:
     res = update_me(UpdateProfileRequest(username="  Night Owl "), user_row(), conn)  # type: ignore[arg-type]
 
     assert res.user is not None and res.user.username == "Night Owl"
-    (uniqueness_sql, uniqueness_params), = conn.statements("SELECT id FROM public.users")
-    assert "LOWER(username) = LOWER(%s)" in uniqueness_sql and "id <> %s" in uniqueness_sql
+    (uniqueness_sql, uniqueness_params), = conn.statements("SELECT 1 FROM public.users")
+    assert "LOWER(TRIM(username)) = LOWER(TRIM(%s))" in uniqueness_sql and "id <> %s" in uniqueness_sql
     assert uniqueness_params == ("Night Owl", USER_ID)
     (update_sql, update_params), = conn.statements("UPDATE public.users")
     assert "username = %s" in update_sql and "anonymous_leaderboard" not in update_sql
@@ -231,7 +231,7 @@ def test_update_me_renames_and_returns_updated_user() -> None:
 
 def test_update_me_rejects_a_taken_name_case_insensitively() -> None:
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
-        if sql.startswith("SELECT id FROM public.users"):
+        if sql.startswith("SELECT 1 FROM public.users"):
             return [{"id": "someone-else"}]
         return no_db(sql, params)
 
@@ -244,7 +244,7 @@ def test_update_me_rejects_a_taken_name_case_insensitively() -> None:
 
 def test_update_me_maps_unique_violation_race_to_409() -> None:
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
-        if sql.startswith("SELECT id FROM public.users"):
+        if sql.startswith("SELECT 1 FROM public.users"):
             return []
         return pg_errors.UniqueViolation("duplicate key value violates unique constraint")
 
@@ -264,7 +264,7 @@ def test_update_me_toggles_leaderboard_privacy_without_a_rename_check() -> None:
         UpdateProfileRequest(anonymous_leaderboard=True), user_row(), conn  # type: ignore[arg-type]
     )
     assert res.user is not None and res.user.anonymous_leaderboard is True
-    assert conn.statements("SELECT id FROM public.users") == []
+    assert conn.statements("SELECT 1 FROM public.users") == []
 
 
 def test_update_me_same_name_is_a_no_op() -> None:

@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { formatIdr, parseIdrInput } from '../../lib/ledgerEngine';
 import { soundFeedback } from '../../lib/soundFeedback';
+import { matchPresetMascotId, PRESET_MASCOTS, presetTemplateUrl, resolveStampImage } from '../../lib/stampBadge';
 import { apiClient } from '../../services/apiClient';
 import { upsertById } from '../../lib/booths';
 import { IdrInput } from '../IdrInput';
@@ -131,19 +132,12 @@ interface BoothSetupPanelProps {
   onDatasetChange: (updater: (prev: ClientDataset) => ClientDataset) => void;
 }
 
-function makePresetStampSvg(label: string, bg: string, accent: string, emoji: string): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" rx="22" fill="${bg}"/><circle cx="60" cy="54" r="34" fill="${accent}" opacity="0.22"/><circle cx="60" cy="54" r="28" fill="none" stroke="${accent}" stroke-width="4" stroke-dasharray="6 4"/><text x="60" y="64" font-size="34" text-anchor="middle" dominant-baseline="middle">${emoji}</text><text x="60" y="103" font-family="system-ui,sans-serif" font-weight="800" font-size="11" fill="#ffffff" text-anchor="middle">${label}</text></svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
-const PRESET_STAMP_ARTWORKS = [
-  { id: 'kitsune', label: 'Kitsune', url: makePresetStampSvg('KITSUNE', '#7C3AED', '#FDE047', '🦊') },
-  { id: 'neko', label: 'Neko', url: makePresetStampSvg('NEKO', '#0F766E', '#5EEAD4', '🐱') },
-  { id: 'mecha', label: 'Mecha', url: makePresetStampSvg('MECHA', '#1E3A8A', '#60A5FA', '🤖') },
-  { id: 'starlight', label: 'Starlight', url: makePresetStampSvg('STAR', '#BE185D', '#F9A8D4', '⚔️') },
-  { id: 'matcha', label: 'Matcha', url: makePresetStampSvg('CAFE', '#15803D', '#BEF264', '🍵') },
-  { id: 'arcade', label: 'Arcade', url: makePresetStampSvg('ARCADE', '#334155', '#38BDF8', '🕹️') },
-];
+// Phase 14: preset mascots are artwork templates only. The stored stamp has
+// no label; every badge renders the booth's own Brand Name under the mascot.
+const PRESET_STAMP_ARTWORKS = PRESET_MASCOTS.map((preset) => ({
+  ...preset,
+  url: presetTemplateUrl(preset),
+}));
 
 export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   event,
@@ -158,6 +152,10 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   const [stampImageUrl, setStampImageUrl] = useState(
     booth.resolved_stamp_image_url || PRESET_STAMP_ARTWORKS[0].url
   );
+  const selectedPresetId = matchPresetMascotId(stampImageUrl);
+  // The live 1:1 preview: preset artwork + the Brand Name as typed right now.
+  const stampPreviewUrl =
+    resolveStampImage(stampImageUrl, boothName.trim() || 'Your Brand Name') ?? stampImageUrl;
   // Event-level field (this event only)
   const [boothNumber, setBoothNumber] = useState(booth.booth_number);
   const [savingProfile, setSavingProfile] = useState(false);
@@ -519,11 +517,12 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
               <div className="flex items-center gap-4">
                 <div className="relative h-24 w-24 shrink-0 overflow-hidden rounded-2xl border border-line-strong bg-surface">
                   <img
-                    src={stampImageUrl}
-                    alt="1:1 Stamp Preview"
+                    src={stampPreviewUrl}
+                    alt={`1:1 stamp preview for ${boothName.trim() || 'your booth'}`}
+                    data-testid="stamp-preview"
                     className="h-full w-full object-cover"
                   />
-                  <span className="absolute bottom-1 right-1 rounded bg-surface/95 px-1.5 py-0.5 text-[9px] font-semibold text-ink-muted">
+                  <span className="absolute right-1 top-1 rounded bg-surface/95 px-1.5 py-0.5 text-[9px] font-semibold text-ink-muted">
                     1:1
                   </span>
                 </div>
@@ -533,6 +532,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                   </p>
                   <p className="text-[11px] text-ink-muted">
                     Any uploaded photo is auto-cropped to a 256&times;256 square stamp badge.
+                    Preset mascots show your Brand Name underneath.
                   </p>
                   <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-raised px-3 py-1.5 text-xs font-semibold text-ink transition hover:border-line-strong">
                     <ImagePlus className="h-3.5 w-3.5 text-ink-muted" />
@@ -552,26 +552,37 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
               <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-ink-dim">
                 Or Pick a Fallback Preset Mascot
               </p>
-              <div className="grid grid-cols-6 gap-2">
+              <div className="grid grid-cols-3 gap-2 sm:grid-cols-6" role="radiogroup" aria-label="Preset mascot">
                 {PRESET_STAMP_ARTWORKS.map((preset) => {
-                  const selected = stampImageUrl === preset.url;
+                  const selected = selectedPresetId === preset.id;
                   return (
                     <button
                       key={preset.id}
                       type="button"
+                      role="radio"
+                      aria-checked={selected}
                       onClick={() => setStampImageUrl(preset.url)}
-                      className={`group overflow-hidden rounded-xl border p-0.5 transition ${
+                      className={`group flex flex-col items-center gap-1 overflow-hidden rounded-xl border p-1 transition ${
                         selected
-                          ? 'border-brand ring-2 ring-brand/30'
-                          : 'border-line opacity-75 hover:opacity-100'
+                          ? 'border-brand bg-surface ring-2 ring-brand/30'
+                          : 'border-line hover:border-line-strong'
                       }`}
-                      title={preset.label}
+                      title={`${preset.label} mascot`}
                     >
                       <img
                         src={preset.url}
-                        alt={preset.label}
-                        className="aspect-square w-full rounded-lg object-cover"
+                        alt=""
+                        className={`aspect-square w-full rounded-lg object-cover transition ${
+                          selected ? '' : 'opacity-80 group-hover:opacity-100'
+                        }`}
                       />
+                      <span
+                        className={`text-[11px] font-semibold leading-tight ${
+                          selected ? 'text-ink' : 'text-ink-muted'
+                        }`}
+                      >
+                        {preset.label}
+                      </span>
                     </button>
                   );
                 })}

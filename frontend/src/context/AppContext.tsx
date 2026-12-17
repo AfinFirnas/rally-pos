@@ -6,6 +6,7 @@ import React, {
   useMemo,
   useState,
 } from 'react';
+import { normalizeDisplayName } from '../lib/accountSettings';
 import { buildEventBooths, findUserBooth, upsertById } from '../lib/booths';
 import { isMerchant } from '../lib/roles';
 import { offlineQueue, type SyncOutcome } from '../lib/offlineQueue';
@@ -428,14 +429,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const registerWithEmail = useCallback(
     async ({ email, username, password }: RegisterPayload): Promise<User> => {
       const normalizedEmail = email.trim().toLowerCase();
-      const cleanUsername = username.trim();
-
       if (!normalizedEmail || !normalizedEmail.includes('@')) {
         throw new Error('Please enter a valid email address.');
       }
-      if (cleanUsername.length < 3) {
-        throw new Error('Username must be at least 3 characters.');
-      }
+      // Phase 14: the same 2-32 char, trimmed rule as the server.
+      const cleanUsername = normalizeDisplayName(username);
       if (password.length < 6) {
         throw new Error('Password must be at least 6 characters.');
       }

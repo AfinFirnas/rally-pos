@@ -38,6 +38,9 @@ function getChannel(): BroadcastChannel | null {
       const data = msg.data;
       if (data && typeof data === 'object' && typeof data.type === 'string') deliver(data);
     };
+    // Node (tests, SSR) keeps the process alive while a channel is open;
+    // browsers have no unref() and are unaffected.
+    (channel as unknown as { unref?: () => void }).unref?.();
   } catch {
     channel = null;
   }

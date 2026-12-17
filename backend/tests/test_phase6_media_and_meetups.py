@@ -416,6 +416,8 @@ def test_message_out_derives_status_and_serializes_timers() -> None:
 
 def create_handler(captured: list[tuple[str, tuple[Any, ...]]], fail_timer: bool = False) -> Any:
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
+        if sql.startswith("DELETE FROM public.event_chat_messages m"):
+            return []  # Phase 14 purge of finished meetups: nothing to delete
         if sql.startswith("SELECT id FROM public.events"):
             return [{"id": EVENT_ID}]
         if sql.startswith("INSERT INTO public.event_chat_messages"):
@@ -515,100 +517,105 @@ def feed_rows() -> list[dict[str, Any]]:
 
 @pytest.mark.parametrize(
     ("feed", "ids"),
-    [("all", ["a1", "m1", "m2", "m3"]), ("active", ["a1", "m1"]), ("ended", ["m2", "m3"])],
+    [("all", ["a1", "m1"]), ("active", ["a1", "m1"]), ("ended", [])],
 )
-def test_list_meetups_filters_and_counts(feed: str, ids: list[str]) -> None:
+def test_list_meetups_purges_finished_and_never_returns_them(feed: str, ids: list[str]) -> None:
+    purges: list[tuple[Any, ...]] = []
+
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
         if sql.startswith("SELECT id FROM public.events"):
             return [{"id": EVENT_ID}]
+        if sql.startswith("DELETE FROM public.event_chat_messages m"):
+            assert "message_type = 'looking_for'" in sql and "m.event_id = %s" in sql
+            purges.append(params)
+            return [{"id": "m2", "event_id": EVENT_ID}, {"id": "m3", "event_id": EVENT_ID}]
         if "FROM public.event_chat_messages m" in sql:
             assert "to_jsonb(m) ->> 'closed_at'" in sql
+            # Even a row that expired between the purge and this read is dropped.
             return feed_rows()
         return no_db(sql, params)
 
     res = list_event_meetups(EVENT_ID, feed, FakeConn(handler))  # type: ignore[arg-type]
+    assert purges == [(EVENT_ID,)]
     assert [m.id for m in res.messages] == ids
-    # Counts cover looking_for posts only and ignore the filter.
-    assert (res.active_count, res.ended_count) == (1, 2)
-    assert {m.id: m.status for m in res.messages}.get("m3", "closed") == "closed"
+    assert (res.active_count, res.ended_count) == ((1, 0) if feed != "ended" else (0, 0))
+    assert all(m.status == "active" for m in res.messages)
 
 
 # ============================================================================
-# POST /api/events/{event_id}/meetups/{meetup_id}/close
+# POST /api/events/{event_id}/meetups/{meetup_id}/close  (Phase 14: DELETE)
 # ============================================================================
 
 
-def close_handler(row: dict[str, Any] | None, updates: list[tuple[Any, ...]]) -> Any:
+def close_handler(row: dict[str, Any] | None, deletes: list[tuple[Any, ...]]) -> Any:
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
         if sql.startswith("SELECT * FROM public.event_chat_messages"):
             assert params == (MEETUP_ID, EVENT_ID)
             return [row] if row else []
-        if sql.startswith("UPDATE public.event_chat_messages SET closed_at = NOW()"):
-            updates.append(params)
-            return [{**(row or {}), "closed_at": NOW}]
+        if sql.startswith("DELETE FROM public.event_chat_messages WHERE id = %s"):
+            deletes.append(params)
+            return []
         return no_db(sql, params)
 
     return handler
 
 
-def test_poster_can_close_their_meetup() -> None:
-    updates: list[tuple[Any, ...]] = []
-    res = close_meetup(EVENT_ID, MEETUP_ID, user_row(), FakeConn(close_handler(chat_row(), updates)))  # type: ignore[arg-type]
-    assert updates == [(MEETUP_ID,)]
-    assert res.message.status == "closed" and res.message.closed_at is not None
+def test_poster_closing_their_meetup_deletes_it() -> None:
+    deletes: list[tuple[Any, ...]] = []
+    res = close_meetup(EVENT_ID, MEETUP_ID, user_row(), FakeConn(close_handler(chat_row(), deletes)))  # type: ignore[arg-type]
+    assert deletes == [(MEETUP_ID,)]
+    assert res.deleted and res.message_id == MEETUP_ID and res.event_id == EVENT_ID
 
 
 def test_organizer_can_close_anyones_meetup() -> None:
-    updates: list[tuple[Any, ...]] = []
-    close_meetup(EVENT_ID, MEETUP_ID, organizer_row(), FakeConn(close_handler(chat_row(), updates)))  # type: ignore[arg-type]
-    assert updates == [(MEETUP_ID,)]
+    deletes: list[tuple[Any, ...]] = []
+    close_meetup(EVENT_ID, MEETUP_ID, organizer_row(), FakeConn(close_handler(chat_row(), deletes)))  # type: ignore[arg-type]
+    assert deletes == [(MEETUP_ID,)]
 
 
-def test_other_users_get_403_and_nothing_is_written() -> None:
-    updates: list[tuple[Any, ...]] = []
+def test_other_users_get_403_and_nothing_is_deleted() -> None:
+    deletes: list[tuple[Any, ...]] = []
     with pytest.raises(HTTPException) as ctx:
         close_meetup(
-            EVENT_ID, MEETUP_ID, user_row(id=OTHER_ID), FakeConn(close_handler(chat_row(), updates))  # type: ignore[arg-type]
+            EVENT_ID, MEETUP_ID, user_row(id=OTHER_ID), FakeConn(close_handler(chat_row(), deletes))  # type: ignore[arg-type]
         )
     assert ctx.value.status_code == 403
-    assert updates == []
+    assert deletes == []
 
 
 def test_announcements_cannot_be_closed_even_by_organizers() -> None:
-    updates: list[tuple[Any, ...]] = []
+    deletes: list[tuple[Any, ...]] = []
     with pytest.raises(HTTPException) as ctx:
         close_meetup(
-            EVENT_ID, MEETUP_ID, organizer_row(), FakeConn(close_handler(announcement_row(), updates))  # type: ignore[arg-type]
+            EVENT_ID, MEETUP_ID, organizer_row(), FakeConn(close_handler(announcement_row(), deletes))  # type: ignore[arg-type]
         )
     assert ctx.value.status_code == 403 and "announcement" in str(ctx.value.detail).lower()
-    assert updates == []
+    assert deletes == []
 
 
-def test_close_unknown_meetup_is_404() -> None:
+def test_close_unknown_or_already_deleted_meetup_is_404() -> None:
     with pytest.raises(HTTPException) as ctx:
         close_meetup(EVENT_ID, MEETUP_ID, user_row(), FakeConn(close_handler(None, [])))  # type: ignore[arg-type]
     assert ctx.value.status_code == 404
 
 
-def test_closing_twice_is_a_no_op() -> None:
-    updates: list[tuple[Any, ...]] = []
-    res = close_meetup(
-        EVENT_ID, MEETUP_ID, user_row(), FakeConn(close_handler(chat_row(closed_at=NOW), updates))  # type: ignore[arg-type]
+def test_close_works_before_migration_004() -> None:
+    deletes: list[tuple[Any, ...]] = []
+    legacy = chat_row()
+    del legacy["expires_at"], legacy["closed_at"]
+    close_meetup(EVENT_ID, MEETUP_ID, user_row(), FakeConn(close_handler(legacy, deletes)))  # type: ignore[arg-type]
+    assert deletes == [(MEETUP_ID,)]
+
+
+def test_close_broadcasts_meetup_deleted(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.routers import meetups as meetups_router
+
+    sent: list[Any] = []
+    monkeypatch.setattr(
+        meetups_router, "commit_and_publish", lambda conn, event_id, notices: sent.append((event_id, list(notices)))
     )
-    assert updates == [] and res.message.status == "closed"
-
-
-def test_close_before_migration_004_is_503() -> None:
-    def handler(sql: str, params: tuple[Any, ...]) -> Any:
-        if sql.startswith("SELECT * FROM public.event_chat_messages"):
-            legacy = chat_row()
-            del legacy["expires_at"], legacy["closed_at"]
-            return [legacy]
-        return pg_errors.UndefinedColumn('column "closed_at" does not exist')
-
-    with pytest.raises(HTTPException) as ctx:
-        close_meetup(EVENT_ID, MEETUP_ID, user_row(), FakeConn(handler))  # type: ignore[arg-type]
-    assert ctx.value.status_code == 503 and "004" in str(ctx.value.detail)
+    close_meetup(EVENT_ID, MEETUP_ID, user_row(), FakeConn(close_handler(chat_row(), [])))  # type: ignore[arg-type]
+    assert sent == [(EVENT_ID, [("meetup.deleted", {"message_id": MEETUP_ID})])]
 
 
 # ============================================================================
@@ -620,12 +627,18 @@ def test_close_before_migration_004_is_503() -> None:
     "row",
     [chat_row(closed_at=NOW), chat_row(expires_at=datetime(2000, 1, 1, tzinfo=timezone.utc))],
 )
-def test_interest_on_ended_meetup_is_409(row: dict[str, Any]) -> None:
+def test_interest_on_ended_meetup_deletes_it_and_is_409(row: dict[str, Any]) -> None:
+    deletes: list[tuple[Any, ...]] = []
+
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
         if sql.startswith("SELECT * FROM public.event_chat_messages"):
             return [row]
+        if sql.startswith("DELETE FROM public.event_chat_messages WHERE id = %s"):
+            deletes.append(params)
+            return []
         return no_db(sql, params)
 
     with pytest.raises(HTTPException) as ctx:
         toggle_meetup_interest(MEETUP_ID, user_row(id=OTHER_ID), FakeConn(handler))  # type: ignore[arg-type]
     assert ctx.value.status_code == 409
+    assert deletes == [(MEETUP_ID,)]

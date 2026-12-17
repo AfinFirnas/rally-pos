@@ -2,10 +2,12 @@ import React, { useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
+  AlertCircle,
   CheckCircle2,
   ChevronDown,
   Eye,
   EyeOff,
+  Loader2,
   QrCode,
   Shield,
   ShoppingBag,
@@ -16,6 +18,12 @@ import {
 import { type DemoPresetRole, useApp } from '../context/AppContext';
 import { soundFeedback } from '../lib/soundFeedback';
 import { safeRedirectPath } from '../lib/walkUp';
+import { displayNameFormatError } from '../lib/accountSettings';
+import {
+  blocksSubmit,
+  displayNameCheckMessage,
+  useDisplayNameAvailability,
+} from '../lib/useDisplayNameAvailability';
 
 export const AuthPage: React.FC = () => {
   const {
@@ -41,6 +49,10 @@ export const AuthPage: React.FC = () => {
   const [demoOpen, setDemoOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Phase 14: live "already taken" check (Demo Mode checks the local users).
+  const nameCheck = useDisplayNameAvailability(username, mode === 'register');
+  const nameNotice = displayNameCheckMessage(nameCheck);
+  const nameBlocked = mode === 'register' && blocksSubmit(nameCheck);
 
   if (currentUser) {
     return <Navigate to={afterAuthPath} replace />;
@@ -48,9 +60,13 @@ export const AuthPage: React.FC = () => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (mode === 'register' && username.trim().length < 3) {
-      setError('Display Name must be at least 3 characters.');
-      return;
+    if (mode === 'register') {
+      const nameError = displayNameFormatError(username);
+      if (nameError) {
+        setError(nameError);
+        return;
+      }
+      if (nameBlocked) return;
     }
     if (!email.trim() || !email.includes('@')) {
       setError('Please enter a valid email address.');
@@ -297,13 +313,43 @@ export const AuthPage: React.FC = () => {
                     id="auth-username"
                     type="text"
                     value={username}
+                    maxLength={64}
+                    autoComplete="nickname"
                     onChange={(e) => {
                       setUsername(e.target.value);
                       if (error) setError(null);
                     }}
                     placeholder="e.g. AkiraCosplay"
-                    className="tm-input min-h-[44px] w-full px-3.5 py-2.5 text-sm"
+                    aria-invalid={nameBlocked || undefined}
+                    aria-describedby={nameNotice ? 'auth-username-status' : undefined}
+                    className={`tm-input min-h-[44px] w-full px-3.5 py-2.5 text-sm ${
+                      nameBlocked ? '!border-danger focus:!border-danger' : ''
+                    }`}
                   />
+                  {nameNotice && (
+                    <p
+                      id="auth-username-status"
+                      role="status"
+                      aria-live="polite"
+                      data-state={nameCheck.status}
+                      className={`mt-1.5 flex items-start gap-1.5 text-xs ${
+                        nameBlocked
+                          ? 'font-semibold text-danger-300'
+                          : nameCheck.status === 'available'
+                            ? 'font-medium text-success-300'
+                            : 'text-ink-dim'
+                      }`}
+                    >
+                      {nameBlocked ? (
+                        <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : nameCheck.status === 'available' ? (
+                        <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Loader2 className="mt-px h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                      )}
+                      <span>{nameNotice}</span>
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -373,8 +419,8 @@ export const AuthPage: React.FC = () => {
 
               <button
                 type="submit"
-                disabled={submitting}
-                className="tm-btn-primary min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
+                disabled={submitting || nameBlocked}
+                className="tm-disabled tm-btn-primary min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
               >
                 <span>
                   {submitting

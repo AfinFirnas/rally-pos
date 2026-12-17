@@ -9,18 +9,19 @@ from psycopg import Connection, errors as pg_errors
 
 from ..database import get_db
 from ..live_events import commit_and_publish
-from ..media import MIGRATION_004_MISSING
 from ..meetup_timers import (
     MEETUP_DURATION_DEFAULT_MINUTES,
     MEETUP_STATUS_SQL,
     can_close_meetup,
     compute_expires_at,
     meetup_status,
+    purge_finished_meetups,
 )
 from ..roles import is_merchant, is_organizer
 from ..schemas import (
     CreateMeetupRequest,
     EventChatMessageOut,
+    MeetupDeletedResponse,
     MeetupFeedFilter,
     MeetupMessageEnvelope,
     MeetupsListResponse,
@@ -33,6 +34,10 @@ router = APIRouter(tags=["meetups"])
 _MEETUP_ENDED = "This meetup has ended."
 
 
+def _deleted_notices(rows: list[dict[str, Any]]) -> list[tuple[str, dict[str, Any]]]:
+    return [("meetup.deleted", {"message_id": str(r["id"])}) for r in rows]
+
+
 @router.get("/api/events/{event_id}/meetups", response_model=MeetupsListResponse)
 def list_event_meetups(
     event_id: str,
@@ -41,15 +46,20 @@ def list_event_meetups(
 ) -> MeetupsListResponse:
     """?status=all (default) | active | ended.
 
-    Announcements never expire, so they are part of the active feed. Status is
-    computed by the database clock (MEETUP_STATUS_SQL) and works before
-    migration 004 (every row is then active).
+    Phase 14: closed and expired meetups are permanently deleted, so every
+    returned row is active and `ended` is always empty. Each fetch first
+    deletes this event's expired rows (by the database clock) and broadcasts
+    meetup.deleted for them. Announcements never expire.
     """
-    with conn.cursor() as cur:
-        cur.execute("SELECT id FROM public.events WHERE id = %s", (event_id,))
-        if not cur.fetchone():
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute("SELECT id FROM public.events WHERE id = %s", (event_id,))
+            if not cur.fetchone():
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
+            purged = purge_finished_meetups(cur, event_id)
+    commit_and_publish(conn, event_id, _deleted_notices(purged))
 
+    with conn.cursor() as cur:
         cur.execute(
             f"""
             SELECT m.*, {MEETUP_STATUS_SQL} AS status
@@ -61,19 +71,17 @@ def list_event_meetups(
         )
         rows = cur.fetchall()
 
-    meetup_rows = [r for r in rows if r["message_type"] == "looking_for"]
-    active_count = sum(1 for r in meetup_rows if r["status"] == "active")
-
-    if feed == "active":
-        rows = [r for r in rows if r["status"] == "active"]
-    elif feed == "ended":
-        rows = [r for r in rows if r["status"] != "active"]
+    # Never return anything finished, even a row that expired a moment ago.
+    rows = [r for r in rows if r["status"] == "active"]
+    if feed == "ended":
+        rows = []
+    active_count = sum(1 for r in rows if r["message_type"] == "looking_for")
 
     return MeetupsListResponse(
         event_id=event_id,
         messages=[EventChatMessageOut.model_validate(r) for r in rows],
         active_count=active_count,
-        ended_count=len(meetup_rows) - active_count,
+        ended_count=0,
     )
 
 
@@ -167,6 +175,8 @@ def create_meetup_message(
                     detail="Event not found.",
                 )
 
+            purged = purge_finished_meetups(cur, event_id)
+
             if expires_at is None:
                 msg = _insert_message(cur, values)
             else:
@@ -181,71 +191,59 @@ def create_meetup_message(
     commit_and_publish(
         conn,
         event_id,
-        [("meetup.created", {"message_id": str(msg["id"]), "message_type": msg["message_type"]})],
+        [
+            *_deleted_notices(purged),
+            ("meetup.created", {"message_id": str(msg["id"]), "message_type": msg["message_type"]}),
+        ],
     )
     return MeetupMessageEnvelope(message=EventChatMessageOut.model_validate(msg))
 
 
 @router.post(
     "/api/events/{event_id}/meetups/{meetup_id}/close",
-    response_model=MeetupMessageEnvelope,
+    response_model=MeetupDeletedResponse,
 )
 def close_meetup(
     event_id: str,
     meetup_id: str,
     current_user: dict[str, Any] = Depends(require_attendee),
     conn: Connection[dict[str, Any]] = Depends(get_db),
-) -> MeetupMessageEnvelope:
-    """End a meetup early. Only its poster or an organizer may; announcements never close.
+) -> MeetupDeletedResponse:
+    """Close a meetup: Phase 14 permanently DELETEs the row.
 
-    Closing twice is a no-op that returns the already-closed post.
+    Only its poster or an organizer may; announcements never close. Closing a
+    meetup that is already gone is a 404.
     """
-    try:
-        with conn.transaction():
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    SELECT * FROM public.event_chat_messages
-                    WHERE id = %s AND event_id = %s
-                    FOR UPDATE
-                    """,
-                    (meetup_id, event_id),
+    with conn.transaction():
+        with conn.cursor() as cur:
+            cur.execute(
+                """
+                SELECT * FROM public.event_chat_messages
+                WHERE id = %s AND event_id = %s
+                FOR UPDATE
+                """,
+                (meetup_id, event_id),
+            )
+            msg = cur.fetchone()
+            if not msg:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Meetup post not found.",
                 )
-                msg = cur.fetchone()
-                if not msg:
-                    raise HTTPException(
-                        status_code=status.HTTP_404_NOT_FOUND,
-                        detail="Meetup post not found.",
-                    )
-                if msg["message_type"] != "looking_for":
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Official announcements cannot be closed.",
-                    )
-                if not can_close_meetup(msg, str(current_user["id"]), is_organizer(current_user)):
-                    raise HTTPException(
-                        status_code=status.HTTP_403_FORBIDDEN,
-                        detail="Only the poster or an organizer can close this meetup.",
-                    )
+            if msg["message_type"] != "looking_for":
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Official announcements cannot be closed.",
+                )
+            if not can_close_meetup(msg, str(current_user["id"]), is_organizer(current_user)):
+                raise HTTPException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    detail="Only the poster or an organizer can close this meetup.",
+                )
+            cur.execute("DELETE FROM public.event_chat_messages WHERE id = %s", (meetup_id,))
 
-                if msg.get("closed_at") is None:
-                    cur.execute(
-                        """
-                        UPDATE public.event_chat_messages
-                        SET closed_at = NOW()
-                        WHERE id = %s
-                        RETURNING *
-                        """,
-                        (meetup_id,),
-                    )
-                    msg = cur.fetchone()
-    except pg_errors.UndefinedColumn as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_004_MISSING
-        ) from exc
-
-    commit_and_publish(conn, event_id, [("meetup.closed", {"message_id": str(msg["id"])})])
-    return MeetupMessageEnvelope(message=EventChatMessageOut.model_validate(msg))
+    commit_and_publish(conn, event_id, [("meetup.deleted", {"message_id": str(msg["id"])})])
+    return MeetupDeletedResponse(message_id=str(msg["id"]), event_id=str(msg["event_id"]))
 
 
 @router.post("/api/meetups/{message_id}/interest", response_model=ToggleMeetupInterestResponse)
@@ -268,30 +266,59 @@ def toggle_meetup_interest(
                     status_code=status.HTTP_404_NOT_FOUND,
                     detail="Meetup post not found.",
                 )
-            if meetup_status(msg) != "active":
-                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_MEETUP_ENDED)
-
-            existing_ids = [str(uid) for uid in (msg.get("interested_user_ids") or [])]
-            if user_id_str in existing_ids:
-                next_ids = [uid for uid in existing_ids if uid != user_id_str]
-                interested = False
+            finished = meetup_status(msg) != "active"
+            if finished:
+                # Phase 14: a finished meetup is deleted the moment anyone touches it.
+                cur.execute("DELETE FROM public.event_chat_messages WHERE id = %s", (message_id,))
             else:
-                next_ids = existing_ids + [user_id_str]
-                interested = True
+                existing_ids = [str(uid) for uid in (msg.get("interested_user_ids") or [])]
+                if user_id_str in existing_ids:
+                    next_ids = [uid for uid in existing_ids if uid != user_id_str]
+                    interested = False
+                else:
+                    next_ids = existing_ids + [user_id_str]
+                    interested = True
 
-            cur.execute(
-                """
-                UPDATE public.event_chat_messages
-                SET interested_user_ids = %s::UUID[]
-                WHERE id = %s
-                RETURNING *
-                """,
-                (next_ids, message_id),
-            )
-            updated = cur.fetchone()
+                cur.execute(
+                    """
+                    UPDATE public.event_chat_messages
+                    SET interested_user_ids = %s::UUID[]
+                    WHERE id = %s
+                    RETURNING *
+                    """,
+                    (next_ids, message_id),
+                )
+                updated = cur.fetchone()
+
+    if finished:
+        commit_and_publish(conn, msg["event_id"], _deleted_notices([msg]))
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=_MEETUP_ENDED)
 
     commit_and_publish(conn, updated["event_id"], [("meetup.updated", {"message_id": str(updated["id"])})])
     return ToggleMeetupInterestResponse(
         message=EventChatMessageOut.model_validate(updated),
         interested=interested,
     )
+
+
+# ---------------------------------------------------------------------------
+# Phase 14: lightweight periodic cleanup, so expired meetups disappear for
+# connected clients (meetup.deleted over SSE) even when nobody refetches.
+# ---------------------------------------------------------------------------
+MEETUP_CLEANUP_INTERVAL_SECONDS = 60.0
+
+
+def purge_expired_meetups_everywhere() -> int:
+    """Delete every finished meetup across all events and broadcast it. Returns the count."""
+    from ..database import pool
+
+    with pool.connection(timeout=5.0) as conn:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                purged = purge_finished_meetups(cur)
+        by_event: dict[str, list[dict[str, Any]]] = {}
+        for row in purged:
+            by_event.setdefault(str(row["event_id"]), []).append(row)
+        for event_id, rows in by_event.items():
+            commit_and_publish(None, event_id, _deleted_notices(rows))
+    return len(purged)
