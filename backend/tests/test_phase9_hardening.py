@@ -22,13 +22,13 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app import void_guard  # noqa: E402
+from app.sales import void_pin  # noqa: E402
 from app.idempotency import (  # noqa: E402
     KEY_INVALID_MESSAGE,
     normalize_idempotency_key,
     request_fingerprint,
 )
-from app.ledger_page import INVALID_CURSOR_MESSAGE, decode_cursor, encode_cursor  # noqa: E402
+from app.sales.ledger_page import INVALID_CURSOR_MESSAGE, decode_cursor, encode_cursor  # noqa: E402
 from app.live_events import (  # noqa: E402
     HEARTBEAT_FRAME,
     SSE_HEADERS,
@@ -36,7 +36,7 @@ from app.live_events import (  # noqa: E402
     format_sse,
     sse_stream,
 )
-from app.void_guard import (  # noqa: E402
+from app.sales.void_pin import (  # noqa: E402
     INVALID_VOID_PIN_MESSAGE,
     SlidingWindowLimiter,
     void_pin_locked_message,
@@ -48,7 +48,8 @@ FRONTEND_SRC = BACKEND_DIR.parent / "frontend" / "src"
 # Demo Mode sources that raise the mirrored errors.
 FRONTEND_DEMO_SOURCES = [
     FRONTEND_SRC / "services" / "apiClient.ts",
-    FRONTEND_SRC / "lib" / "voidPinGuard.ts",
+    # Demo Mode code of each cleaned-up domain lives in its feature folder.
+    *sorted(p for p in (FRONTEND_SRC / "features").rglob("*.ts") if not p.name.endswith(".test.ts")),
 ]
 
 
@@ -66,7 +67,7 @@ class FakeClock:
 
 
 def test_void_pin_matches_uses_hmac_compare_digest() -> None:
-    with mock.patch.object(void_guard.hmac, "compare_digest", wraps=hmac.compare_digest) as spy:
+    with mock.patch.object(void_pin.hmac, "compare_digest", wraps=hmac.compare_digest) as spy:
         assert void_pin_matches("123456", "123456") is True
         assert void_pin_matches("123457", "123456") is False
         assert void_pin_matches("", "123456") is False
@@ -323,7 +324,7 @@ def test_ledger_cursor_round_trip_and_rejects_garbage() -> None:
 
 
 def test_role_guard_copy_uses_tenant() -> None:
-    from app.security import require_booth
+    from app.identity.dependencies import require_booth
 
     with pytest.raises(HTTPException) as exc:
         require_booth({"id": "u", "roles": ["buyer"]})
@@ -331,7 +332,7 @@ def test_role_guard_copy_uses_tenant() -> None:
 
 
 def test_visitor_qr_message() -> None:
-    from app.routers.pos import visitor_qr_not_registered
+    from app.sales.checkout import visitor_qr_not_registered
 
     assert visitor_qr_not_registered("EV-ABC123") == 'Visitor QR "EV-ABC123" is not registered in this event.'
 
@@ -363,7 +364,7 @@ SHARED_ERROR_COPY = [
 
 
 @pytest.mark.skipif(
-    not all(p.exists() for p in FRONTEND_DEMO_SOURCES), reason="frontend checkout not present"
+    not FRONTEND_SRC.is_dir(), reason="frontend checkout not present"
 )
 def test_demo_mode_mirrors_backend_error_copy() -> None:
     source = "\n".join(p.read_text(encoding="utf-8") for p in FRONTEND_DEMO_SOURCES)

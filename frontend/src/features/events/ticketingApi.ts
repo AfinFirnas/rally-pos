@@ -1,0 +1,159 @@
+/**
+ * Phase 12: 3rd-party ticket holder verification API (ticketing status, POS
+ * pass lookup, organizer ticketing config) with Demo Mode fallbacks.
+ */
+import { ApiHttpError, requestWithFallback } from '../../services/api/http';
+import { mutateLocalDataset } from '../../services/api/localStore';
+import {
+  demoConfigFromInput,
+  demoEnabledTicketingConfig,
+  demoTestResult,
+  demoTicketLookup,
+  demoVerifyPass,
+  replaceParticipant,
+  saveDemoTicketingConfig,
+} from './demoTicketing';
+import { visitorQrNotRegisteredMessage, type ParticipantLookupResponse } from './eventContracts';
+import {
+  defaultConfigView,
+  loadDemoTicketingStore,
+  mockLookup,
+  normalizeTicketCode,
+  PROVIDER_LABELS,
+  type EventTicketingStatus,
+  type TicketingConfigInput,
+  type TicketingConfigView,
+  type TicketingLogEntry,
+  type TicketingTestResult,
+} from './ticketVerification';
+
+const MAX_LOG_ENTRIES = 20;
+
+function savedOrDefaultConfig(eventId: string): TicketingConfigView {
+  return loadDemoTicketingStore().configs[eventId] ?? defaultConfigView(eventId);
+}
+
+export const ticketingApi = {
+  /** Public: does this event verify visitor tickets? */
+  async getEventTicketing(eventId: string): Promise<EventTicketingStatus> {
+    return requestWithFallback<EventTicketingStatus>(
+      `/api/events/${encodeURIComponent(eventId)}/ticketing`,
+      { method: 'GET' },
+      () => {
+        const config = demoEnabledTicketingConfig(eventId);
+        return {
+          event_id: eventId,
+          enabled: Boolean(config),
+          provider_type: config?.provider_type ?? null,
+          provider_label: config ? PROVIDER_LABELS[config.provider_type] : null,
+        };
+      }
+    );
+  },
+
+  /** POS pass scan: the visitor plus a FRESH ticket lookup on verified events. */
+  async lookupParticipantForPos(eventId: string, code: string): Promise<ParticipantLookupResponse> {
+    const clean = code.trim();
+    return requestWithFallback<ParticipantLookupResponse>(
+      `/api/events/${encodeURIComponent(eventId)}/participants/lookup?code=${encodeURIComponent(clean)}`,
+      { method: 'GET' },
+      () =>
+        mutateLocalDataset((prev) => {
+          const participant = prev.event_participants.find(
+            (p) => p.event_id === eventId && (p.id === clean || p.qr_code.toUpperCase() === clean.toUpperCase())
+          );
+          if (!participant) throw new ApiHttpError(visitorQrNotRegisteredMessage(clean.toUpperCase()), 404);
+          const username = prev.users.find((u) => u.id === participant.user_id)?.username ?? 'Visitor';
+          const checked = demoVerifyPass(participant, 'pos_pass_scan', false);
+          return {
+            next: checked ? replaceParticipant(prev, checked.participant) : prev,
+            result: {
+              participant: checked?.participant ?? participant,
+              username,
+              ticket_verification: checked?.verification ?? null,
+            },
+          };
+        })
+    );
+  },
+
+  async getTicketingConfig(eventId: string): Promise<TicketingConfigView> {
+    return requestWithFallback<TicketingConfigView>(
+      `/api/admin/events/${encodeURIComponent(eventId)}/ticketing-config`,
+      { method: 'GET' },
+      () => savedOrDefaultConfig(eventId)
+    );
+  },
+
+  async saveTicketingConfig(eventId: string, input: TicketingConfigInput): Promise<TicketingConfigView> {
+    return requestWithFallback<TicketingConfigView>(
+      `/api/admin/events/${encodeURIComponent(eventId)}/ticketing-config`,
+      { method: 'PUT', body: JSON.stringify(input) },
+      () => {
+        const next = demoConfigFromInput(eventId, input, savedOrDefaultConfig(eventId));
+        saveDemoTicketingConfig(eventId, next);
+        // Phase 15: keep the event card's provider badge in step.
+        mutateLocalDataset((prev) => ({
+          next: {
+            ...prev,
+            events: prev.events.map((e) =>
+              e.id === eventId
+                ? { ...e, ticketing_provider_type: next.provider_type, ticketing_enabled: next.enabled }
+                : e
+            ),
+          },
+          result: null,
+        }));
+        return next;
+      }
+    );
+  },
+
+  /** Live lookup preview through the saved config, or the unsaved form values. */
+  async testTicketingConfig(
+    eventId: string,
+    ticketCode: string,
+    draft?: TicketingConfigInput
+  ): Promise<TicketingTestResult> {
+    return requestWithFallback<TicketingTestResult>(
+      `/api/admin/events/${encodeURIComponent(eventId)}/ticketing-config/test`,
+      { method: 'POST', body: JSON.stringify({ ticket_code: ticketCode, config: draft ?? null }) },
+      () => {
+        const saved = savedOrDefaultConfig(eventId);
+        const config = draft ? demoConfigFromInput(eventId, draft, saved) : saved;
+        const { result } = demoTicketLookup({ eventId, code: ticketCode, source: 'admin_test', participant: null, config });
+        return demoTestResult(result, config, ticketCode, !draft);
+      }
+    );
+  },
+
+  async getTicketingLogs(eventId: string): Promise<{ logs: TicketingLogEntry[] }> {
+    return requestWithFallback<{ logs: TicketingLogEntry[] }>(
+      `/api/admin/events/${encodeURIComponent(eventId)}/ticketing-config/logs`,
+      { method: 'GET' },
+      () => ({
+        logs: loadDemoTicketingStore()
+          .logs.filter((l) => l.event_id === eventId)
+          .slice(0, MAX_LOG_ENTRIES),
+      })
+    );
+  },
+
+  /**
+   * Phase 15: "Test Connection" inside Create New Event, before the event
+   * exists. Nothing is saved or logged; Demo Mode simulates with the mock.
+   */
+  async testDraftTicketingConfig(ticketCode: string, draft: TicketingConfigInput): Promise<TicketingTestResult> {
+    return requestWithFallback<TicketingTestResult>(
+      '/api/admin/ticketing-config/test',
+      { method: 'POST', body: JSON.stringify({ ticket_code: ticketCode, config: draft }) },
+      () => {
+        const draftId = 'draft-event';
+        const config = demoConfigFromInput(draftId, draft, defaultConfigView(draftId));
+        // No log entry: the event does not exist yet.
+        const result = mockLookup(normalizeTicketCode(ticketCode), config.accepted_event_ids);
+        return demoTestResult(result, config, ticketCode, false);
+      }
+    );
+  },
+};

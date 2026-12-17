@@ -61,11 +61,16 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
             conn.execute((SQL_DIR / "seed.sql").read_text(encoding="utf-8"))
 
     def setUp(self) -> None:
-        from app.routers import auth as auth_mod
-        from app.services import kyuucon_sso as sso_mod
+        from app.identity.kyuucon import mock_provider as mock_mod
+        from app.identity.kyuucon import service as sso_mod
+        from app.identity.routes import kyuucon as kyuucon_routes
+        from app.identity.routes import kyuucon_mock as kyuucon_mock_routes
+        from app.identity.routes import session as session_routes
 
-        self.auth = auth_mod
+        self.auth = kyuucon_routes
+        self.session_routes = session_routes
         self.sso = sso_mod
+        self.mock = mock_mod
         sso_settings = dataclasses.replace(
             sso_mod.settings.kyuucon_sso,
             enabled_flag=True,
@@ -77,7 +82,7 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
             frontend_url="http://localhost:3000",
         )
         patched = dataclasses.replace(sso_mod.settings, kyuucon_sso=sso_settings)
-        for module in (auth_mod, sso_mod):
+        for module in (kyuucon_routes, kyuucon_mock_routes, sso_mod, mock_mod):
             p = mock.patch.object(module, "settings", patched)
             p.start()
             self.addCleanup(p.stop)
@@ -114,7 +119,7 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
         return {k: v[0] for k, v in parse_qs(urlsplit(location).query).items()}
 
     def authorize(self, params: dict[str, str], account: Any, *, challenge: str | None = None) -> str:
-        return self.sso.mock_provider.issue_code(
+        return self.mock.mock_provider.issue_code(
             client_id=params["client_id"],
             redirect_uri=params["redirect_uri"],
             code_challenge=challenge or params["code_challenge"],
@@ -156,7 +161,7 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
         return str(ctx.exception.detail)
 
     def account(self, sub: str, name: str, email: str, verified: bool = True) -> Any:
-        return self.sso.MockAccount(sub=sub, name=name, email=email, email_verified=verified, hint="test")
+        return self.mock.MockAccount(sub=sub, name=name, email=email, email_verified=verified, hint="test")
 
     # -------------------------------------------------------------------- tests
     def test_start_stores_s256_challenge_of_a_server_side_verifier(self) -> None:
@@ -196,13 +201,13 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
             "UPDATE public.oauth_states SET expires_at = NOW() - INTERVAL '1 second' WHERE state = %s",
             (params["state"],),
         )
-        out = self.callback(self.authorize(params, self.sso.MOCK_ACCOUNTS[0]), params["state"])
+        out = self.callback(self.authorize(params, self.mock.MOCK_ACCOUNTS[0]), params["state"])
         self.assertEqual(out["error"], self.sso.STATE_INVALID_MESSAGE)
 
     def test_wrong_pkce_verifier_fails_token_exchange(self) -> None:
         params = self.start()
         other_challenge = self.sso.code_challenge_s256(self.sso.generate_code_verifier())
-        code = self.authorize(params, self.sso.MOCK_ACCOUNTS[0], challenge=other_challenge)
+        code = self.authorize(params, self.mock.MOCK_ACCOUNTS[0], challenge=other_challenge)
         out = self.callback(code, params["state"])
         self.assertEqual(out["error"], self.sso.SSO_FAILED_MESSAGE)
 
@@ -243,7 +248,7 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
         self.assertNotIn("onboarding_token", again)
         session = self.redeem(again["login_ticket"])
         self.assertEqual(session.user.id, out.user.id)
-        from app.security import decode_access_token
+        from app.identity.tokens import decode_access_token
 
         self.assertEqual(decode_access_token(session.token)["sub"], out.user.id)
         # Login ticket is single use.
@@ -291,7 +296,7 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
         self.complete(self.sign_in(acct)["onboarding_token"], "NoPasswordUser")
         with self.request_conn() as conn:
             self.assert_http(
-                401, self.auth.login, LoginRequest(email="nopw@kyuucon.example", password="OAUTH_KYUUCON"), conn
+                401, self.session_routes.login, LoginRequest(email="nopw@kyuucon.example", password="OAUTH_KYUUCON"), conn
             )
 
     def test_live_mode_exchange_sends_secret_and_verifier(self) -> None:
@@ -303,7 +308,7 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
         def transport(request: httpx.Request) -> httpx.Response:
             if request.url.path.endswith("/oauth/token"):
                 seen.append({k: v[0] for k, v in parse_qs(request.content.decode()).items()})
-            return self.sso.mock_provider.handle(request)
+            return self.mock.mock_provider.handle(request)
 
         live = dataclasses.replace(self.sso_settings, mode="live")
         patched = dataclasses.replace(self.sso.settings, kyuucon_sso=live)

@@ -3,7 +3,7 @@
 // the built-in mock). Such events need no local Visitor codes: only Booths
 // (and optional comp passes) use RallyPOS Event Ticket Codes. Pure helpers.
 import type { TicketRoleType } from '../types/types';
-import type { TicketingProvider } from './ticketVerification';
+import type { TicketingProvider } from '../features/events/ticketVerification';
 
 export const EXTERNAL_PROVIDER_NAMES: Record<TicketingProvider, string> = {
   kyuucon_2026: 'KYUUCON 2026 API',

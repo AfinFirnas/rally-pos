@@ -64,10 +64,10 @@ class Phase2RolesDbTests(unittest.TestCase):
             conn.close()
 
     def load_user(self, user_id: str) -> dict[str, Any]:
-        from app.security import _fetch_user_by_id
+        from app.identity.users_repo import find_by_id
 
         with self.request_conn() as conn:
-            user = _fetch_user_by_id(conn, user_id)
+            user = find_by_id(conn, user_id)
         assert user is not None
         return user
 
@@ -92,9 +92,9 @@ class Phase2RolesDbTests(unittest.TestCase):
     def test_register_grants_buyer_only(self) -> None:
         from fastapi import HTTPException
 
-        from app.routers.auth import register
+        from app.identity.routes.session import register
         from app.schemas import RegisterRequest
-        from app.security import require_booth, require_organizer
+        from app.identity.dependencies import require_booth, require_organizer
 
         with self.request_conn() as conn:
             res = register(
@@ -114,7 +114,7 @@ class Phase2RolesDbTests(unittest.TestCase):
     def test_buyer_cannot_switch_to_merchant_view(self) -> None:
         from fastapi import HTTPException
 
-        from app.routers.auth import switch_view_mode
+        from app.identity.routes.profile import switch_view_mode
         from app.schemas import SwitchViewModeRequest
 
         buyer = self.load_user(BUYER_ID)
@@ -132,7 +132,7 @@ class Phase2RolesDbTests(unittest.TestCase):
 
     # ------------------------------------------------------------- check-in
     def _register(self, email: str, username: str) -> dict[str, Any]:
-        from app.routers.auth import register
+        from app.identity.routes.session import register
         from app.schemas import RegisterRequest
 
         with self.request_conn() as conn:
@@ -148,14 +148,14 @@ class Phase2RolesDbTests(unittest.TestCase):
             conn.commit()
 
     def _check_in(self, user: dict[str, Any], code: str):
-        from app.routers.events import check_in_event
+        from app.events.routes.check_in import check_in_event
         from app.schemas import CheckInRequest
 
         with self.request_conn() as conn:
             return check_in_event(ACTIVE_EVENT, CheckInRequest(uid_code=code), user, conn)
 
     def test_merchant_ticket_grants_global_merchant_role(self) -> None:
-        from app.security import require_booth
+        from app.identity.dependencies import require_booth
 
         user = self._register("seller.ticket@test.id", "SellerTicketT")
         self._insert_ticket("TKT-TEST-SLR1", "merchant")
@@ -168,7 +168,7 @@ class Phase2RolesDbTests(unittest.TestCase):
         self.assertTrue(require_booth(self.load_user(user["id"])))
 
     def test_staff_ticket_grants_event_scoped_role_only(self) -> None:
-        from app.roles import has_role
+        from app.identity.roles import has_role
 
         user = self._register("crew.ticket@test.id", "CrewTicketT")
         self._insert_ticket("TKT-TEST-STF1", "staff")
@@ -199,7 +199,7 @@ class Phase2RolesDbTests(unittest.TestCase):
 
     # ------------------------------------------------------------ bootstrap
     def test_bootstrap_exposes_roles_and_hides_pin_from_non_organizers(self) -> None:
-        from app.routers.events import list_events_bootstrap
+        from app.events.routes.directory import list_events_bootstrap
 
         with self.request_conn() as conn:
             as_buyer = list_events_bootstrap(self.load_user(BUYER_ID), conn)
@@ -212,7 +212,7 @@ class Phase2RolesDbTests(unittest.TestCase):
         self.assertTrue(any(e.admin_void_pin for e in as_organizer.events))
 
     def test_non_organizers_only_see_unclaimed_demo_tickets(self) -> None:
-        from app.routers.events import list_events_bootstrap
+        from app.events.routes.directory import list_events_bootstrap
 
         self._insert_ticket("TKT-SECRET-BYR", "buyer")
         with self.request_conn() as conn:
@@ -230,7 +230,7 @@ class Phase2RolesDbTests(unittest.TestCase):
     def test_organizer_booth_is_never_a_bounty_target(self) -> None:
         from fastapi import HTTPException
 
-        from app.routers.admin import activate_cold_bounty, rotate_hidden_bounties, toggle_hidden_bounty
+        from app.events.routes.bounties import activate_cold_bounty, rotate_hidden_bounties, toggle_hidden_bounty
         from app.schemas import (
             ActivateColdBountyRequest,
             RotateHiddenBountyRequest,

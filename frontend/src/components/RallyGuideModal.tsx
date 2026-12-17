@@ -10,7 +10,7 @@ import {
   DEFAULT_STREAK_MULTIPLIER,
   DEFAULT_STREAK_WINDOW_MINUTES,
   formatIdr,
-} from '../lib/ledgerEngine';
+} from '../features/sales/ledgerEngine';
 
 interface RallyGuideModalProps {
   isOpen: boolean;

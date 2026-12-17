@@ -12,7 +12,10 @@ from fastapi.responses import JSONResponse
 
 from .config import settings
 from .database import check_database_health, close_pool, init_pool
-from .routers import admin, auth, booths, events, leaderboard, live, meetups, orders, pos, ticketing
+from .events.router import router as events_router
+from .identity.router import router as auth_router
+from .routers import leaderboard, live, meetups
+from .sales.router import router as sales_router
 from .services.ticketing import http as ticketing_http
 
 
@@ -106,15 +109,9 @@ def health_check() -> dict[str, Any]:
     }
 
 
-app.include_router(auth.router)
+app.include_router(auth_router)
 app.include_router(live.router)
-app.include_router(events.router)
+app.include_router(events_router)
 app.include_router(leaderboard.router)
-app.include_router(pos.router)
-app.include_router(orders.router)
-app.include_router(booths.router)
-app.include_router(booths.tenants_router)
+app.include_router(sales_router)
 app.include_router(meetups.router)
-app.include_router(admin.router)
-app.include_router(ticketing.events_router)
-app.include_router(ticketing.admin_router)

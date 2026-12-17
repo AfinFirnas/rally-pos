@@ -24,19 +24,22 @@ from fastapi import HTTPException  # noqa: E402
 from psycopg import errors as pg_errors  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
-from app.account import (  # noqa: E402
-    ANONYMOUS_HANDLE,
+from app.identity.display_names import normalize_display_name  # noqa: E402
+from app.identity.passwords import (  # noqa: E402
     account_has_password,
+    hash_password,
+    validate_new_password,
+    verify_password,
+)
+from app.identity.privacy import (  # noqa: E402
+    ANONYMOUS_HANDLE,
     anonymize_leaderboard_entries,
     is_anonymous_on_leaderboard,
-    normalize_display_name,
-    validate_new_password,
 )
-from app.ledger import compute_leaderboard_standing  # noqa: E402
-from app.routers.auth import change_password, update_me  # noqa: E402
+from app.sales.rules import compute_leaderboard_standing  # noqa: E402
+from app.identity.routes.profile import change_password, update_me  # noqa: E402
 from app.routers.leaderboard import get_event_leaderboard  # noqa: E402
 from app.schemas import ChangePasswordRequest, UpdateProfileRequest, UserOut  # noqa: E402
-from app.security import hash_password, verify_password  # noqa: E402
 
 USER_ID = "20000000-0000-4000-8000-000000000201"
 EVENT_ID = "10000000-0000-4000-8000-000000000002"

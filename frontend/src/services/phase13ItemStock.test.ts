@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { BRAND_IDS, DEMO_SEED_DATA, EVENT_IDS, TENANT_EVENT_IDS } from '../db/seed';
-import { addCatalogItem, changeLineQuantity, cartLineKey } from '../lib/posCart';
+import { addCatalogItem, changeLineQuantity, cartLineKey } from '../features/sales/posCart';
 import {
   deductStock,
   effectiveStock,
@@ -22,8 +22,8 @@ import {
   stockCap,
   stockLevel,
   stockTileLabel,
-} from '../lib/itemStock';
-import { demoVoidPinLimiter } from '../lib/voidPinGuard';
+} from '../features/sales/itemStock';
+import { demoVoidPinLimiter } from '../features/sales/voidPinGuard';
 import type { TenantItem } from '../types/types';
 import { ApiHttpError, apiClient, isOutOfStockError, loadLocalDataset } from './apiClient';
 

@@ -5,7 +5,7 @@
 // ============================================================================
 
 import type { DemoSeedDataset, EventBooth, Tenant, TenantEvent, User } from '../types/types';
-import { hasRole } from './roles';
+import { hasRole } from '../features/identity/roles';
 
 type BoothSource = Pick<DemoSeedDataset, 'tenants' | 'tenant_events'>;
 

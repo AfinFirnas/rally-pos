@@ -16,7 +16,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from app.live_events import LIVE_EVENT_TYPES  # noqa: E402
-from app.qris import (  # noqa: E402
+from app.sales.qris import (  # noqa: E402
     QrisError,
     append_crc,
     build_dynamic_qris,
@@ -30,7 +30,7 @@ from app.schemas import (  # noqa: E402
     TransactionOut,
     UpdateBoothProfileRequest,
 )
-from app.walkup import CLAIM_TTL, merge_flag_reasons, new_claim_token, public_handle  # noqa: E402
+from app.sales.walkup import CLAIM_TTL, merge_flag_reasons, new_claim_token, public_handle  # noqa: E402
 
 DEMO_STATIC = (
     "00020101021126620016ID.RALLYPOS.DEMO01189360000000000000010209RPDEMOA010303UMI"

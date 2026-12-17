@@ -2,15 +2,15 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEMO_SEED_DATA, EVENT_IDS, TENANT_EVENT_IDS } from '../db/seed';
 import { mergeEventMeetups, mergeEventScope } from '../lib/eventScope';
-import { demoVoidPinLimiter } from '../lib/voidPinGuard';
+import { demoVoidPinLimiter } from '../features/sales/voidPinGuard';
 import {
   ApiHttpError,
   apiClient,
-  buildLocalLedgerPage,
   loadLocalDataset,
   toClientDataset,
   visitorQrNotRegisteredMessage,
 } from './apiClient';
+import { buildLocalLedgerPage } from '../features/sales/demoLedger';
 
 async function freshVisitorPass() {
   apiClient.resetLocalState();

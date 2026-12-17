@@ -26,10 +26,10 @@ import {
   computeLeaderboardStanding,
   evaluateSixtyMinuteStreak,
   formatIdr,
-} from '../../lib/ledgerEngine';
-import { leaderboardHandle } from '../../lib/accountSettings';
+} from '../../features/sales/ledgerEngine';
+import { leaderboardHandle } from '../../features/identity/accountSettings';
 import { buildEventBooths } from '../../lib/booths';
-import { TransactionItemsList } from '../TransactionItemsList';
+import { TransactionItemsList } from '../../features/sales/components/TransactionItemsList';
 import { ScanReceiptModal } from './ScanReceiptModal';
 import type {
   ClientDataset,

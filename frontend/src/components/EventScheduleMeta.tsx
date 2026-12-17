@@ -1,6 +1,6 @@
 import React from 'react';
 import { CalendarDays, Clock, MapPin } from 'lucide-react';
-import { getEventScheduleParts, hasEventSchedule } from '../lib/eventSchedule';
+import { getEventScheduleParts, hasEventSchedule } from '../features/events/eventSchedule';
 import type { Event } from '../types/types';
 
 interface EventScheduleMetaProps {

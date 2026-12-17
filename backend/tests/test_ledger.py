@@ -11,13 +11,12 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from app.ledger import (  # noqa: E402
+from app.sales.rules import (  # noqa: E402
     calculate_dual_idr_checkout,
     compute_leaderboard_standing,
     evaluate_void_reversal,
-    generate_cryptographic_qr_code,
-    generate_ticket_code,
 )
+from app.events.codes import generate_cryptographic_qr_code, generate_ticket_code  # noqa: E402
 
 
 class LedgerTests(unittest.TestCase):

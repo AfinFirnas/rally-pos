@@ -21,7 +21,8 @@ from fastapi.security import HTTPAuthorizationCredentials
 
 from ..database import pool
 from ..live_events import SSE_HEADERS, sse_stream
-from ..security import _bearer_scheme, authenticate_token
+from ..identity.dependencies import bearer_scheme
+from ..identity.tokens import authenticate_token
 
 router = APIRouter(tags=["live"])
 
@@ -57,7 +58,7 @@ def _authorize_stream(token: str, event_id: str) -> dict[str, Any]:
 async def stream_event_updates(
     event_id: str,
     request: Request,
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
 ) -> StreamingResponse:
     """Live notices for one event (order.*, meetup.*, bounty.*), plus a
     `: keep-alive` comment every 15 seconds."""

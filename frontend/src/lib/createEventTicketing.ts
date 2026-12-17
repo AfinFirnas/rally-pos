@@ -7,7 +7,7 @@ import {
   parsePassIds,
   type TicketingConfigInput,
   type TicketingProvider,
-} from './ticketVerification';
+} from '../features/events/ticketVerification';
 
 export type CreateEventTicketingChoice = 'none' | TicketingProvider;
 

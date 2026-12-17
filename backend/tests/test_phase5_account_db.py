@@ -66,15 +66,15 @@ class Phase5AccountDbTests(unittest.TestCase):
             conn.execute(sql)
 
     def load_user(self, user_id: str) -> dict[str, Any]:
-        from app.security import _fetch_user_by_id
+        from app.identity.users_repo import find_by_id
 
         with self.request_conn() as conn:
-            user = _fetch_user_by_id(conn, user_id)
+            user = find_by_id(conn, user_id)
         assert user is not None
         return user
 
     def register(self, email: str, username: str, password: str = "pw123456") -> dict[str, Any]:
-        from app.routers.auth import register
+        from app.identity.routes.session import register
         from app.schemas import RegisterRequest
 
         with self.request_conn() as conn:
@@ -82,7 +82,7 @@ class Phase5AccountDbTests(unittest.TestCase):
         return self.load_user(res.user.id)
 
     def patch_me(self, user_id: str, **fields: Any):
-        from app.routers.auth import update_me
+        from app.identity.routes.profile import update_me
         from app.schemas import UpdateProfileRequest
 
         with self.request_conn() as conn:
@@ -143,7 +143,8 @@ class Phase5AccountDbTests(unittest.TestCase):
     def test_change_password_then_login_with_new_password_only(self) -> None:
         from fastapi import HTTPException
 
-        from app.routers.auth import change_password, login
+        from app.identity.routes.profile import change_password
+        from app.identity.routes.session import login
         from app.schemas import ChangePasswordRequest, LoginRequest
 
         user = self.register("change.pw@test.id", "ChangePwT", password="old-pass-123")
@@ -167,14 +168,15 @@ class Phase5AccountDbTests(unittest.TestCase):
         from fastapi import HTTPException
         from fastapi.security import HTTPAuthorizationCredentials
 
-        from app import security
-        from app.routers.auth import change_password, logout
+        from app.identity import tokens
+        from app.identity.routes.profile import change_password
+        from app.identity.routes.session import logout
         from app.schemas import ChangePasswordRequest
 
         user = self.register("sessions@test.id", "SessionsT", password="old-pass-123")
-        old = security.create_access_token(user, now=datetime.now(timezone.utc) - timedelta(seconds=5))
+        old = tokens.create_access_token(user, now=datetime.now(timezone.utc) - timedelta(seconds=5))
         with self.request_conn() as conn:
-            self.assertEqual(str(security.authenticate_token(conn, old)["id"]), str(user["id"]))
+            self.assertEqual(str(tokens.authenticate_token(conn, old)["id"]), str(user["id"]))
 
         with self.request_conn() as conn:
             res = change_password(
@@ -184,17 +186,17 @@ class Phase5AccountDbTests(unittest.TestCase):
             )
         self.assertTrue(res.other_sessions_signed_out)
         with self.request_conn() as conn, self.assertRaises(HTTPException) as ctx:
-            security.authenticate_token(conn, old)
+            tokens.authenticate_token(conn, old)
         self.assertEqual(ctx.exception.status_code, 401)
         with self.request_conn() as conn:
-            self.assertEqual(str(security.authenticate_token(conn, res.token)["id"]), str(user["id"]))
+            self.assertEqual(str(tokens.authenticate_token(conn, res.token)["id"]), str(user["id"]))
 
         # Logout is stored in public.revoked_tokens, not only in this process.
         with self.request_conn() as conn:
             logout(HTTPAuthorizationCredentials(scheme="Bearer", credentials=res.token), conn)
-        security._REVOKED_JTIS.clear()
+        tokens._REVOKED_JTIS.clear()
         with self.request_conn() as conn, self.assertRaises(HTTPException) as ctx:
-            security.authenticate_token(conn, res.token)
+            tokens.authenticate_token(conn, res.token)
         self.assertEqual(ctx.exception.status_code, 401)
 
     # -------------------------------------------------------------- migration

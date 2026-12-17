@@ -147,9 +147,9 @@ class Phase12TicketingDbTests(unittest.TestCase):
 
     def setUp(self) -> None:
         from app import live_events
-        from app.routers import pos
+        from app.sales import checkout
 
-        patcher = mock.patch.object(pos, "settings", dataclasses.replace(pos.settings, pos_cooldown_seconds=0))
+        patcher = mock.patch.object(checkout, "settings", dataclasses.replace(checkout.settings, pos_cooldown_seconds=0))
         patcher.start()
         self.addCleanup(patcher.stop)
         publish = mock.patch.object(live_events.hub, "publish")
@@ -184,10 +184,10 @@ class Phase12TicketingDbTests(unittest.TestCase):
             return conn.execute(sql, params).fetchall()
 
     def load_user(self, user_id: str) -> dict[str, Any]:
-        from app.security import _fetch_user_by_id
+        from app.identity.users_repo import find_by_id
 
         with self.request_conn() as conn:
-            user = _fetch_user_by_id(conn, user_id)
+            user = find_by_id(conn, user_id)
         assert user is not None
         return user
 
@@ -200,7 +200,7 @@ class Phase12TicketingDbTests(unittest.TestCase):
         return str(ctx.exception.detail)
 
     def save_config(self, **overrides: Any):
-        from app.routers.ticketing import put_ticketing_config
+        from app.events.routes.ticketing import put_ticketing_config
         from app.schemas import TicketingConfigIn
 
         body: dict[str, Any] = {
@@ -233,7 +233,7 @@ class Phase12TicketingDbTests(unittest.TestCase):
         return user_id
 
     def check_in(self, user_id: str, code: str):
-        from app.routers.events import check_in_event
+        from app.events.routes.check_in import check_in_event
         from app.schemas import CheckInRequest
 
         with self.request_conn() as conn:
@@ -246,13 +246,13 @@ class Phase12TicketingDbTests(unittest.TestCase):
         return {"user_id": user_id, "id": res.participant.id, "qr": res.participant.qr_code, "code": code}
 
     def lookup(self, code: str, user_id: str = MERCHANT_ID):
-        from app.routers.ticketing import lookup_participant_for_pos
+        from app.events.routes.ticketing import lookup_participant_for_pos
 
         with self.request_conn() as conn:
             return lookup_participant_for_pos(ACTIVE_EVENT, code=code, current_user=self.load_user(user_id), conn=conn)
 
     def checkout(self, qr: str | None = None):
-        from app.routers.pos import pos_checkout
+        from app.sales.routes.pos import pos_checkout
         from app.schemas import PosCheckoutRequest
 
         body: dict[str, Any] = {
@@ -268,7 +268,7 @@ class Phase12TicketingDbTests(unittest.TestCase):
             return pos_checkout(PosCheckoutRequest.model_validate(body), self.load_user(MERCHANT_ID), conn, idempotency_key=None)
 
     def claim(self, token: str, user_id: str):
-        from app.routers.orders import claim_order
+        from app.sales.routes.orders import claim_order
         from app.schemas import ClaimOrderRequest
 
         with self.request_conn() as conn:
@@ -279,7 +279,7 @@ class Phase12TicketingDbTests(unittest.TestCase):
 
     # ================================================================ admin
     def test_admin_config_never_returns_or_stores_plaintext_secrets(self) -> None:
-        from app.routers.ticketing import get_ticketing_config
+        from app.events.routes.ticketing import get_ticketing_config
 
         with self.request_conn() as conn:
             out = get_ticketing_config(ACTIVE_EVENT, self.load_user(ORGANIZER_ID), conn)
@@ -306,7 +306,7 @@ class Phase12TicketingDbTests(unittest.TestCase):
         self.assert_http(422, self.save_config, secret_env_key="JWT_SECRET")
 
     def test_admin_test_lookup_and_masked_logs(self) -> None:
-        from app.routers.ticketing import get_ticketing_logs, test_ticketing_config
+        from app.events.routes.ticketing import get_ticketing_logs, test_ticketing_config
         from app.schemas import TicketingTestRequest
 
         organizer = self.load_user(ORGANIZER_ID)
@@ -367,8 +367,8 @@ class Phase12TicketingDbTests(unittest.TestCase):
         """An event created with KYUUCON verification and NO RallyPOS Event
         Ticket Codes starts cleanly and admits a visitor holding a paid
         KYUUCON ticket (the organizer card only prompts for Booth codes)."""
-        from app.routers.admin import create_event, update_event_status
-        from app.routers.events import check_in_event
+        from app.events.routes.organizer import create_event, update_event_status
+        from app.events.routes.check_in import check_in_event
         from app.schemas import CheckInRequest, CreateEventRequest, UpdateEventStatusRequest
 
         organizer = self.load_user(ORGANIZER_ID)

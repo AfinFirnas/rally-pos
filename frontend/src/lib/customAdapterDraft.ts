@@ -1,6 +1,6 @@
 // Phase 12/15: the Custom REST adapter form draft <-> CustomAdapterConfig.
 // Shared by the Ticket Verification tab and the Create New Event form.
-import type { CustomAdapterConfig } from './ticketVerification';
+import type { CustomAdapterConfig } from '../features/events/ticketVerification';
 
 export interface CustomDraft {
   method: 'GET' | 'POST';

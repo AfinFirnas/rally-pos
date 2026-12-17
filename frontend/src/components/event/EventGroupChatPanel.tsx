@@ -34,7 +34,7 @@ import { useNow } from '../../lib/useNow';
 import { useViewportFillHeight } from '../../lib/useViewportFillHeight';
 import { LG_MEDIA_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
 import { ApiHttpError, apiClient } from '../../services/apiClient';
-import { isOrganizer } from '../../lib/roles';
+import { isOrganizer } from '../../features/identity/roles';
 import { ModalShell } from '../ModalShell';
 import { UserAvatar } from '../UserAvatar';
 import { useToast } from '../Toast';

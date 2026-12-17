@@ -7,7 +7,7 @@ import {
   isValidEventQrCode,
   parseIdrInput,
   validateAntiFraudAndCooldown,
-} from '../lib/ledgerEngine';
+} from '../features/sales/ledgerEngine';
 import { DEMO_SEED_DATA, EVENT_IDS, TENANT_EVENT_IDS, verifySeedIntegrity } from '../db/seed';
 import { apiClient } from './apiClient';
 

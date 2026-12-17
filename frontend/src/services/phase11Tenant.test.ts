@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EVENT_IDS } from '../db/seed';
-import { isMerchant } from '../lib/roles';
+import { isMerchant } from '../features/identity/roles';
 import { apiClient, ApiHttpError } from './apiClient';
 
 const DEMO_QRIS =

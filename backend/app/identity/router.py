@@ -1,0 +1,13 @@
+"""The /api/auth router: every identity endpoint, assembled from routes/."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter
+
+from .routes import kyuucon, kyuucon_mock, profile, session
+
+router = APIRouter(prefix="/api/auth", tags=["auth"])
+router.include_router(session.router)
+router.include_router(profile.router)
+router.include_router(kyuucon.router)
+router.include_router(kyuucon_mock.router)

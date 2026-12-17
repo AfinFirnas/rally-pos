@@ -14,11 +14,8 @@ from pydantic import (
     model_validator,
 )
 
-from .account import (
-    NEW_PASSWORD_MAX_LENGTH,
-    account_has_password,
-    normalize_display_name,
-)
+from .identity.display_names import normalize_display_name
+from .identity.passwords import NEW_PASSWORD_MAX_LENGTH, account_has_password
 from .media import normalize_image_url
 from .meetup_timers import (
     MEETUP_DURATION_MAX_MINUTES,
@@ -26,7 +23,7 @@ from .meetup_timers import (
     MeetupStatus,
     meetup_status,
 )
-from .roles import MERCHANT, ORGANIZER
+from .identity.roles import MERCHANT, ORGANIZER
 from .services.ticketing.redaction import mask_ticket_code
 
 ViewMode = Literal["buyer", "merchant"]

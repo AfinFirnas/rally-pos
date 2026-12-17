@@ -1,5 +1,5 @@
 import type { ClientDataset, EventChatMessage } from '../types/types';
-import type { EventsBootstrapResponse } from '../services/apiClient';
+import type { EventsBootstrapResponse } from '../features/events/eventContracts';
 
 type WithId = { id: string };
 type WithEventId = { event_id: string };

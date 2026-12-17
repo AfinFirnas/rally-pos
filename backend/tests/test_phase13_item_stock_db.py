@@ -62,11 +62,11 @@ class Phase13ItemStockDbTests(unittest.TestCase):
 
     def setUp(self) -> None:
         from app import live_events
-        from app.routers import pos
-        from app.void_guard import void_pin_limiter
+        from app.sales import checkout
+        from app.sales.void_pin import void_pin_limiter
 
         void_pin_limiter.reset()
-        patcher = mock.patch.object(pos, "settings", dataclasses.replace(pos.settings, pos_cooldown_seconds=0))
+        patcher = mock.patch.object(checkout, "settings", dataclasses.replace(checkout.settings, pos_cooldown_seconds=0))
         patcher.start()
         self.addCleanup(patcher.stop)
         publish_patcher = mock.patch.object(live_events.hub, "publish", side_effect=lambda *a, **k: None)
@@ -97,10 +97,10 @@ class Phase13ItemStockDbTests(unittest.TestCase):
             return conn.execute(sql, params).fetchone()
 
     def load_user(self, user_id: str) -> dict[str, Any]:
-        from app.security import _fetch_user_by_id
+        from app.identity.users_repo import find_by_id
 
         with self.request_conn() as conn:
-            user = _fetch_user_by_id(conn, user_id)
+            user = find_by_id(conn, user_id)
         assert user is not None
         return user
 
@@ -149,13 +149,13 @@ class Phase13ItemStockDbTests(unittest.TestCase):
         return PosCheckoutRequest.model_validate(body)
 
     def checkout(self, payload, *, key: str | None = None):
-        from app.routers.pos import pos_checkout
+        from app.sales.routes.pos import pos_checkout
 
         with self.request_conn() as conn:
             return pos_checkout(payload, self.load_user(MERCHANT_ID), conn, idempotency_key=key)
 
     def reverse(self, transaction_id: str):
-        from app.routers.pos import pos_reverse
+        from app.sales.routes.pos import pos_reverse
         from app.schemas import PosReverseRequest
 
         with self.request_conn() as conn:
@@ -166,7 +166,7 @@ class Phase13ItemStockDbTests(unittest.TestCase):
             )
 
     def create_item(self, **body: Any):
-        from app.routers.booths import create_menu_item
+        from app.sales.routes.brands import create_menu_item
         from app.schemas import CreateBoothItemRequest
 
         with self.request_conn() as conn:
@@ -178,7 +178,7 @@ class Phase13ItemStockDbTests(unittest.TestCase):
             ).item
 
     def update_item(self, item_id: str, body: dict[str, Any]):
-        from app.routers.booths import update_menu_item
+        from app.sales.routes.brands import update_menu_item
         from app.schemas import UpdateBoothItemRequest
 
         with self.request_conn() as conn:
@@ -196,7 +196,7 @@ class Phase13ItemStockDbTests(unittest.TestCase):
         return int(row["n"])
 
     def assert_out_of_stock(self, fn, *args, **kwargs) -> dict[str, Any]:
-        from app.item_stock import OutOfStockError
+        from app.sales.stock import OutOfStockError
 
         with self.assertRaises(OutOfStockError) as ctx:
             fn(*args, **kwargs)
@@ -354,7 +354,7 @@ class Phase13ItemStockDbTests(unittest.TestCase):
 
     # ===================================================== 4. buyer privacy
     def test_visitors_never_receive_menus_or_stock(self) -> None:
-        from app.routers.events import get_event_detail, list_events_bootstrap
+        from app.events.routes.directory import get_event_detail, list_events_bootstrap
 
         self.set_stock(ITEM_STICKERS, 7)
         visitor = self.load_user(self.new_visitor()["user_id"])
@@ -365,7 +365,7 @@ class Phase13ItemStockDbTests(unittest.TestCase):
                 self.assertEqual(get_event_detail(ACTIVE_EVENT, viewer, conn).tenant_items, [])
 
     def test_merchant_sees_only_own_menu_and_organizer_sees_all(self) -> None:
-        from app.routers.events import get_event_detail, list_events_bootstrap
+        from app.events.routes.directory import get_event_detail, list_events_bootstrap
 
         self.set_stock(ITEM_STICKERS, 7)
         merchant = self.load_user(MERCHANT_ID)
@@ -386,7 +386,7 @@ class Phase13ItemStockDbTests(unittest.TestCase):
         import asyncio
         import json
 
-        from app.item_stock import OutOfStockError
+        from app.sales.stock import OutOfStockError
         from app.main import http_exception_handler
 
         exc = OutOfStockError(tenant_item_id=ITEM_STICKERS, item_name="Holo Sticker Pack", requested_qty=3, available_qty=1)

@@ -22,7 +22,7 @@ if str(BACKEND_DIR) not in sys.path:
 
 class PkceTests(unittest.TestCase):
     def test_rfc7636_appendix_b_vector(self) -> None:
-        from app.services.kyuucon_sso import code_challenge_s256, pkce_matches
+        from app.identity.kyuucon.service import code_challenge_s256, pkce_matches
 
         verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
         challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
@@ -31,7 +31,7 @@ class PkceTests(unittest.TestCase):
         self.assertFalse(pkce_matches(verifier[:-1] + "Y", challenge))
 
     def test_generated_verifier_shape_and_challenge(self) -> None:
-        from app.services.kyuucon_sso import code_challenge_s256, generate_code_verifier
+        from app.identity.kyuucon.service import code_challenge_s256, generate_code_verifier
 
         verifier = generate_code_verifier()
         self.assertRegex(verifier, r"^[A-Za-z0-9\-._~]{43,128}$")
@@ -40,7 +40,7 @@ class PkceTests(unittest.TestCase):
         self.assertNotEqual(generate_code_verifier(), verifier)
 
     def test_plain_or_malformed_verifier_never_matches(self) -> None:
-        from app.services.kyuucon_sso import pkce_matches
+        from app.identity.kyuucon.service import pkce_matches
 
         self.assertFalse(pkce_matches("", "x" * 43))
         self.assertFalse(pkce_matches("short", "short"))
@@ -51,7 +51,7 @@ class PkceTests(unittest.TestCase):
 
 class RedirectPathTests(unittest.TestCase):
     def test_only_same_app_paths(self) -> None:
-        from app.services.kyuucon_sso import safe_redirect_path
+        from app.identity.kyuucon.service import safe_redirect_path
 
         self.assertEqual(safe_redirect_path("/claim/abc"), "/claim/abc")
         for bad in (None, "", "https://evil.example", "//evil.example", "/\\evil", "events", "/a\nb"):
@@ -60,8 +60,8 @@ class RedirectPathTests(unittest.TestCase):
 
 class TicketTests(unittest.TestCase):
     def test_onboarding_token_roundtrip_and_audience(self) -> None:
-        from app.security import decode_access_token
-        from app.services.kyuucon_sso import (
+        from app.identity.tokens import decode_access_token
+        from app.identity.kyuucon.service import (
             KyuuconIdentity,
             SsoError,
             decode_login_ticket,
@@ -86,7 +86,7 @@ class TicketTests(unittest.TestCase):
     def test_expired_or_tampered_onboarding_token_rejected(self) -> None:
         from datetime import datetime, timedelta, timezone
 
-        from app.services.kyuucon_sso import (
+        from app.identity.kyuucon.service import (
             KyuuconIdentity,
             SsoError,
             decode_onboarding_token,
@@ -103,7 +103,7 @@ class TicketTests(unittest.TestCase):
             decode_onboarding_token(f"{head}.{body}.{sig[:-2]}AA")
 
     def test_login_ticket_short_lived(self) -> None:
-        from app.services.kyuucon_sso import decode_login_ticket, issue_login_ticket
+        from app.identity.kyuucon.service import decode_login_ticket, issue_login_ticket
 
         claims = decode_login_ticket(issue_login_ticket("20000000-0000-4000-8000-000000000201"))
         self.assertLessEqual(claims["exp"] - claims["iat"], 120)
@@ -115,18 +115,20 @@ class IdTokenTests(unittest.TestCase):
     def setUp(self) -> None:
         import httpx
 
-        from app.services import kyuucon_sso as sso_mod
+        from app.identity.kyuucon import mock_provider as mock_mod
+        from app.identity.kyuucon import service as sso_mod
 
         self.sso_mod = sso_mod
         self.sso = dataclasses.replace(
             sso_mod.settings.kyuucon_sso, enabled_flag=True, mode="live", client_id="cid", client_secret="sec"
         )
         patched = dataclasses.replace(sso_mod.settings, kyuucon_sso=self.sso)
-        p = mock.patch.object(sso_mod, "settings", patched)
-        p.start()
-        self.addCleanup(p.stop)
+        for module in (sso_mod, mock_mod):
+            p = mock.patch.object(module, "settings", patched)
+            p.start()
+            self.addCleanup(p.stop)
         sso_mod.jwks_cache.clear()
-        self.provider = sso_mod.MockKyuuconProvider()
+        self.provider = mock_mod.MockKyuuconProvider()
         self.client = httpx.Client(transport=httpx.MockTransport(self.provider.handle))
         self.addCleanup(self.client.close)
 
@@ -160,7 +162,7 @@ class IdTokenTests(unittest.TestCase):
             self.sso_mod.verify_id_token(self.client, self.sso, hs, nonce="n" * 20)
 
     def test_rejects_token_signed_by_another_key(self) -> None:
-        other = self.sso_mod.MockKyuuconProvider()
+        other = type(self.provider)()
         other.kid = self.provider.kid  # same kid, different key
         import jwt
 
@@ -193,9 +195,9 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn("client_secret='s'", repr(live))
 
     def test_config_endpoint_shape(self) -> None:
-        from app.routers import auth
+        from app.identity.routes import kyuucon as kyuucon_routes
 
-        out = auth.kyuucon_config()
+        out = kyuucon_routes.kyuucon_config()
         self.assertEqual(set(out.model_dump()), {"enabled", "mode"})
 
 

@@ -13,9 +13,9 @@ if str(BACKEND_DIR) not in sys.path:
 from fastapi import HTTPException  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
-from app.roles import has_role, is_merchant, is_organizer, sort_roles  # noqa: E402
+from app.identity.roles import has_role, is_merchant, is_organizer, sort_roles  # noqa: E402
 from app.schemas import UserOut  # noqa: E402
-from app.security import require_booth, require_organizer  # noqa: E402
+from app.identity.dependencies import require_booth, require_organizer  # noqa: E402
 
 EVENT_A = "10000000-0000-4000-8000-0000000000aa"
 EVENT_B = "10000000-0000-4000-8000-0000000000bb"

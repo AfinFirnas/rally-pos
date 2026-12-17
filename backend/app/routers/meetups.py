@@ -17,7 +17,7 @@ from ..meetup_timers import (
     meetup_status,
     purge_finished_meetups,
 )
-from ..roles import is_merchant, is_organizer
+from ..identity.roles import is_merchant, is_organizer
 from ..schemas import (
     CreateMeetupRequest,
     EventChatMessageOut,
@@ -27,7 +27,7 @@ from ..schemas import (
     MeetupsListResponse,
     ToggleMeetupInterestResponse,
 )
-from ..security import require_attendee
+from ..identity.dependencies import require_attendee
 
 router = APIRouter(tags=["meetups"])
 

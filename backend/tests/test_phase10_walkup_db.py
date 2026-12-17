@@ -68,11 +68,11 @@ class Phase10WalkUpDbTests(unittest.TestCase):
 
     def setUp(self) -> None:
         from app import live_events
-        from app.routers import pos
-        from app.void_guard import void_pin_limiter
+        from app.sales import checkout
+        from app.sales.void_pin import void_pin_limiter
 
         void_pin_limiter.reset()
-        patcher = mock.patch.object(pos, "settings", dataclasses.replace(pos.settings, pos_cooldown_seconds=0))
+        patcher = mock.patch.object(checkout, "settings", dataclasses.replace(checkout.settings, pos_cooldown_seconds=0))
         patcher.start()
         self.addCleanup(patcher.stop)
         self.published: list[tuple[str, str, dict[str, Any]]] = []
@@ -113,10 +113,10 @@ class Phase10WalkUpDbTests(unittest.TestCase):
         return int(next(iter(row.values())))
 
     def load_user(self, user_id: str) -> dict[str, Any]:
-        from app.security import _fetch_user_by_id
+        from app.identity.users_repo import find_by_id
 
         with self.request_conn() as conn:
-            user = _fetch_user_by_id(conn, user_id)
+            user = find_by_id(conn, user_id)
         assert user is not None
         return user
 
@@ -162,7 +162,7 @@ class Phase10WalkUpDbTests(unittest.TestCase):
         return PosCheckoutRequest.model_validate(body)
 
     def checkout(self, payload, *, user_id: str = MERCHANT_ID, key: str | None = None):
-        from app.routers.pos import pos_checkout
+        from app.sales.routes.pos import pos_checkout
 
         with self.request_conn() as conn:
             return pos_checkout(payload, self.load_user(user_id), conn, idempotency_key=key)
@@ -171,20 +171,20 @@ class Phase10WalkUpDbTests(unittest.TestCase):
         return self.checkout(self.payload(**kwargs))
 
     def claim(self, token: str, user_id: str):
-        from app.routers.orders import claim_order
+        from app.sales.routes.orders import claim_order
         from app.schemas import ClaimOrderRequest
 
         with self.request_conn() as conn:
             return claim_order(ClaimOrderRequest(claim_token=token), self.load_user(user_id), conn)
 
     def revoke(self, order_id: str, *, user_id: str = MERCHANT_ID):
-        from app.routers.orders import revoke_claim
+        from app.sales.routes.orders import revoke_claim
 
         with self.request_conn() as conn:
             return revoke_claim(order_id, self.load_user(user_id), conn)
 
     def reverse(self, transaction_id: str, *, user_id: str = ORGANIZER_ID, pin: str | None = None):
-        from app.routers.pos import pos_reverse
+        from app.sales.routes.pos import pos_reverse
         from app.schemas import PosReverseRequest
 
         with self.request_conn() as conn:
@@ -435,9 +435,9 @@ class Phase10WalkUpDbTests(unittest.TestCase):
 
     # ============================================ 4. null-visitor safety
     def test_ledger_and_analytics_include_unclaimed_walk_ups(self) -> None:
-        from app.routers.admin import get_master_ledger
-        from app.routers.booths import get_booth_analytics
-        from app.routers.events import list_events_bootstrap
+        from app.sales.routes.ledger import get_master_ledger
+        from app.sales.routes.booths import get_booth_analytics
+        from app.events.routes.directory import list_events_bootstrap
         from app.routers.leaderboard import get_event_leaderboard
 
         sale = self.walk_up()
@@ -477,7 +477,7 @@ class Phase10WalkUpDbTests(unittest.TestCase):
 
     # ========================================================= 5. QRIS setup
     def test_booth_profile_stores_validated_qris_payload(self) -> None:
-        from app.routers.booths import update_booth_profile
+        from app.sales.routes.booths import update_booth_profile
         from app.schemas import UpdateBoothProfileRequest
 
         seeded = self.query_one("SELECT qris_payload FROM public.tenants WHERE id = %s", (KITSUNE_BRAND,))

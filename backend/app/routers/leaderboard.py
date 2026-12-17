@@ -5,9 +5,9 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg import Connection
 
-from ..account import anonymize_leaderboard_entries, is_anonymous_on_leaderboard
+from ..identity.privacy import anonymize_leaderboard_entries, is_anonymous_on_leaderboard
 from ..database import get_db
-from ..ledger import compute_leaderboard_standing
+from ..sales.rules import compute_leaderboard_standing
 from ..schemas import LeaderboardEntryOut, LeaderboardResponse
 
 router = APIRouter(prefix="/api/events", tags=["leaderboard"])

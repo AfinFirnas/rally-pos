@@ -27,8 +27,9 @@ if str(TESTS_DIR) not in sys.path:
 from fastapi import HTTPException  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
-from app.account import DISPLAY_NAME_TAKEN  # noqa: E402
-from app.routers import auth as auth_router  # noqa: E402
+from app.identity.display_names import DISPLAY_NAME_TAKEN  # noqa: E402
+from app.identity.routes import profile as profile_routes  # noqa: E402
+from app.identity.routes import session as session_routes  # noqa: E402
 from app.schemas import RegisterRequest  # noqa: E402
 from test_phase5_account_settings import FakeConn, no_db  # noqa: E402
 
@@ -45,9 +46,9 @@ def fake_request(host: str = "203.0.113.7") -> Any:
 
 @pytest.fixture(autouse=True)
 def _reset_limiter() -> Iterator[None]:
-    auth_router.display_name_check_limiter.reset()
+    profile_routes.display_name_check_limiter.reset()
     yield
-    auth_router.display_name_check_limiter.reset()
+    profile_routes.display_name_check_limiter.reset()
 
 
 # ============================================================================
@@ -65,7 +66,7 @@ def test_register_request_trims_and_enforces_2_to_32_chars() -> None:
 
 @pytest.mark.parametrize("name", ["", "a", "y" * 33, "Anonymous"])
 def test_availability_rejects_bad_format_without_touching_the_db(name: str) -> None:
-    res = auth_router.display_name_available(fake_request(), name, FakeConn(no_db))  # type: ignore[arg-type]
+    res = profile_routes.display_name_available(fake_request(), name, FakeConn(no_db))  # type: ignore[arg-type]
     assert res.available is False and res.reason
 
 
@@ -74,22 +75,22 @@ def test_availability_reports_only_available_and_reason() -> None:
         assert "LOWER(TRIM(username)) = LOWER(TRIM(%s))" in sql
         return [{"?column?": 1}]
 
-    res = auth_router.display_name_available(fake_request(), "rizkypratama", FakeConn(taken))  # type: ignore[arg-type]
+    res = profile_routes.display_name_available(fake_request(), "rizkypratama", FakeConn(taken))  # type: ignore[arg-type]
     assert res.model_dump() == {"available": False, "reason": DISPLAY_NAME_TAKEN}
 
-    free = auth_router.display_name_available(fake_request(), "Fresh Name", FakeConn(lambda s, p: []))  # type: ignore[arg-type]
+    free = profile_routes.display_name_available(fake_request(), "Fresh Name", FakeConn(lambda s, p: []))  # type: ignore[arg-type]
     assert free.model_dump() == {"available": True, "reason": None}
 
 
 def test_availability_is_rate_limited_per_client() -> None:
     conn = FakeConn(lambda s, p: [])
-    for _ in range(auth_router.DISPLAY_NAME_CHECK_MAX_REQUESTS):
-        auth_router.display_name_available(fake_request("198.51.100.1"), "Someone", conn)  # type: ignore[arg-type]
+    for _ in range(profile_routes.DISPLAY_NAME_CHECK_MAX_REQUESTS):
+        profile_routes.display_name_available(fake_request("198.51.100.1"), "Someone", conn)  # type: ignore[arg-type]
     with pytest.raises(HTTPException) as ctx:
-        auth_router.display_name_available(fake_request("198.51.100.1"), "Someone", conn)  # type: ignore[arg-type]
+        profile_routes.display_name_available(fake_request("198.51.100.1"), "Someone", conn)  # type: ignore[arg-type]
     assert ctx.value.status_code == 429
     # Another client is unaffected.
-    auth_router.display_name_available(fake_request("198.51.100.2"), "Someone", conn)  # type: ignore[arg-type]
+    profile_routes.display_name_available(fake_request("198.51.100.2"), "Someone", conn)  # type: ignore[arg-type]
 
 
 def test_register_rejects_taken_display_name_with_409() -> None:
@@ -101,7 +102,7 @@ def test_register_rejects_taken_display_name_with_409() -> None:
         return no_db(sql, params)
 
     with pytest.raises(HTTPException) as ctx:
-        auth_router.register(
+        session_routes.register(
             RegisterRequest(email="new@x.id", username="rizkypratama", password="pw1234"),
             FakeConn(handler),  # type: ignore[arg-type]
         )
@@ -143,7 +144,7 @@ class Phase14DisplayNameDbTests(unittest.TestCase):
             conn.execute((SQL_DIR / "seed.sql").read_text(encoding="utf-8"))
 
     def setUp(self) -> None:
-        auth_router.display_name_check_limiter.reset()
+        profile_routes.display_name_check_limiter.reset()
 
     @contextmanager
     def request_conn(self) -> Iterator[Any]:
@@ -162,20 +163,20 @@ class Phase14DisplayNameDbTests(unittest.TestCase):
             conn.execute(sql, params or None)
 
     def load_user(self, user_id: str) -> dict[str, Any]:
-        from app.security import _fetch_user_by_id
+        from app.identity.users_repo import find_by_id
 
         with self.request_conn() as conn:
-            user = _fetch_user_by_id(conn, user_id)
+            user = find_by_id(conn, user_id)
         assert user is not None
         return user
 
     def available(self, name: str) -> Any:
         with self.request_conn() as conn:
-            return auth_router.display_name_available(fake_request(), name, conn)
+            return profile_routes.display_name_available(fake_request(), name, conn)
 
     def register(self, email: str, username: str) -> Any:
         with self.request_conn() as conn:
-            return auth_router.register(
+            return session_routes.register(
                 RegisterRequest(email=email, username=username, password="pw1234"), conn
             )
 
@@ -199,7 +200,7 @@ class Phase14DisplayNameDbTests(unittest.TestCase):
         self.assert_409(self.register, "fresh14b@test.id", "fresh fourteen")
 
     def test_profile_rename_rejects_case_insensitive_duplicates(self) -> None:
-        from app.routers.auth import update_me
+        from app.identity.routes.profile import update_me
         from app.schemas import UpdateProfileRequest
 
         def rename(user_id: str, name: str) -> Any:

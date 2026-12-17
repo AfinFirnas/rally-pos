@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { BRAND_IDS, EVENT_IDS, USER_IDS } from '../db/seed';
 import { apiClient } from '../services/apiClient';
-import { leaderboardAvatar } from './accountSettings';
+import { leaderboardAvatar } from '../features/identity/accountSettings';
 import {
   SERVER_MAX_IMAGE_URL_LENGTH,
   centerSquareCrop,

@@ -90,10 +90,10 @@ class Phase11ReusableTenantDbTests(unittest.TestCase):
             return conn.execute(sql, params).fetchone()
 
     def load_user(self, user_id: str) -> dict[str, Any]:
-        from app.security import _fetch_user_by_id
+        from app.identity.users_repo import find_by_id
 
         with self.request_conn() as conn:
-            user = _fetch_user_by_id(conn, user_id)
+            user = find_by_id(conn, user_id)
         assert user is not None
         return user
 
@@ -119,7 +119,7 @@ class Phase11ReusableTenantDbTests(unittest.TestCase):
         return code
 
     def create_profile(self, user_id: str, **body: Any):
-        from app.routers.booths import create_tenant_profile
+        from app.sales.routes.brands import create_tenant_profile
         from app.schemas import CreateTenantProfileRequest
 
         with self.request_conn() as conn:
@@ -128,7 +128,7 @@ class Phase11ReusableTenantDbTests(unittest.TestCase):
             )
 
     def link_booth(self, user_id: str, event_id: str, code: str, booth_number: str, **extra: Any):
-        from app.routers.events import link_booth
+        from app.events.routes.check_in import link_booth
         from app.schemas import LinkBoothRequest
 
         payload = LinkBoothRequest.model_validate({"uid_code": code, "booth_number": booth_number, **extra})

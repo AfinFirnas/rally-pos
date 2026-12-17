@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, ScanLine } from 'lucide-react';
-import { CLAIM_PATH_PREFIX, NOT_A_CLAIM_QR_MESSAGE, parseClaimTokenFromScan } from '../../lib/walkUp';
+import { CLAIM_PATH_PREFIX, NOT_A_CLAIM_QR_MESSAGE, parseClaimTokenFromScan } from '../../features/sales/walkUp';
 import { ModalShell } from '../ModalShell';
 import { QrCameraScanner } from '../QrCameraScanner';
 

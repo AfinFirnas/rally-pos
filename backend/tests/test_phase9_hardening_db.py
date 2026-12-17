@@ -64,12 +64,12 @@ class Phase9HardeningDbTests(unittest.TestCase):
 
     def setUp(self) -> None:
         from app import live_events
-        from app.routers import pos
-        from app.void_guard import void_pin_limiter
+        from app.sales import checkout
+        from app.sales.void_pin import void_pin_limiter
 
         void_pin_limiter.reset()
         # No duplicate-scan cooldown, so one visitor can buy repeatedly in a test.
-        patcher = mock.patch.object(pos, "settings", dataclasses.replace(pos.settings, pos_cooldown_seconds=0))
+        patcher = mock.patch.object(checkout, "settings", dataclasses.replace(checkout.settings, pos_cooldown_seconds=0))
         patcher.start()
         self.addCleanup(patcher.stop)
         # Record broadcasts instead of hitting the process-wide hub.
@@ -106,10 +106,10 @@ class Phase9HardeningDbTests(unittest.TestCase):
             return conn.execute(sql, params).fetchone()
 
     def load_user(self, user_id: str) -> dict[str, Any]:
-        from app.security import _fetch_user_by_id
+        from app.identity.users_repo import find_by_id
 
         with self.request_conn() as conn:
-            user = _fetch_user_by_id(conn, user_id)
+            user = find_by_id(conn, user_id)
         assert user is not None
         return user
 
@@ -153,13 +153,13 @@ class Phase9HardeningDbTests(unittest.TestCase):
         return PosCheckoutRequest.model_validate(body)
 
     def checkout(self, payload, *, user_id: str = MERCHANT_ID, key: str | None = None):
-        from app.routers.pos import pos_checkout
+        from app.sales.routes.pos import pos_checkout
 
         with self.request_conn() as conn:
             return pos_checkout(payload, self.load_user(user_id), conn, idempotency_key=key)
 
     def reverse(self, transaction_id: str, pin: str | None, *, user_id: str = MERCHANT_ID):
-        from app.routers.pos import pos_reverse
+        from app.sales.routes.pos import pos_reverse
         from app.schemas import PosReverseRequest
 
         with self.request_conn() as conn:
@@ -444,12 +444,12 @@ class Phase9HardeningDbTests(unittest.TestCase):
     def test_void_pin_rate_limit_returns_429_after_five_failures(self) -> None:
         from fastapi import HTTPException
 
-        from app import void_guard
+        from app.sales import void_pin
 
         visitor = self.new_visitor()
         sale = self.checkout(self.checkout_payload(visitor["qr"]))
 
-        with mock.patch.object(void_guard.hmac, "compare_digest", wraps=void_guard.hmac.compare_digest) as spy:
+        with mock.patch.object(void_pin.hmac, "compare_digest", wraps=void_pin.hmac.compare_digest) as spy:
             for attempt in range(5):
                 with self.assertRaises(HTTPException) as ctx:
                     self.reverse(sale.transaction.id, f"00000{attempt}")
@@ -469,13 +469,13 @@ class Phase9HardeningDbTests(unittest.TestCase):
         self.assertEqual(status_row["status"], "completed")
 
         # Other users are not locked out; a correct PIN voids and broadcasts.
-        void_guard.void_pin_limiter.reset(MERCHANT_ID)
+        void_pin.void_pin_limiter.reset(MERCHANT_ID)
         voided = self.reverse(sale.transaction.id, "123456")
         self.assertEqual(voided.transaction.status, "voided")
         self.assertIn((ACTIVE_EVENT, "order.voided"), [(p[0], p[1]) for p in self.published])
 
     def test_organizer_void_without_pin_is_not_rate_limited(self) -> None:
-        from app.void_guard import void_pin_limiter
+        from app.sales.void_pin import void_pin_limiter
 
         visitor = self.new_visitor()
         sale = self.checkout(self.checkout_payload(visitor["qr"]))
@@ -527,7 +527,7 @@ class Phase9HardeningDbTests(unittest.TestCase):
 
     # ================================================== 6. ledger pagination
     def _ledger(self, **kwargs: Any):
-        from app.routers.admin import get_master_ledger
+        from app.sales.routes.ledger import get_master_ledger
 
         with self.request_conn() as conn:
             return get_master_ledger(self.load_user(ORGANIZER_ID), conn, **kwargs)
@@ -591,7 +591,7 @@ class Phase9HardeningDbTests(unittest.TestCase):
         self.assertEqual(ctx.exception.status_code, 400)
 
     def test_scoped_bootstrap_only_returns_one_event(self) -> None:
-        from app.routers.events import list_events_bootstrap
+        from app.events.routes.directory import list_events_bootstrap
 
         with self.request_conn() as conn:
             res = list_events_bootstrap(self.load_user(ORGANIZER_ID), conn, event_id=ACTIVE_EVENT)
@@ -615,7 +615,7 @@ class Phase9HardeningDbTests(unittest.TestCase):
     def test_view_mode_switch_without_booth_uses_tenant_copy(self) -> None:
         from fastapi import HTTPException
 
-        from app.routers.auth import switch_view_mode
+        from app.identity.routes.profile import switch_view_mode
         from app.schemas import SwitchViewModeRequest
 
         visitor = self.new_visitor()

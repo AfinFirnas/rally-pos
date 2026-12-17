@@ -116,15 +116,15 @@ class EventScheduleDbTests(unittest.TestCase):
         return row
 
     def organizer(self) -> dict[str, Any]:
-        from app.security import _fetch_user_by_id
+        from app.identity.users_repo import find_by_id
 
         with self.request_conn() as conn:
-            user = _fetch_user_by_id(conn, ORGANIZER_ID)
+            user = find_by_id(conn, ORGANIZER_ID)
         assert user is not None
         return user
 
     def create(self, **body: Any):
-        from app.routers.admin import create_event
+        from app.events.routes.organizer import create_event
         from app.schemas import CreateEventRequest
 
         payload = CreateEventRequest.model_validate(
@@ -134,7 +134,7 @@ class EventScheduleDbTests(unittest.TestCase):
             return create_event(payload, self.organizer(), conn).event
 
     def update(self, event_id: str, **body: Any):
-        from app.routers.admin import update_event
+        from app.events.routes.organizer import update_event
         from app.schemas import UpdateEventRequest
 
         with self.request_conn() as conn:

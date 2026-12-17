@@ -14,8 +14,8 @@ import type {
   UserRoleAssignment,
   UserTypeCode,
 } from '../types/types';
-import { CUSTOM_AMOUNT_ITEM_NAME, withTotalBuyers } from '../lib/ledgerEngine';
-import { buildSystemUserTypes } from '../lib/roles';
+import { CUSTOM_AMOUNT_ITEM_NAME, withTotalBuyers } from '../features/sales/ledgerEngine';
+import { buildSystemUserTypes } from '../features/identity/roles';
 
 // ============================================================================
 // DETERMINISTIC UUIDs (RFC-4122 UUIDv4 formatted for PostgreSQL UUID columns)

@@ -13,7 +13,7 @@ import {
   readOnboardingClaims,
   resolveDemoKyuuconAccount,
   suggestDisplayName,
-} from '../lib/kyuuconSso';
+} from '../features/identity/kyuuconSso';
 import {
   buildCreateEventTicketingInput,
   chooseCreateEventProvider,
@@ -22,7 +22,7 @@ import {
   TICKETING_BADGE_LABELS,
   type CreateEventTicketingDraft,
 } from '../lib/createEventTicketing';
-import { KYUUCON_DEFAULT_ENDPOINT, loadDemoTicketingStore } from '../lib/ticketVerification';
+import { KYUUCON_DEFAULT_ENDPOINT, loadDemoTicketingStore } from '../features/events/ticketVerification';
 import type { UserRecord } from '../types/types';
 import { ApiHttpError, apiClient, loadLocalDataset } from './apiClient';
 

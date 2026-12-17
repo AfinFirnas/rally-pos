@@ -24,17 +24,17 @@ import {
 } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import { InstallAppButton, InstallPwaBanner } from './components/InstallPwaBanner';
-import { AccountMenu } from './components/AccountMenu';
-import { AuthPage } from './pages/AuthPage';
-import { KyuuconCompletePage } from './pages/KyuuconCompletePage';
+import { AccountMenu } from './features/identity/components/AccountMenu';
+import { AuthPage } from './features/identity/pages/AuthPage';
+import { KyuuconCompletePage } from './features/identity/pages/KyuuconCompletePage';
 import { GlobalProfilePage } from './pages/GlobalProfilePage';
-import { EventsDirectoryPage } from './pages/EventsDirectoryPage';
-import { EventHubPage } from './pages/EventHubPage';
-import { AdminCommandPage } from './pages/AdminCommandPage';
-import { ClaimReceiptPage } from './pages/ClaimReceiptPage';
-import { authPathFor } from './lib/walkUp';
-import { formatIdr } from './lib/ledgerEngine';
-import { isMerchant, isOrganizer } from './lib/roles';
+import { EventsDirectoryPage } from './features/events/pages/EventsDirectoryPage';
+import { EventHubPage } from './features/events/pages/EventHubPage';
+import { AdminCommandPage } from './features/events/pages/AdminCommandPage';
+import { ClaimReceiptPage } from './features/sales/pages/ClaimReceiptPage';
+import { authPathFor } from './features/sales/walkUp';
+import { formatIdr } from './features/sales/ledgerEngine';
+import { isMerchant, isOrganizer } from './features/identity/roles';
 
 // ============================================================================
 // OFFLINE SYNC STATUS INDICATOR

@@ -26,8 +26,8 @@ from fastapi import HTTPException  # noqa: E402
 from psycopg import errors as pg_errors  # noqa: E402
 from pydantic import ValidationError  # noqa: E402
 
-from app.account import ANONYMOUS_HANDLE, anonymize_leaderboard_entries  # noqa: E402
-from app.ledger import compute_leaderboard_standing  # noqa: E402
+from app.identity.privacy import ANONYMOUS_HANDLE, anonymize_leaderboard_entries  # noqa: E402
+from app.sales.rules import compute_leaderboard_standing  # noqa: E402
 from app.media import MAX_IMAGE_URL_LENGTH, normalize_image_url  # noqa: E402
 from app.meetup_timers import (  # noqa: E402
     can_close_meetup,
@@ -35,8 +35,8 @@ from app.meetup_timers import (  # noqa: E402
     is_meetup_active,
     meetup_status,
 )
-from app.routers.auth import update_me  # noqa: E402
-from app.routers.booths import create_menu_item, update_menu_item  # noqa: E402
+from app.identity.routes.profile import update_me  # noqa: E402
+from app.sales.routes.brands import create_menu_item, update_menu_item  # noqa: E402
 from app.routers.meetups import (  # noqa: E402
     close_meetup,
     create_meetup_message,

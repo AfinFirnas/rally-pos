@@ -7,7 +7,7 @@ import {
   DISPLAY_NAME_TAKEN,
   displayNameKey,
   localDisplayNameAvailability,
-} from '../lib/accountSettings';
+} from '../features/identity/accountSettings';
 import { subscribeLiveEvents } from '../lib/liveEventBus';
 import { refreshPlanFor, isLiveEventType } from '../lib/liveEvents';
 import {
@@ -19,7 +19,7 @@ import {
   renderPresetStamp,
   resolveStampImage,
 } from '../lib/stampBadge';
-import { blocksSubmit, displayNameCheckMessage } from '../lib/useDisplayNameAvailability';
+import { blocksSubmit, displayNameCheckMessage } from '../features/identity/useDisplayNameAvailability';
 import type { LiveEvent } from '../lib/liveEvents';
 import {
   ApiHttpError,

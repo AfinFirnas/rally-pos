@@ -107,15 +107,15 @@ class Phase15EventTicketingDbTests(unittest.TestCase):
             return conn.execute(sql, params).fetchone()
 
     def organizer(self) -> dict[str, Any]:
-        from app.security import _fetch_user_by_id
+        from app.identity.users_repo import find_by_id
 
         with self.request_conn() as conn:
-            user = _fetch_user_by_id(conn, ORGANIZER_ID)
+            user = find_by_id(conn, ORGANIZER_ID)
         assert user is not None
         return user
 
     def create(self, ticketing: dict[str, Any] | None, name: str | None = None):
-        from app.routers.admin import create_event
+        from app.events.routes.organizer import create_event
         from app.schemas import CreateEventRequest
 
         payload = CreateEventRequest.model_validate(
@@ -130,7 +130,7 @@ class Phase15EventTicketingDbTests(unittest.TestCase):
             return create_event(payload, self.organizer(), conn).event
 
     def config_view(self, event_id: str):
-        from app.routers.ticketing import get_ticketing_config
+        from app.events.routes.ticketing import get_ticketing_config
 
         with self.request_conn() as conn:
             return get_ticketing_config(event_id, self.organizer(), conn)
@@ -147,7 +147,7 @@ class Phase15EventTicketingDbTests(unittest.TestCase):
         return str(ctx.exception.detail)
 
     def bootstrap_event(self, event_id: str):
-        from app.routers.events import list_events_bootstrap
+        from app.events.routes.directory import list_events_bootstrap
 
         with self.request_conn() as conn:
             res = list_events_bootstrap(viewer=self.organizer(), conn=conn, event_id=None)
@@ -247,7 +247,7 @@ class Phase15EventTicketingDbTests(unittest.TestCase):
     def test_db_failure_while_saving_config_rolls_back_event(self) -> None:
         from fastapi import HTTPException
 
-        from app.routers import admin
+        from app.events.routes import organizer as admin
 
         name = f"P15 Atomic {uuid.uuid4().hex[:6]}"
         with mock.patch.object(
@@ -272,7 +272,7 @@ class Phase15EventTicketingDbTests(unittest.TestCase):
             )
 
     def test_presave_test_connection_without_event(self) -> None:
-        from app.routers.ticketing import test_presave_ticketing_config
+        from app.events.routes.ticketing import test_presave_ticketing_config
         from app.schemas import TicketingPresaveTestRequest
 
         before = self.query_one("SELECT COUNT(*) AS n FROM public.ticket_verification_logs")["n"]

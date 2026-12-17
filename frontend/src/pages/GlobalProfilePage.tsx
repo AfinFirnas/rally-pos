@@ -20,11 +20,11 @@ import {
   Zap,
 } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { BecomeMerchantModal } from '../components/BecomeMerchantModal';
-import { ProfileAvatarHero } from '../components/ProfileAvatarEditor';
-import { formatIdr } from '../lib/ledgerEngine';
+import { BecomeMerchantModal } from '../features/sales/components/BecomeMerchantModal';
+import { ProfileAvatarHero } from '../features/identity/components/ProfileAvatarEditor';
+import { formatIdr } from '../features/sales/ledgerEngine';
 import { buildEventBooths } from '../lib/booths';
-import { isMerchant, isOrganizer } from '../lib/roles';
+import { isMerchant, isOrganizer } from '../features/identity/roles';
 import type { EventBooth } from '../types/types';
 import { resolveStampImage } from '../lib/stampBadge';
 

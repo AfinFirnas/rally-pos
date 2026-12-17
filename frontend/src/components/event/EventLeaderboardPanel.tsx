@@ -14,9 +14,9 @@ import {
   isAnonymousHandle,
   leaderboardAvatar,
   leaderboardHandle,
-} from '../../lib/accountSettings';
+} from '../../features/identity/accountSettings';
 import { UserAvatar } from '../UserAvatar';
-import { computeLeaderboardStanding, formatIdr } from '../../lib/ledgerEngine';
+import { computeLeaderboardStanding, formatIdr } from '../../features/sales/ledgerEngine';
 import { apiClient } from '../../services/apiClient';
 import type { ClientDataset, Event, LeaderboardEntry } from '../../types/types';
 

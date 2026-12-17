@@ -88,15 +88,15 @@ class Phase6MediaMeetupsDbTests(unittest.TestCase):
             return conn.execute(sql, params).fetchone()
 
     def load_user(self, user_id: str) -> dict[str, Any]:
-        from app.security import _fetch_user_by_id
+        from app.identity.users_repo import find_by_id
 
         with self.request_conn() as conn:
-            user = _fetch_user_by_id(conn, user_id)
+            user = find_by_id(conn, user_id)
         assert user is not None
         return user
 
     def patch_me(self, user_id: str, **fields: Any):
-        from app.routers.auth import update_me
+        from app.identity.routes.profile import update_me
         from app.schemas import UpdateProfileRequest
 
         with self.request_conn() as conn:
@@ -170,7 +170,7 @@ class Phase6MediaMeetupsDbTests(unittest.TestCase):
 
     # -------------------------------------------------------------- item image
     def test_catalog_item_image_create_replace_keep_remove(self) -> None:
-        from app.routers.booths import create_menu_item, update_menu_item
+        from app.sales.routes.brands import create_menu_item, update_menu_item
         from app.schemas import CreateBoothItemRequest, UpdateBoothItemRequest
 
         merchant = self.load_user(MERCHANT_ID)
@@ -347,7 +347,7 @@ class Phase6MediaMeetupsDbTests(unittest.TestCase):
             self.run_sql(MIGRATION_003.read_text(encoding="utf-8"))
 
     def test_migration_004_is_idempotent_and_upgrades_a_pre_phase6_db(self) -> None:
-        from app.routers.booths import create_menu_item
+        from app.sales.routes.brands import create_menu_item
         from app.schemas import CreateBoothItemRequest
 
         # Simulate a Phase 5 database (migration 003 applied, 004 not yet).

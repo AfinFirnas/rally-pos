@@ -6,14 +6,14 @@ import React, {
   useMemo,
   useState,
 } from 'react';
-import { normalizeDisplayName } from '../lib/accountSettings';
+import { normalizeDisplayName } from '../features/identity/accountSettings';
 import { buildEventBooths, findUserBooth, upsertById } from '../lib/booths';
-import { isMerchant } from '../lib/roles';
-import { offlineQueue, type SyncOutcome } from '../lib/offlineQueue';
+import { isMerchant } from '../features/identity/roles';
+import { offlineQueue, type SyncOutcome } from '../features/sales/offlineQueue';
 import { mergeEventMeetups, mergeEventScope } from '../lib/eventScope';
-import { mergeStockItems } from '../lib/itemStock';
-import type { DemoKyuuconAccount } from '../lib/kyuuconSso';
-import type { TicketingConfigInput } from '../lib/ticketVerification';
+import { mergeStockItems } from '../features/sales/itemStock';
+import type { DemoKyuuconAccount } from '../features/identity/kyuuconSso';
+import type { TicketingConfigInput } from '../features/events/ticketVerification';
 import {
   API_BASE_URL,
   ApiHttpError,
@@ -24,9 +24,16 @@ import {
   loadClientDataset,
   saveClientDataset,
   setLocalSessionUserId,
+} from '../services/apiClient';
+import { posApi } from '../features/sales/posApi';
+import { tenantApi } from '../features/sales/tenantApi';
+import { eventsApi } from '../features/events/eventsApi';
+import { organizerApi } from '../features/events/organizerApi';
+import {
+  identityApi,
   type DemoPresetRole,
   type UpdateProfileRequest,
-} from '../services/apiClient';
+} from '../features/identity/identityApi';
 import type {
   ClientDataset,
   Event,
@@ -42,7 +49,7 @@ import type {
   ViewMode,
 } from '../types/types';
 
-export type { DemoPresetRole } from '../services/apiClient';
+export type { DemoPresetRole } from '../features/identity/identityApi';
 
 // ============================================================================
 // LOCAL SESSION STORAGE KEYS
@@ -251,7 +258,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Hydrate events & participant state via REST API client (with automatic local fallback)
   const refreshDataset = useCallback(async () => {
-    const res = await apiClient.getEvents();
+    const res = await eventsApi.getEvents();
     setIsFallbackMode(apiClient.isFallbackActive());
     setDataset((prev) => {
       const mergedUsers =
@@ -272,7 +279,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const refreshEventScope = useCallback(async (eventId: string) => {
-    const res = await apiClient.getEventScope(eventId);
+    const res = await eventsApi.getEventScope(eventId);
     if (apiClient.isFallbackActive()) return; // Demo Mode already holds the local truth
     setDataset((prev) => mergeEventScope(prev, eventId, res));
   }, []);
@@ -289,7 +296,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const initApp = async () => {
       try {
-        const sessionRes = await apiClient.getSession();
+        const sessionRes = await identityApi.getSession();
         if (mounted && sessionRes.user) {
           const user = sessionRes.user;
           setCurrentUserId(user.id);
@@ -329,7 +336,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const syncTransactionHandler = useCallback(
     async (queued: OfflineQueuedTransaction): Promise<SyncOutcome> => {
       try {
-        const res = await apiClient.processPosCheckout(
+        const res = await posApi.processPosCheckout(
           {
             client_tx_id: queued.clientTxId,
             event_id: queued.eventId,
@@ -452,7 +459,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error('Password must be at least 6 characters.');
       }
 
-      const { user } = await apiClient.register({
+      const { user } = await identityApi.register({
         email: normalizedEmail,
         username: cleanUsername,
         password,
@@ -485,7 +492,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error('Please enter your password.');
       }
 
-      const { user } = await apiClient.login({
+      const { user } = await identityApi.login({
         email: normalizedEmail,
         password,
       });
@@ -522,7 +529,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const loginWithDemoAccount = useCallback(
     async (preset: DemoPresetRole = 'fresh_buyer'): Promise<User> => {
-      const { user } = await apiClient.loginDemo(preset);
+      const { user } = await identityApi.loginDemo(preset);
       setIsFallbackMode(apiClient.isFallbackActive());
 
       setDataset((prev) => {
@@ -563,12 +570,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const beginKyuuconSignIn = useCallback((redirectPath: string): void => {
-    window.location.assign(apiClient.kyuuconStartUrl(redirectPath));
+    window.location.assign(identityApi.kyuuconStartUrl(redirectPath));
   }, []);
 
   const completeKyuuconLoginTicket = useCallback(
     async (loginTicket: string): Promise<User> => {
-      const { user } = await apiClient.redeemKyuuconLoginTicket(loginTicket);
+      const { user } = await identityApi.redeemKyuuconLoginTicket(loginTicket);
       return adoptSignedInUser(user);
     },
     [adoptSignedInUser]
@@ -576,7 +583,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const finishKyuuconOnboarding = useCallback(
     async (onboardingToken: string, displayName: string): Promise<User> => {
-      const { user } = await apiClient.completeKyuuconSignIn(onboardingToken, displayName);
+      const { user } = await identityApi.completeKyuuconSignIn(onboardingToken, displayName);
       return adoptSignedInUser(user);
     },
     [adoptSignedInUser]
@@ -584,7 +591,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const demoKyuuconSignIn = useCallback(
     async (account: DemoKyuuconAccount) => {
-      const outcome = apiClient.demoKyuuconSignIn(account);
+      const outcome = identityApi.demoKyuuconSignIn(account);
       if (outcome.kind === 'onboarding') return outcome;
       const user = await adoptSignedInUser(outcome.auth.user);
       return { kind: 'session' as const, user, linked: outcome.linked };
@@ -593,7 +600,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const logout = useCallback(async (): Promise<void> => {
-    await apiClient.logout();
+    await identityApi.logout();
     persistSessionUser(null);
     setActiveEventId(null);
   }, [persistSessionUser, setActiveEventId]);
@@ -609,7 +616,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error('Complete "Register as Tenant" onboarding first.');
       }
 
-      const { user: updatedUser } = await apiClient.switchViewMode(
+      const { user: updatedUser } = await identityApi.switchViewMode(
         mode,
         currentUser.id
       );
@@ -630,7 +637,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!currentUser) {
         throw new Error('Please sign in first.');
       }
-      const { user: updatedUser } = await apiClient.updateProfile(payload, currentUser.id);
+      const { user: updatedUser } = await identityApi.updateProfile(payload, currentUser.id);
       setIsFallbackMode(apiClient.isFallbackActive());
       // currentUser is derived from dataset.users, so the navbar, profile and
       // every open screen pick up the change immediately.
@@ -648,7 +655,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (!currentUser) {
         throw new Error('Please sign in first.');
       }
-      await apiClient.changePassword({
+      await identityApi.changePassword({
         current_password: currentPassword,
         new_password: newPassword,
       });
@@ -659,7 +666,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const createEvent = useCallback(
     async (payload: CreateEventPayload): Promise<Event> => {
-      const { event } = await apiClient.createEvent(payload, currentUser?.id);
+      const { event } = await organizerApi.createEvent(payload, currentUser?.id);
       setIsFallbackMode(apiClient.isFallbackActive());
       updateDataset((prev) => ({
         ...prev,
@@ -672,7 +679,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateEventMeetupLocations = useCallback(
     async (eventId: string, locations: string[]): Promise<Event> => {
-      const { event } = await apiClient.updateEventMeetupLocations(eventId, locations);
+      const { event } = await organizerApi.updateEventMeetupLocations(eventId, locations);
       setIsFallbackMode(apiClient.isFallbackActive());
       updateDataset((prev) => ({
         ...prev,
@@ -705,7 +712,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error('Please enter your Event Ticket Code.');
       }
 
-      const res = await apiClient.checkInEvent(
+      const res = await eventsApi.checkInEvent(
         eventId,
         {
           uid_code: normalizedCode,
@@ -755,7 +762,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error('Brand / Booth name must be at least 2 characters.');
       }
 
-      const res = await apiClient.createTenantProfile(
+      const res = await tenantApi.createTenantProfile(
         {
           brand_name: cleanBrand,
           description: bio?.trim() || undefined,
@@ -804,7 +811,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error('Please enter your Booth No.');
       }
 
-      const res = await apiClient.linkBooth(
+      const res = await eventsApi.linkBooth(
         eventId,
         {
           uid_code: normalizedCode,
