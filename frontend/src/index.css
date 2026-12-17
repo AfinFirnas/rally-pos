@@ -643,3 +643,133 @@
 .kyuucon-btn:not(:disabled):hover {
   background-color: #2a1d52 !important;
 }
+
+/* ==========================================================================
+ * Phase 16: public landing homepage. Every color comes from the Sky Hours
+ * tokens (--tm-*, --scale-*), so all four skies restyle it live.
+ * ======================================================================== */
+
+/* Anchored sections clear the sticky landing navbar. */
+.landing-section {
+  scroll-margin-top: 72px;
+}
+
+/* "Every Stamp Collected." — warm festival gradient on dark skies. */
+.landing-accent-text {
+  color: rgb(var(--scale-flame-400));
+  background-image: linear-gradient(90deg, rgb(var(--scale-flame-400)), rgb(var(--scale-danger-400)));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+/* Morning Haze: crisp dark ink (gradient text washes out on daylight). */
+[data-theme='morning'] .landing-accent-text {
+  background-image: none;
+  color: rgb(var(--tm-ink));
+  -webkit-text-fill-color: currentColor;
+}
+
+/*
+ * Primary landing CTA. flame-700 / danger-700 stay deep in every sky (the
+ * Morning Haze flip keeps 700), so white text clears WCAG AA (>= 4.5:1).
+ */
+.landing-cta {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  border-radius: 0.75rem;
+  font-weight: 600;
+  color: #fff;
+  background-image: linear-gradient(135deg, rgb(var(--scale-flame-700)), rgb(var(--scale-danger-700)));
+  box-shadow: 0 8px 24px -8px rgb(var(--scale-flame-700) / 0.6);
+  transition: transform 200ms var(--motion-ease), box-shadow 200ms var(--motion-ease);
+}
+.landing-cta:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 12px 28px -8px rgb(var(--scale-flame-700) / 0.75);
+}
+
+/* Eyebrow / status pills. Scales flip on Morning Haze for dark text. */
+.landing-eyebrow {
+  border: 1px solid rgb(var(--scale-flame-400) / 0.45);
+  background-color: rgb(var(--scale-flame-500) / 0.12);
+  color: rgb(var(--scale-flame-200));
+}
+[data-theme='morning'] .landing-eyebrow {
+  background-color: rgb(255 255 255 / 0.85);
+  border-color: rgb(var(--scale-flame-400) / 0.5);
+  color: rgb(var(--scale-flame-200));
+}
+
+/* Ambient sky glow behind the hero. */
+.landing-glow {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background-image:
+    radial-gradient(38% 48% at 76% 40%, rgb(var(--tm-brand) / 0.32), transparent 70%),
+    radial-gradient(26% 34% at 12% 18%, rgb(var(--scale-flame-500) / 0.12), transparent 70%);
+}
+[data-theme='morning'] .landing-glow {
+  background-image:
+    radial-gradient(38% 48% at 76% 40%, rgb(var(--tm-brand) / 0.16), transparent 70%),
+    radial-gradient(26% 34% at 12% 18%, rgb(255 255 255 / 0.7), transparent 70%);
+}
+
+/* Faint star field on the dark skies only. */
+.landing-stars {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  opacity: 0.55;
+  background-image:
+    radial-gradient(1px 1px at 12% 22%, rgb(var(--tm-ink) / 0.8), transparent 60%),
+    radial-gradient(1px 1px at 28% 68%, rgb(var(--tm-ink) / 0.6), transparent 60%),
+    radial-gradient(1.5px 1.5px at 46% 14%, rgb(var(--tm-ink) / 0.7), transparent 60%),
+    radial-gradient(1px 1px at 63% 82%, rgb(var(--tm-ink) / 0.5), transparent 60%),
+    radial-gradient(1.5px 1.5px at 84% 26%, rgb(var(--tm-ink) / 0.7), transparent 60%),
+    radial-gradient(1px 1px at 92% 64%, rgb(var(--tm-ink) / 0.6), transparent 60%),
+    radial-gradient(1px 1px at 6% 86%, rgb(var(--tm-ink) / 0.5), transparent 60%);
+}
+[data-theme='morning'] .landing-stars {
+  display: none;
+}
+
+/* Showcase phone: device shadow + a glow tinted by the sky's brand color. */
+.landing-phone {
+  box-shadow:
+    0 40px 80px -24px rgb(var(--tm-scrim) / 0.7),
+    0 0 90px -10px rgb(var(--tm-brand) / 0.45);
+}
+[data-theme='morning'] .landing-phone {
+  box-shadow:
+    0 40px 70px -28px rgb(var(--tm-scrim) / 0.45),
+    0 0 80px -10px rgb(var(--tm-brand) / 0.25);
+}
+
+/* Gentle ambient float for the stamp / checkmark badges. */
+@keyframes landing-float {
+  0%,
+  100% {
+    transform: translateY(0) rotate(var(--float-rotate, 0deg));
+  }
+  50% {
+    transform: translateY(-10px) rotate(var(--float-rotate, 0deg));
+  }
+}
+.landing-float {
+  transform: rotate(var(--float-rotate, 0deg));
+  animation: landing-float 6.5s ease-in-out infinite;
+  animation-delay: var(--float-delay, 0s);
+}
+@media (prefers-reduced-motion: reduce) {
+  .landing-float {
+    animation: none;
+  }
+  .landing-cta,
+  .landing-cta:hover {
+    transition: none;
+    transform: none;
+  }
+}

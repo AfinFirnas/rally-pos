@@ -1,0 +1,67 @@
+import React from 'react';
+import { AlertTriangle, RefreshCw, WifiOff } from 'lucide-react';
+import { useApp } from '../context/AppContext';
+
+// ============================================================================
+// OFFLINE SYNC STATUS INDICATOR (app navbar + Phase 16 landing navbar)
+// ============================================================================
+
+interface OfflineSyncBadgeProps {
+  /** Landing navbar: show the idle / syncing states as a bordered pill. */
+  pill?: boolean;
+}
+
+export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false }) => {
+  const { offlineStatus, triggerManualSync } = useApp();
+  const quiet = pill
+    ? 'inline-flex min-h-[28px] items-center gap-1.5 rounded-full border border-line bg-surface/70 px-2 text-xs font-medium text-ink-muted whitespace-nowrap shrink-0 sm:px-2.5'
+    : 'inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted whitespace-nowrap shrink-0';
+
+  if (offlineStatus.badgeState === 'syncing') {
+    return (
+      <span className={quiet}>
+        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+        <span className="hidden sm:inline">Syncing</span>
+      </span>
+    );
+  }
+
+  if (offlineStatus.badgeState === 'error') {
+    return (
+      <button
+        type="button"
+        onClick={() => void triggerManualSync()}
+        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-danger/20 whitespace-nowrap shrink-0"
+        title="Tap to retry offline sync"
+      >
+        <AlertTriangle className="h-3.5 w-3.5 text-danger" />
+        <span className="tabular-nums">{offlineStatus.failedCount} Sync Error</span>
+      </button>
+    );
+  }
+
+  if (offlineStatus.badgeState === 'offline_queued') {
+    return (
+      <button
+        type="button"
+        onClick={() => void triggerManualSync()}
+        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-line-strong bg-raised px-2.5 py-1 text-xs font-medium text-ink transition hover:border-ink-dim whitespace-nowrap shrink-0"
+        title="Saved offline and waiting to sync"
+      >
+        <WifiOff className="h-3.5 w-3.5 text-ink-muted" />
+        <span className="tabular-nums">Offline · {offlineStatus.pendingCount} queued</span>
+      </button>
+    );
+  }
+
+  return (
+    <span className={quiet} title="All sales are synced">
+      <span className="relative flex h-2 w-2" aria-hidden="true">
+        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-money/50 [animation-duration:2.5s] motion-reduce:animate-none" />
+        <span className="relative inline-flex h-2 w-2 rounded-full bg-money" />
+      </span>
+      <span className="hidden sm:inline">Synced</span>
+      <span className="sr-only sm:hidden">Synced</span>
+    </span>
+  );
+};

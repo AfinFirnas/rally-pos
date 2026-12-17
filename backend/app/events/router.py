@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from .routes import bounties, check_in, directory, organizer, ticketing
+from .routes import bounties, check_in, directory, organizer, public, ticketing
 
 router = APIRouter()
+# Before directory: its /api/events/{event_id} would otherwise capture "public".
+router.include_router(public.router)
 router.include_router(directory.router)
 router.include_router(check_in.router)
 router.include_router(organizer.router)

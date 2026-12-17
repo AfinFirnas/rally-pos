@@ -11,19 +11,12 @@ import {
   useParams,
 } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
-import {
-  AlertTriangle,
-  ArrowRight,
-  Calendar,
-  QrCode,
-  RefreshCw,
-  Shield,
-  ShoppingBag,
-  Store,
-  WifiOff,
-} from 'lucide-react';
+import { ArrowRight, Calendar, QrCode, Shield, ShoppingBag, Store } from 'lucide-react';
 import { AppProvider, useApp } from './context/AppContext';
 import { InstallAppButton, InstallPwaBanner } from './components/InstallPwaBanner';
+import { OfflineSyncBadge } from './components/OfflineSyncBadge';
+import { LandingPage } from './features/landing/pages/LandingPage';
+import { LANDING_PATH } from './features/landing/landingRoutes';
 import { AccountMenu } from './features/identity/components/AccountMenu';
 import { AuthPage } from './features/identity/pages/AuthPage';
 import { KyuuconCompletePage } from './features/identity/pages/KyuuconCompletePage';
@@ -35,64 +28,6 @@ import { ClaimReceiptPage } from './features/sales/pages/ClaimReceiptPage';
 import { authPathFor } from './features/sales/walkUp';
 import { formatIdr } from './features/sales/ledgerEngine';
 import { isMerchant, isOrganizer } from './features/identity/roles';
-
-// ============================================================================
-// OFFLINE SYNC STATUS INDICATOR
-// ============================================================================
-
-const OfflineSyncBadge: React.FC = () => {
-  const { offlineStatus, triggerManualSync } = useApp();
-
-  if (offlineStatus.badgeState === 'syncing') {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted whitespace-nowrap shrink-0">
-        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
-        <span className="hidden sm:inline">Syncing</span>
-      </span>
-    );
-  }
-
-  if (offlineStatus.badgeState === 'error') {
-    return (
-      <button
-        type="button"
-        onClick={() => void triggerManualSync()}
-        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-danger/40 bg-danger/10 px-2.5 py-1 text-xs font-medium text-ink transition hover:bg-danger/20 whitespace-nowrap shrink-0"
-        title="Tap to retry offline sync"
-      >
-        <AlertTriangle className="h-3.5 w-3.5 text-danger" />
-        <span className="tabular-nums">{offlineStatus.failedCount} Sync Error</span>
-      </button>
-    );
-  }
-
-  if (offlineStatus.badgeState === 'offline_queued') {
-    return (
-      <button
-        type="button"
-        onClick={() => void triggerManualSync()}
-        className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-line-strong bg-raised px-2.5 py-1 text-xs font-medium text-ink transition hover:border-ink-dim whitespace-nowrap shrink-0"
-        title="Saved offline and waiting to sync"
-      >
-        <WifiOff className="h-3.5 w-3.5 text-ink-muted" />
-        <span className="tabular-nums">Offline · {offlineStatus.pendingCount} queued</span>
-      </button>
-    );
-  }
-
-  return (
-    <span
-      className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted whitespace-nowrap shrink-0"
-      title="All sales are synced"
-    >
-      <span className="relative flex h-2 w-2" aria-hidden="true">
-        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-money/50 [animation-duration:2.5s]" />
-        <span className="relative inline-flex h-2 w-2 rounded-full bg-money" />
-      </span>
-      <span className="hidden sm:inline">Synced</span>
-    </span>
-  );
-};
 
 // ============================================================================
 // PERSISTENT TOP NAVIGATION BAR & APP SHELL
@@ -110,6 +45,8 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const navigate = useNavigate();
 
   const isOnAuthPage = location.pathname.startsWith('/auth');
+  // Phase 16: the public landing homepage brings its own navbar and footer.
+  const isOnLanding = location.pathname === LANDING_PATH;
   // The Organizer console is neither the Visitor nor the Tenant view: neither
   // pill is pressed there and an Organizer segment shows where you are.
   const isOnAdmin = location.pathname.startsWith('/admin');
@@ -150,6 +87,15 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         : 'text-ink-muted hover:text-ink'
     }`;
 
+  if (isOnLanding) {
+    return (
+      <div className="min-h-screen text-ink flex flex-col">
+        <InstallPwaBanner />
+        {children}
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen text-ink flex flex-col">
       <InstallPwaBanner />
@@ -159,7 +105,7 @@ const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
         <div className="mx-auto flex h-[52px] max-w-7xl items-center justify-between gap-3 px-4">
           <div className="flex items-center gap-4 min-w-0">
             <Link
-              to={currentUser ? '/events' : '/auth'}
+              to={currentUser ? '/events' : LANDING_PATH}
               className="flex items-center gap-2 text-ink whitespace-nowrap shrink-0"
             >
               <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-brand">
@@ -392,7 +338,7 @@ const RootRedirect: React.FC = () => {
       </div>
     );
   }
-  return <Navigate to={currentUser ? '/events' : '/auth'} replace />;
+  return <Navigate to={currentUser ? '/events' : LANDING_PATH} replace />;
 };
 
 export const App: React.FC = () => {
@@ -401,7 +347,7 @@ export const App: React.FC = () => {
       <BrowserRouter>
         <AppShell>
           <Routes>
-            <Route path="/" element={<RootRedirect />} />
+            <Route path={LANDING_PATH} element={<LandingPage />} />
             <Route path="/auth" element={<AuthPage />} />
             <Route path="/auth/kyuucon/complete" element={<KyuuconCompletePage />} />
             <Route

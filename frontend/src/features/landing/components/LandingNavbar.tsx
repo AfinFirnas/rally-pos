@@ -1,0 +1,115 @@
+import React, { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, Menu, QrCode, X } from 'lucide-react';
+import { useApp } from '../../../context/AppContext';
+import { OfflineSyncBadge } from '../../../components/OfflineSyncBadge';
+import { LANDING_SECTIONS, landingNavCta, type LandingSectionId } from '../landingRoutes';
+import { ThemePicker } from './ThemePicker';
+
+/** Smooth-scroll to an in-page section (instant when reduced motion is requested). */
+export function scrollToSection(id: LandingSectionId): void {
+  const el = document.getElementById(id);
+  if (!el) return;
+  const reduce = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  el.scrollIntoView({ behavior: reduce ? 'auto' : 'smooth', block: 'start' });
+  window.history.replaceState(null, '', `#${id}`);
+}
+
+export const LandingNavbar: React.FC = () => {
+  const { currentUser, isDemoMode } = useApp();
+  const cta = landingNavCta(Boolean(currentUser));
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [menuOpen]);
+
+  const onAnchor = (e: React.MouseEvent<HTMLAnchorElement>, id: LandingSectionId) => {
+    e.preventDefault();
+    setMenuOpen(false);
+    scrollToSection(id);
+  };
+
+  return (
+    <header className="sticky top-0 z-40 border-b border-line sky-chrome">
+      <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:gap-3 sm:px-4">
+        <Link to="/" className="flex min-w-0 items-center gap-2 text-ink" aria-label="RallyPOS home">
+          <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand">
+            <QrCode className="h-4 w-4 text-on-brand" aria-hidden="true" />
+          </span>
+          <span className="whitespace-nowrap text-base font-semibold tracking-tight">RallyPOS</span>
+          {isDemoMode && (
+            <span className="hidden rounded-md border border-line bg-raised px-1.5 py-0.5 text-[10px] font-medium text-ink-muted sm:inline">
+              Demo
+            </span>
+          )}
+        </Link>
+
+        <nav className="hidden items-center gap-1 md:flex" aria-label="Homepage sections">
+          {LANDING_SECTIONS.map((s) => (
+            <a
+              key={s.id}
+              href={`#${s.id}`}
+              onClick={(e) => onAnchor(e, s.id)}
+              className="rounded-lg px-3 py-2 text-sm font-medium text-ink-muted transition hover:text-ink"
+            >
+              {s.label}
+            </a>
+          ))}
+        </nav>
+
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <OfflineSyncBadge pill />
+          <span className="hidden md:block">
+            <ThemePicker />
+          </span>
+          <span className="md:hidden">
+            <ThemePicker compact />
+          </span>
+
+          <Link
+            to={cta.to}
+            className="inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap rounded-full border border-brand-highlight/60 bg-brand/15 px-3 text-xs font-semibold tracking-wide text-ink transition hover:bg-brand/25"
+          >
+            <span className="hidden md:inline">{cta.label}</span>
+            <span className="md:hidden">{cta.shortLabel}</span>
+            {currentUser && <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />}
+          </Link>
+
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-expanded={menuOpen}
+            aria-controls="landing-mobile-menu"
+            aria-label={menuOpen ? 'Close menu' : 'Open menu'}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-line bg-surface/70 text-ink-muted transition hover:text-ink md:hidden"
+          >
+            {menuOpen ? <X className="h-4 w-4" aria-hidden="true" /> : <Menu className="h-4 w-4" aria-hidden="true" />}
+          </button>
+        </div>
+      </div>
+
+      {menuOpen && (
+        <nav
+          id="landing-mobile-menu"
+          aria-label="Homepage sections"
+          className="motion-pop border-t border-line bg-overlay px-3 py-2 md:hidden"
+        >
+          {LANDING_SECTIONS.map((s) => (
+            <a
+              key={s.id}
+              href={`#${s.id}`}
+              onClick={(e) => onAnchor(e, s.id)}
+              className="flex min-h-[44px] items-center rounded-lg px-3 text-sm font-medium text-ink-soft transition hover:bg-raised hover:text-ink"
+            >
+              {s.label}
+            </a>
+          ))}
+        </nav>
+      )}
+    </header>
+  );
+};

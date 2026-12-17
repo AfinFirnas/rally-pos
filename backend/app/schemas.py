@@ -163,6 +163,25 @@ class UserOut(ApiBaseModel):
         return ORGANIZER in self.roles
 
 
+class PublicEventOut(ApiBaseModel):
+    """Phase 16: the only event fields the anonymous landing page may see."""
+
+    id: str
+    name: str
+    description: str
+    date: str | None = None
+    end_date: str | None = None
+    time: str | None = None
+    location: str | None = None
+    status: EventStatus
+    booth_count: int = 0
+    ticketing_label: str | None = None
+
+
+class PublicEventsResponse(ApiBaseModel):
+    events: list[PublicEventOut]
+
+
 class EventOut(ApiBaseModel):
     id: str
     name: str

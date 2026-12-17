@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   ArrowRight,
   AlertCircle,
   CheckCircle2,
@@ -8,8 +9,6 @@ import {
   Eye,
   EyeOff,
   Loader2,
-  QrCode,
-  Shield,
   ShoppingBag,
   Sparkles,
   Store,
@@ -25,6 +24,8 @@ import {
   useDisplayNameAvailability,
 } from '../useDisplayNameAvailability';
 import { DemoKyuuconModal, KyuuconButton } from '../components/KyuuconSignIn';
+import { DemoPresetPicker, DemoTicketHint } from '../components/DemoPresetPicker';
+import { authModeFromSearch, LANDING_PATH } from '../../landing/landingRoutes';
 import { identityApi } from '../identityApi';
 import {
   KYUUCON_COMPLETE_PATH,
@@ -48,7 +49,13 @@ export const AuthPage: React.FC = () => {
   // Same-app deep link to return to after sign-in (e.g. /claim/<token>).
   const afterAuthPath = safeRedirectPath(searchParams.get('redirect')) ?? '/events';
 
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  // Phase 16: "Get Started" / "Set Up Your Booth" link to /auth?mode=register.
+  const [mode, setMode] = useState<'login' | 'register'>(() => authModeFromSearch(searchParams));
+  const modeParam = searchParams.get('mode');
+  useEffect(() => {
+    // Follow ?mode= when it changes while /auth stays mounted (e.g. back / forward).
+    if (modeParam !== null) setMode(authModeFromSearch(`mode=${modeParam}`));
+  }, [modeParam]);
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -178,7 +185,14 @@ export const AuthPage: React.FC = () => {
   };
 
   return (
-    <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-6xl items-start px-4 py-5 sm:py-8 lg:items-center lg:py-6">
+    <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-6xl flex-col items-stretch px-4 py-5 sm:py-8 lg:justify-center lg:py-6">
+      <Link
+        to={LANDING_PATH}
+        className="mb-4 inline-flex min-h-[36px] w-fit items-center gap-1.5 rounded-lg px-1 text-xs font-semibold text-ink-muted transition hover:text-ink"
+      >
+        <ArrowLeft className="h-3.5 w-3.5" aria-hidden="true" />
+        Back to Home
+      </Link>
       <div className="grid w-full gap-8 lg:grid-cols-12 lg:items-center">
         {/* Left Hero Column. Below lg it follows the auth card so sign-in is above the fold. */}
         <div className="order-2 space-y-5 lg:order-1 lg:col-span-6">
@@ -257,55 +271,15 @@ export const AuthPage: React.FC = () => {
               </div>
 
               <p className="mt-1.5 text-xs text-ink-muted">
-                Explore Comifuro Demo with sample booths, visitors, and Event Ticket Codes{' '}
-                <code className="rounded border border-line bg-raised px-1.5 py-0.5 text-ink">
-                  TKT-DEMO-BYR
-                </code>{' '}
-                &amp;{' '}
-                <code className="rounded border border-line bg-raised px-1.5 py-0.5 text-ink">
-                  TKT-DEMO-SLR
-                </code>
-                .
+                <DemoTicketHint />
               </p>
 
-              <div className="mt-3 grid grid-cols-2 gap-2">
-                {(
-                  [
-                    { id: 'fresh_buyer', label: 'New Visitor (Code)', icon: QrCode },
-                    { id: 'active_buyer', label: 'Rizky (#1 Patron)', icon: ShoppingBag },
-                    { id: 'merchant', label: 'KitsuneInk (Tenant)', icon: Store },
-                    { id: 'admin', label: 'Event Organizer', icon: Shield },
-                  ] as const
-                ).map((item) => {
-                  const Icon = item.icon;
-                  const selected = demoPreset === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setDemoPreset(item.id)}
-                      className={`flex min-h-[44px] items-center gap-2 rounded-xl border px-3 py-2 text-left text-xs font-medium transition ${
-                        selected
-                          ? 'border-line-strong bg-raised text-ink'
-                          : 'border-line bg-recess text-ink-muted hover:border-line-strong hover:text-ink'
-                      }`}
-                    >
-                      <Icon className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{item.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-
-              <button
-                type="button"
-                disabled={submitting}
-                onClick={() => void handleDemoContinue(demoPreset)}
-                className="tm-disabled tm-btn-ghost mt-3 min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
-              >
-                <span>Launch Demo Preview</span>
-                <ArrowRight className="h-4 w-4" />
-              </button>
+              <DemoPresetPicker
+                value={demoPreset}
+                onChange={setDemoPreset}
+                onLaunch={() => void handleDemoContinue(demoPreset)}
+                busy={submitting}
+              />
             </div>
           </div>
         </div>
