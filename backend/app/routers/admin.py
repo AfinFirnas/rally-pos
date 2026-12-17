@@ -37,6 +37,7 @@ from ..schemas import (
     LedgerStatusFilter,
 )
 from ..roles import organizer_owned_booth_ids
+from .ticketing import insert_new_event_config, prepare_new_event_config
 from ..security import require_organizer
 from ..tenant_stats import attach_total_buyers, attach_total_buyers_one, attach_transaction_items_one
 
@@ -62,9 +63,19 @@ def create_event(
 ) -> EventEnvelope:
     now = datetime.now(timezone.utc)
     zones = payload.venue_zones or ["Main Stage", "Photo Zone A", "Photo Zone B", "Cosplay Lounge"]
+    new_event_id = str(uuid.uuid4())
+
+    # Phase 15: validate the optional ticketing API config BEFORE writing
+    # anything (SSRF guards, key checks, encryption); a bad config is a 422
+    # and no event is created.
+    ticketing_columns = (
+        prepare_new_event_config(payload.ticketing_verification, new_event_id)
+        if payload.ticketing_verification is not None
+        else None
+    )
 
     row: dict[str, Any] = {
-        "id": str(uuid.uuid4()),
+        "id": new_event_id,
         "name": payload.name.strip(),
         "description": payload.description.strip(),
         "status": "draft",
@@ -93,10 +104,19 @@ def create_event(
         f"VALUES ({', '.join(['%s'] * len(row))}) RETURNING *"
     )
     try:
+        # One transaction: the event and its ticketing config land together,
+        # or neither does.
         with conn.transaction():
             with conn.cursor() as cur:
                 cur.execute(insert_sql, tuple(row.values()))
                 event = cur.fetchone()
+                if ticketing_columns is not None:
+                    saved = insert_new_event_config(cur, new_event_id, ticketing_columns)
+                    event = {
+                        **event,
+                        "ticketing_provider_type": saved["provider_type"],
+                        "ticketing_enabled": bool(saved["enabled"]),
+                    }
     except pg_errors.UndefinedColumn as exc:
         raise _migration_008_missing() from exc
 

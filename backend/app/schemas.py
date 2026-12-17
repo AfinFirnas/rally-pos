@@ -114,14 +114,23 @@ class UserOut(ApiBaseModel):
     # (e.g. Google): the client hides "Change Password" for them. Derived from
     # the stored hash before it is redacted below.
     has_password: bool = True
+    # Phase 15 (migration 013): signs in with "Continue with KYUUCON". The
+    # KYUUCON `sub` itself is never returned.
+    kyuucon_linked: bool = False
     created_at: str
     updated_at: str
 
     @model_validator(mode="before")
     @classmethod
     def _derive_has_password(cls, data: Any) -> Any:
-        if isinstance(data, dict) and "has_password" not in data:
-            return {**data, "has_password": account_has_password(data.get("password_hash"))}
+        if isinstance(data, dict):
+            extra: dict[str, Any] = {}
+            if "has_password" not in data:
+                extra["has_password"] = account_has_password(data.get("password_hash"))
+            if "kyuucon_linked" not in data:
+                extra["kyuucon_linked"] = bool(data.get("kyuucon_sub"))
+            if extra:
+                return {**data, **extra}
         return data
 
     @field_validator("anonymous_leaderboard", mode="before")
@@ -179,6 +188,10 @@ class EventOut(ApiBaseModel):
     created_by: str | None = None
     created_at: str
     updated_at: str
+    # Phase 15: the event's 3rd-party ticketing provider, for the "KYUUCON 2026
+    # API" / "Custom API" badge (null = RallyPOS ticket codes only). Never secrets.
+    ticketing_provider_type: str | None = None
+    ticketing_enabled: bool = False
 
     @field_validator("start_date", "end_date", mode="before")
     @classmethod
@@ -512,6 +525,36 @@ class DisplayNameAvailabilityResponse(BaseModel):
 
     available: bool
     reason: str | None = None
+
+
+class KyuuconSsoConfigResponse(BaseModel):
+    """GET /api/auth/kyuucon/config: whether to show "Continue with KYUUCON"."""
+
+    enabled: bool
+    mode: Literal["live", "mock"]
+
+
+class KyuuconCompleteRequest(BaseModel):
+    """POST /api/auth/kyuucon/complete: the 1-step username onboarding."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    onboarding_token: str = Field(min_length=20, max_length=4096)
+    display_name: str = Field(min_length=1, max_length=200)
+
+    @field_validator("display_name")
+    @classmethod
+    def _clean_display_name(cls, v: str) -> str:
+        # Phase 14 rule (2-32 chars, trimmed), same as POST /api/auth/register.
+        return normalize_display_name(v)
+
+
+class KyuuconSessionRequest(BaseModel):
+    """POST /api/auth/kyuucon/session: redeem the single-use login ticket."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    login_ticket: str = Field(min_length=20, max_length=4096)
 
 
 class DemoAuthRequest(BaseModel):
@@ -1074,6 +1117,10 @@ class CreateEventRequest(EventScheduleFields):
     hidden_bounty_bonus_idr: int = Field(default=25000, ge=0)
     venue_zones: list[str] | None = None
     meetup_locations: list[str] = Field(default_factory=lambda: list(DEFAULT_MEETUP_LOCATIONS))
+    # Phase 15: optional 3rd-party ticketing API, saved with the event in one
+    # transaction (same validation as PUT .../ticketing-config). null = RallyPOS
+    # ticket codes only.
+    ticketing_verification: "TicketingConfigIn | None" = None
 
     @field_validator("meetup_locations")
     @classmethod
@@ -1393,6 +1440,13 @@ class TicketingTestRequest(BaseModel):
     config: TicketingConfigIn | None = None
 
 
+class TicketingPresaveTestRequest(BaseModel):
+    """Phase 15: test a ticketing config before its event exists (Create New Event)."""
+
+    ticket_code: str = Field(min_length=1, max_length=128)
+    config: TicketingConfigIn
+
+
 class TicketingTestResponse(BaseModel):
     valid: bool
     allowed: bool
@@ -1445,3 +1499,7 @@ class TicketingLogOut(ApiBaseModel):
 
 class TicketingLogsResponse(BaseModel):
     logs: list[TicketingLogOut]
+
+
+# Forward reference: CreateEventRequest.ticketing_verification (Phase 15).
+CreateEventRequest.model_rebuild()

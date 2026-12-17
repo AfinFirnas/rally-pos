@@ -42,7 +42,7 @@ from ..schemas import (
 )
 from ..security import get_current_user, get_optional_current_user
 from ..services.ticketing import load_enabled_config, raise_for_outcome, verification_service
-from .ticketing import verification_out
+from .ticketing import attach_ticketing_badge, ticketing_badges, verification_out
 from ..tenant_stats import (
     attach_total_buyers,
     attach_total_buyers_one,
@@ -237,6 +237,9 @@ def list_events_bootstrap(
             ]
         visible_txs = attach_transaction_items(cur, visible_txs)
 
+    # Phase 15: provider badge per event (public info, as GET .../ticketing).
+    badges = ticketing_badges(conn)
+
     # Non-organizers only see their own claimed tickets or unclaimed demo codes
     if is_organizer(viewer):
         visible_tickets = ticket_rows
@@ -250,7 +253,10 @@ def list_events_bootstrap(
         ]
 
     return EventsBootstrapResponse(
-        events=[EventOut.model_validate(_sanitize_event_for_viewer(e, viewer)) for e in events_rows],
+        events=[
+            EventOut.model_validate(attach_ticketing_badge(_sanitize_event_for_viewer(e, viewer), badges))
+            for e in events_rows
+        ],
         participants=[
             EventParticipantOut.model_validate(
                 _sanitize_participant_for_viewer(p, viewer, viewer_booth_event_ids)

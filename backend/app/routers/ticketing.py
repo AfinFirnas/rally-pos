@@ -10,6 +10,8 @@ Organizer:
   PUT  /api/admin/events/{event_id}/ticketing-config    save (SSRF-checked, secrets encrypted)
   POST /api/admin/events/{event_id}/ticketing-config/test   live lookup preview
   GET  /api/admin/events/{event_id}/ticketing-config/logs   latest 20 masked logs
+  POST /api/admin/ticketing-config/test                 Phase 15: test an unsaved config
+                                                        before its event exists
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ from ..schemas import (
     TicketingConfigIn,
     TicketingConfigOut,
     TicketingLogOut,
+    TicketingPresaveTestRequest,
     TicketingLogsResponse,
     TicketingTestRequest,
     TicketingTestResponse,
@@ -419,6 +422,110 @@ def _resolve_input(
     return columns, runtime
 
 
+def _upsert_config_row(cur: Any, event_id: str, columns: dict[str, Any]) -> dict[str, Any]:
+    names = list(columns)
+    insert_cols = ", ".join(["event_id", *names])
+    placeholders = ", ".join(["%s"] * (len(names) + 1))
+    updates = ", ".join(f"{name} = EXCLUDED.{name}" for name in names)
+    cur.execute(
+        f"""
+        INSERT INTO public.event_ticketing_configs ({insert_cols})
+        VALUES ({placeholders})
+        ON CONFLICT (event_id) DO UPDATE SET {updates}, updated_at = NOW()
+        RETURNING *
+        """,
+        (event_id, *columns.values()),
+    )
+    return cur.fetchone()
+
+
+def prepare_new_event_config(payload: TicketingConfigIn, event_id: str) -> dict[str, Any]:
+    """Phase 15 (Create New Event): validate a ticketing config for an event
+    that is about to be created. Same rules as PUT .../ticketing-config (SSRF
+    guards, encryption, key checks); raises 422/503 before anything is written."""
+    columns, _runtime = _resolve_input(payload, default_config_row(event_id), for_save=True)
+    return columns
+
+
+def insert_new_event_config(cur: Any, event_id: str, columns: dict[str, Any]) -> dict[str, Any]:
+    """Write the prepared config inside the caller's event-creation transaction."""
+    try:
+        return _upsert_config_row(cur, event_id, columns)
+    except pg_errors.UndefinedTable as exc:
+        raise _migration_missing() from exc
+    except pg_errors.CheckViolation as exc:
+        raise _unprocessable("Ticketing config has an invalid value.") from exc
+
+
+def ticketing_badges(conn: Connection[dict[str, Any]]) -> dict[str, tuple[str, bool]]:
+    """{event_id: (provider_type, enabled)} for every event with a saved config.
+    Empty before migration 009 (no badge rather than an error)."""
+    try:
+        with conn.transaction():
+            with conn.cursor() as cur:
+                cur.execute("SELECT event_id, provider_type, enabled FROM public.event_ticketing_configs")
+                rows = cur.fetchall()
+    except pg_errors.UndefinedTable:
+        return {}
+    return {str(r["event_id"]): (str(r["provider_type"]), bool(r["enabled"])) for r in rows}
+
+
+def attach_ticketing_badge(event: dict[str, Any], badges: dict[str, tuple[str, bool]]) -> dict[str, Any]:
+    badge = badges.get(str(event["id"]))
+    if badge is None:
+        return event
+    return {**event, "ticketing_provider_type": badge[0], "ticketing_enabled": badge[1]}
+
+
+def _test_response(outcome: VerificationOutcome, config: TicketingConfig, *, tested_saved: bool) -> TicketingTestResponse:
+    r = outcome.result
+    return TicketingTestResponse(
+        valid=r.valid,
+        allowed=outcome.allowed,
+        status=r.status,
+        ticket_status=r.ticket_status,
+        holder_assigned=r.holder_assigned,
+        holder_name=r.holder_name,
+        holder_pairwise_id=r.holder_pairwise_id,
+        ticket_tier=r.ticket_tier,
+        external_event_id=r.external_event_id,
+        external_event_title=r.external_event_title,
+        check_in_scanned=r.check_in_scanned,
+        http_status=r.http_status,
+        latency_ms=r.latency_ms,
+        upstream_request_id=r.upstream_request_id,
+        rate_limit_remaining=r.rate_limit_remaining,
+        daily_quota_remaining=r.daily_quota_remaining,
+        warning_message=r.warning_message,
+        ticket_code_masked=outcome.ticket_code_masked,
+        locked_until=_iso(outcome.locked_until),
+        provider_type=config.provider_type,
+        tested_saved_config=tested_saved,
+    )
+
+
+@admin_router.post("/ticketing-config/test", response_model=TicketingTestResponse)
+def test_presave_ticketing_config(
+    payload: TicketingPresaveTestRequest,
+    _: dict[str, Any] = Depends(require_organizer),
+) -> TicketingTestResponse:
+    """Phase 15: "Test Connection" inside Create New Event, before the event
+    exists. Same validation and adapters as the per-event test; nothing is
+    stored (no log row, no lock) and secrets are only used in memory."""
+    draft_id = str(uuid.uuid4())
+    _cols, config = _resolve_input(payload.config, default_config_row(draft_id), for_save=False)
+    outcome = verification_service.verify_ticket_holder(
+        event_id=draft_id,
+        ticket_code=payload.ticket_code,
+        trigger_source="admin_test",
+        participant=None,
+        config=config,
+        persist_lock=False,
+        record=False,
+    )
+    return _test_response(outcome, config, tested_saved=False)
+
+
 @admin_router.get("/events/{event_id}/ticketing-config", response_model=TicketingConfigOut)
 def get_ticketing_config(
     event_id: str,
@@ -443,23 +550,10 @@ def put_ticketing_config(
     row = _load_row(conn, event_uuid)
     columns, _runtime = _resolve_input(payload, row, for_save=True)
 
-    names = list(columns)
-    insert_cols = ", ".join(["event_id", *names])
-    placeholders = ", ".join(["%s"] * (len(names) + 1))
-    updates = ", ".join(f"{name} = EXCLUDED.{name}" for name in names)
     try:
         with conn.transaction():
             with conn.cursor() as cur:
-                cur.execute(
-                    f"""
-                    INSERT INTO public.event_ticketing_configs ({insert_cols})
-                    VALUES ({placeholders})
-                    ON CONFLICT (event_id) DO UPDATE SET {updates}, updated_at = NOW()
-                    RETURNING *
-                    """,
-                    (event_uuid, *columns.values()),
-                )
-                saved = cur.fetchone()
+                saved = _upsert_config_row(cur, event_uuid, columns)
     except pg_errors.UndefinedTable as exc:
         raise _migration_missing() from exc
     except pg_errors.CheckViolation as exc:
@@ -499,30 +593,7 @@ def test_ticketing_config(
         persist_lock=payload.config is None
         or (config.endpoint_url == row.get("endpoint_url") and payload.config.api_key is None),
     )
-    r = outcome.result
-    return TicketingTestResponse(
-        valid=r.valid,
-        allowed=outcome.allowed,
-        status=r.status,
-        ticket_status=r.ticket_status,
-        holder_assigned=r.holder_assigned,
-        holder_name=r.holder_name,
-        holder_pairwise_id=r.holder_pairwise_id,
-        ticket_tier=r.ticket_tier,
-        external_event_id=r.external_event_id,
-        external_event_title=r.external_event_title,
-        check_in_scanned=r.check_in_scanned,
-        http_status=r.http_status,
-        latency_ms=r.latency_ms,
-        upstream_request_id=r.upstream_request_id,
-        rate_limit_remaining=r.rate_limit_remaining,
-        daily_quota_remaining=r.daily_quota_remaining,
-        warning_message=r.warning_message,
-        ticket_code_masked=outcome.ticket_code_masked,
-        locked_until=_iso(outcome.locked_until),
-        provider_type=config.provider_type,
-        tested_saved_config=payload.config is None,
-    )
+    return _test_response(outcome, config, tested_saved=payload.config is None)
 
 
 @admin_router.get("/events/{event_id}/ticketing-config/logs", response_model=TicketingLogsResponse)
@@ -542,4 +613,13 @@ def get_ticketing_logs(
     return TicketingLogsResponse(logs=[TicketingLogOut.model_validate(r) for r in rows])
 
 
-__all__ = ["admin_router", "events_router", "verify_participant_pass", "verification_out"]
+__all__ = [
+    "admin_router",
+    "attach_ticketing_badge",
+    "events_router",
+    "insert_new_event_config",
+    "prepare_new_event_config",
+    "ticketing_badges",
+    "verification_out",
+    "verify_participant_pass",
+]

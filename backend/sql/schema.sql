@@ -49,6 +49,12 @@ CREATE TABLE IF NOT EXISTS public.users (
     -- Migration 010: tokens issued before this instant are rejected (set on
     -- password change, which signs out every other session).
     tokens_valid_after TIMESTAMPTZ,
+    -- Phase 15 (migration 013): KYUUCON SSO account id (`sub`, e.g. "ks_...").
+    -- KYUUCON sign-ins match on this ONLY, never on email. SSO-only accounts
+    -- store password_hash 'OAUTH_KYUUCON' (no local password).
+    kyuucon_sub TEXT
+        CONSTRAINT users_kyuucon_sub_format
+        CHECK (kyuucon_sub IS NULL OR char_length(kyuucon_sub) BETWEEN 1 AND 255),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -58,6 +64,10 @@ CREATE INDEX IF NOT EXISTS idx_users_username_lower ON public.users (LOWER(usern
 -- Phase 14 (migration 012): display names are unique case-insensitively.
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_display_name_lower
     ON public.users (LOWER(TRIM(username)));
+-- Phase 15 (migration 013): one RallyPOS account per KYUUCON account.
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_kyuucon_sub
+    ON public.users (kyuucon_sub)
+    WHERE kyuucon_sub IS NOT NULL;
 
 -- ----------------------------------------------------------------------------
 -- 1b. USER TYPES (Role Catalog)
@@ -549,6 +559,26 @@ CREATE TABLE IF NOT EXISTS public.revoked_tokens (
 
 CREATE INDEX IF NOT EXISTS idx_revoked_tokens_expires_at
     ON public.revoked_tokens (expires_at);
+
+-- Phase 15 (migration 013): single-use, 5-minute OAuth `state` + PKCE
+-- `code_verifier` (+ OIDC `nonce`) for one in-flight KYUUCON sign-in.
+CREATE TABLE IF NOT EXISTS public.oauth_states (
+    state TEXT PRIMARY KEY
+        CHECK (char_length(state) BETWEEN 32 AND 128),
+    provider TEXT NOT NULL DEFAULT 'kyuucon'
+        CHECK (provider IN ('kyuucon')),
+    code_verifier TEXT NOT NULL
+        CHECK (char_length(code_verifier) BETWEEN 43 AND 128),
+    nonce TEXT NOT NULL
+        CHECK (char_length(nonce) BETWEEN 16 AND 128),
+    redirect_to TEXT NOT NULL DEFAULT '/events'
+        CHECK (char_length(redirect_to) BETWEEN 1 AND 512 AND redirect_to LIKE '/%'),
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '5 minutes')
+);
+
+CREATE INDEX IF NOT EXISTS idx_oauth_states_expires_at
+    ON public.oauth_states (expires_at);
 
 -- ----------------------------------------------------------------------------
 -- 13. EXTERNAL TICKET VERIFICATION (Phase 12, migration 009)

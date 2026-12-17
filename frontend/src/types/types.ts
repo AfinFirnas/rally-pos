@@ -67,6 +67,11 @@ export interface UserRecord {
    * path). Missing / null means "show the letter initial".
    */
   avatar_url?: string | null;
+  /**
+   * Phase 15 (Demo Mode dataset only): the linked KYUUCON account id. The API
+   * never returns it; it sends `kyuucon_linked` instead.
+   */
+  kyuucon_sub?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -86,6 +91,8 @@ export interface User extends UserRecord {
    * password to change). Missing (Demo Mode, older APIs) means true.
    */
   has_password?: boolean;
+  /** Phase 15: signs in with "Continue with KYUUCON". Missing means false. */
+  kyuucon_linked?: boolean;
 }
 
 export interface Event {
@@ -113,6 +120,12 @@ export interface Event {
   created_by: string | null;
   created_at: string;
   updated_at: string;
+  /**
+   * Phase 15: 3rd-party ticketing provider saved for this event (badge on the
+   * organizer's event cards). Missing / null = RallyPOS ticket codes only.
+   */
+  ticketing_provider_type?: 'kyuucon_2026' | 'custom_rest' | 'mock' | null;
+  ticketing_enabled?: boolean;
 }
 
 export interface TicketUid {

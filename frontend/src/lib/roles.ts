@@ -121,8 +121,12 @@ export function toApiUser(
     event_roles: _eventRoles,
     ...row
   } = record as UserRecord & Partial<Pick<User, 'roles' | 'event_roles'>>;
+  // Phase 15: Demo Mode mirror of the API's derived flags for SSO accounts.
+  const externalOnly = typeof row.password_hash === 'string' && /^(OAUTH_|GOOGLE_)/.test(row.password_hash);
   return {
     ...row,
+    ...(externalOnly ? { has_password: false } : {}),
+    ...(row.kyuucon_sub ? { kyuucon_linked: true } : {}),
     roles: sortRoles(mine.filter((a) => a.event_id === null).map((a) => a.user_type_code)),
     event_roles: eventRoles,
   };

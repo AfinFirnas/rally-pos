@@ -21,7 +21,6 @@ import {
   MOCK_SAMPLE_CODES,
   parsePassIds,
   PROVIDER_LABELS,
-  type CustomAdapterConfig,
   type TicketingConfigInput,
   type TicketingConfigView,
   type TicketingFailurePolicy,
@@ -30,6 +29,13 @@ import {
   type TicketingTestResult,
 } from '../../lib/ticketVerification';
 import type { Event } from '../../types/types';
+import {
+  customFromConfig,
+  customToConfig,
+  DEFAULT_CUSTOM,
+  listOf,
+  type CustomDraft,
+} from '../../lib/customAdapterDraft';
 
 const LABEL = 'mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-soft';
 const INPUT = 'w-full rounded-xl border border-line-strong bg-recess px-3 py-2 text-sm text-ink';
@@ -40,103 +46,6 @@ const PROVIDERS: Array<{ id: TicketingProvider; title: string; detail: string }>
   { id: 'custom_rest', title: 'Custom REST API', detail: 'Any HTTPS ticketing API, mapped with safe dot-paths.' },
   { id: 'mock', title: 'Mock / Demo', detail: 'Built-in KYUUCON look-alike. No network, no key.' },
 ];
-
-interface CustomDraft {
-  method: 'GET' | 'POST';
-  urlTemplate: string;
-  keyHeader: string;
-  bodyTemplate: string;
-  valid: string;
-  ticketStatus: string;
-  holderName: string;
-  eventId: string;
-  eventTitle: string;
-  ticketTier: string;
-  paidValues: string;
-  unpaidValues: string;
-  inactiveValues: string;
-}
-
-const DEFAULT_CUSTOM: CustomDraft = {
-  method: 'POST',
-  urlTemplate: '',
-  keyHeader: 'Authorization: Bearer {api_key}',
-  bodyTemplate: '{"ticketCode": "{ticket_code}"}',
-  valid: 'data.valid',
-  ticketStatus: 'data.status',
-  holderName: 'data.holder.name',
-  eventId: 'data.event.id',
-  eventTitle: 'data.event.title',
-  ticketTier: '',
-  paidValues: 'PAID, VALID',
-  unpaidValues: 'UNPAID, PENDING',
-  inactiveValues: 'INACTIVE, CANCELLED, REFUNDED',
-};
-
-function listOf(raw: string): string[] {
-  return raw
-    .split(',')
-    .map((v) => v.trim())
-    .filter(Boolean);
-}
-
-function customFromConfig(config: CustomAdapterConfig | null): CustomDraft {
-  if (!config) return DEFAULT_CUSTOM;
-  const [headerName, headerValue] = Object.entries(config.headers ?? {})[0] ?? [];
-  const m = config.response_mapping ?? {};
-  const r = config.status_rules ?? {};
-  return {
-    method: config.method ?? 'POST',
-    urlTemplate: config.url_template ?? '',
-    keyHeader: headerName ? `${headerName}: ${headerValue}` : '',
-    bodyTemplate: config.body_template ? JSON.stringify(config.body_template) : DEFAULT_CUSTOM.bodyTemplate,
-    valid: m.valid ?? '',
-    ticketStatus: m.ticket_status ?? '',
-    holderName: m.holder_name ?? '',
-    eventId: m.event_id ?? '',
-    eventTitle: m.event_title ?? '',
-    ticketTier: m.ticket_tier ?? '',
-    paidValues: (r.paid_values ?? []).join(', ') || DEFAULT_CUSTOM.paidValues,
-    unpaidValues: (r.unpaid_values ?? []).join(', ') || DEFAULT_CUSTOM.unpaidValues,
-    inactiveValues: (r.inactive_values ?? []).join(', ') || DEFAULT_CUSTOM.inactiveValues,
-  };
-}
-
-function customToConfig(d: CustomDraft): CustomAdapterConfig {
-  const headers: Record<string, string> = {};
-  const sep = d.keyHeader.indexOf(':');
-  if (sep > 0) headers[d.keyHeader.slice(0, sep).trim()] = d.keyHeader.slice(sep + 1).trim();
-  let body: Record<string, unknown> | undefined;
-  if (d.method === 'POST' && d.bodyTemplate.trim()) {
-    const parsed: unknown = JSON.parse(d.bodyTemplate);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      throw new Error('Body template must be a JSON object.');
-    }
-    body = parsed as Record<string, unknown>;
-  }
-  const mapping = Object.fromEntries(
-    Object.entries({
-      valid: d.valid,
-      ticket_status: d.ticketStatus,
-      holder_name: d.holderName,
-      event_id: d.eventId,
-      event_title: d.eventTitle,
-      ticket_tier: d.ticketTier,
-    }).filter(([, v]) => v.trim())
-  ) as CustomAdapterConfig['response_mapping'];
-  return {
-    method: d.method,
-    ...(d.urlTemplate.trim() ? { url_template: d.urlTemplate.trim() } : {}),
-    headers,
-    ...(body ? { body_template: body } : {}),
-    response_mapping: mapping,
-    status_rules: {
-      paid_values: listOf(d.paidValues),
-      unpaid_values: listOf(d.unpaidValues),
-      inactive_values: listOf(d.inactiveValues),
-    },
-  };
-}
 
 function formatWhen(iso: string): string {
   const d = new Date(iso);
@@ -742,7 +651,7 @@ export const TicketingIntegrationPanel: React.FC<{ event: Event }> = ({ event })
   );
 };
 
-const TestResultCard: React.FC<{ result: TicketingTestResult }> = ({ result }) => {
+export const TestResultCard: React.FC<{ result: TicketingTestResult }> = ({ result }) => {
   const rows: Array<[string, string | null]> = [
     ['Holder', result.holder_assigned ? result.holder_name : result.valid ? 'Not assigned yet' : null],
     ['Pass', [result.external_event_title, result.external_event_id && `(${result.external_event_id})`].filter(Boolean).join(' ') || null],
@@ -785,10 +694,12 @@ const TestResultCard: React.FC<{ result: TicketingTestResult }> = ({ result }) =
   );
 };
 
-const CustomAdapterFields: React.FC<{ draft: CustomDraft; onChange: (next: CustomDraft) => void }> = ({
-  draft,
-  onChange,
-}) => {
+export const CustomAdapterFields: React.FC<{
+  draft: CustomDraft;
+  onChange: (next: CustomDraft) => void;
+  /** Keeps ids unique when two forms are on screen (Phase 15). */
+  idPrefix?: string;
+}> = ({ draft, onChange, idPrefix = 'custom' }) => {
   const set = <K extends keyof CustomDraft>(key: K, value: CustomDraft[K]) => onChange({ ...draft, [key]: value });
   const mapping: Array<[keyof CustomDraft, string, string]> = [
     ['valid', 'valid', 'data.valid'],
@@ -803,11 +714,11 @@ const CustomAdapterFields: React.FC<{ draft: CustomDraft; onChange: (next: Custo
       <legend className="px-1 text-xs font-bold uppercase tracking-wider text-ink">Custom REST adapter</legend>
       <div className="grid gap-3 sm:grid-cols-4">
         <div>
-          <label htmlFor="custom-method" className={LABEL}>
+          <label htmlFor={`${idPrefix}-method`} className={LABEL}>
             Method
           </label>
           <select
-            id="custom-method"
+            id={`${idPrefix}-method`}
             value={draft.method}
             onChange={(e) => set('method', e.target.value as 'GET' | 'POST')}
             className={INPUT}
@@ -817,11 +728,11 @@ const CustomAdapterFields: React.FC<{ draft: CustomDraft; onChange: (next: Custo
           </select>
         </div>
         <div className="sm:col-span-3">
-          <label htmlFor="custom-url" className={LABEL}>
+          <label htmlFor={`${idPrefix}-url`} className={LABEL}>
             URL template <span className="font-normal normal-case tracking-normal text-ink-muted">(optional)</span>
           </label>
           <input
-            id="custom-url"
+            id={`${idPrefix}-url`}
             type="text"
             value={draft.urlTemplate}
             onChange={(e) => set('urlTemplate', e.target.value)}
@@ -831,11 +742,11 @@ const CustomAdapterFields: React.FC<{ draft: CustomDraft; onChange: (next: Custo
         </div>
       </div>
       <div>
-        <label htmlFor="custom-key-header" className={LABEL}>
+        <label htmlFor={`${idPrefix}-key-header`} className={LABEL}>
           API key header
         </label>
         <input
-          id="custom-key-header"
+          id={`${idPrefix}-key-header`}
           type="text"
           value={draft.keyHeader}
           onChange={(e) => set('keyHeader', e.target.value)}
@@ -845,11 +756,11 @@ const CustomAdapterFields: React.FC<{ draft: CustomDraft; onChange: (next: Custo
       </div>
       {draft.method === 'POST' && (
         <div>
-          <label htmlFor="custom-body" className={LABEL}>
+          <label htmlFor={`${idPrefix}-body`} className={LABEL}>
             Body template (JSON)
           </label>
           <textarea
-            id="custom-body"
+            id={`${idPrefix}-body`}
             rows={2}
             value={draft.bodyTemplate}
             onChange={(e) => set('bodyTemplate', e.target.value)}
@@ -864,11 +775,11 @@ const CustomAdapterFields: React.FC<{ draft: CustomDraft; onChange: (next: Custo
       <div className="grid gap-2 sm:grid-cols-3">
         {mapping.map(([key, label, placeholder]) => (
           <div key={key}>
-            <label htmlFor={`custom-map-${key}`} className={LABEL}>
+            <label htmlFor={`${idPrefix}-map-${key}`} className={LABEL}>
               {label}
             </label>
             <input
-              id={`custom-map-${key}`}
+              id={`${idPrefix}-map-${key}`}
               type="text"
               value={draft[key]}
               onChange={(e) => set(key, e.target.value)}
@@ -887,11 +798,11 @@ const CustomAdapterFields: React.FC<{ draft: CustomDraft; onChange: (next: Custo
           ] as const
         ).map(([key, label]) => (
           <div key={key}>
-            <label htmlFor={`custom-rule-${key}`} className={LABEL}>
+            <label htmlFor={`${idPrefix}-rule-${key}`} className={LABEL}>
               {label}
             </label>
             <input
-              id={`custom-rule-${key}`}
+              id={`${idPrefix}-rule-${key}`}
               type="text"
               value={draft[key]}
               onChange={(e) => set(key, e.target.value)}

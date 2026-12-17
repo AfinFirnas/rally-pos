@@ -105,6 +105,15 @@ import {
   restoreStock,
   type OutOfStockInfo,
 } from '../lib/itemStock';
+import {
+  emailForNewKyuuconAccount,
+  encodeDemoOnboardingToken,
+  KYUUCON_PASSWORD_SENTINEL,
+  readOnboardingClaims,
+  resolveDemoKyuuconAccount,
+  type DemoKyuuconAccount,
+  type KyuuconSsoConfig,
+} from '../lib/kyuuconSso';
 import { DEFAULT_MEETUP_LOCATIONS } from '../types/types';
 import type {
   ChatMessageType,
@@ -172,6 +181,11 @@ export interface AuthResponse {
   token: string;
   user: User;
 }
+
+/** Phase 15 Demo Mode: the simulated KYUUCON modal's outcome. */
+export type DemoKyuuconSignInResult =
+  | { kind: 'session'; auth: AuthResponse; linked: boolean }
+  | { kind: 'onboarding'; onboardingToken: string };
 
 export interface EventsBootstrapResponse {
   events: Event[];
@@ -3422,6 +3436,8 @@ export const apiClient = {
       hidden_bounty_bonus_idr?: number;
       venue_zones?: string[];
       meetup_locations?: string[];
+      /** Phase 15: optional 3rd-party ticketing API, saved with the event. */
+      ticketing_verification?: TicketingConfigInput | null;
     } & EventScheduleInput,
     createdByUserId?: string
   ): Promise<{ event: Event }> {
@@ -3432,18 +3448,25 @@ export const apiClient = {
       // Same 422 the backend returns for a bad date range / overlong text.
       throw new ApiHttpError(err instanceof Error ? err.message : 'Invalid event schedule.', 422);
     }
-    const body = { ...payload, ...schedule };
+    const { ticketing_verification: ticketing, ...eventFields } = payload;
+    const body = { ...eventFields, ...schedule, ticketing_verification: ticketing ?? null };
     const response = await requestWithFallback<{ event: Event }>(
       '/api/organizer/events',
       {
         method: 'POST',
         body: JSON.stringify(body),
       },
-      () =>
-        mutateLocalDataset((prev) => {
+      () => {
+        // Phase 15: validate the ticketing config first, so a bad config
+        // creates nothing (same as the backend's single transaction).
+        const newEventId = createUuid();
+        const ticketingView = ticketing
+          ? demoConfigFromInput(newEventId, ticketing, defaultConfigView(newEventId))
+          : null;
+        const created = mutateLocalDataset((prev) => {
           const nowIso = new Date().toISOString();
           const newEvent: Event = {
-            id: createUuid(),
+            id: newEventId,
             name: payload.name,
             description: payload.description,
             status: 'draft',
@@ -3467,11 +3490,21 @@ export const apiClient = {
             created_at: nowIso,
             updated_at: nowIso,
           };
+          if (ticketingView) {
+            newEvent.ticketing_provider_type = ticketingView.provider_type;
+            newEvent.ticketing_enabled = ticketingView.enabled;
+          }
           return {
             next: { ...prev, events: [newEvent, ...prev.events] },
             result: { event: newEvent },
           };
-        })
+        });
+        if (ticketingView) {
+          const store = loadDemoTicketingStore();
+          saveDemoTicketingStore({ ...store, configs: { ...store.configs, [newEventId]: ticketingView } });
+        }
+        return created;
+      }
     );
     return { event: normalizeEventMeetupLocations(response.event) };
   },
@@ -3942,6 +3975,18 @@ export const apiClient = {
         const saved = store.configs[eventId] ?? defaultConfigView(eventId);
         const next = demoConfigFromInput(eventId, input, saved);
         saveDemoTicketingStore({ ...store, configs: { ...store.configs, [eventId]: next } });
+        // Phase 15: keep the event card's provider badge in step.
+        mutateLocalDataset((prev) => ({
+          next: {
+            ...prev,
+            events: prev.events.map((e) =>
+              e.id === eventId
+                ? { ...e, ticketing_provider_type: next.provider_type, ticketing_enabled: next.enabled }
+                : e
+            ),
+          },
+          result: null,
+        }));
         return next;
       }
     );
@@ -3983,5 +4028,154 @@ export const apiClient = {
       { method: 'GET' },
       () => ({ logs: loadDemoTicketingStore().logs.filter((l) => l.event_id === eventId).slice(0, 20) })
     );
+  },
+
+  /**
+   * Phase 15: "Test Connection" inside Create New Event, before the event
+   * exists. Nothing is saved or logged; Demo Mode simulates with the mock.
+   */
+  async testDraftTicketingConfig(ticketCode: string, draft: TicketingConfigInput): Promise<TicketingTestResult> {
+    return requestWithFallback<TicketingTestResult>(
+      '/api/admin/ticketing-config/test',
+      { method: 'POST', body: JSON.stringify({ ticket_code: ticketCode, config: draft }) },
+      () => {
+        const draftId = 'draft-event';
+        const config = demoConfigFromInput(draftId, draft, defaultConfigView(draftId));
+        // No log entry: the event does not exist yet.
+        const result = mockLookup(normalizeTicketCode(ticketCode), config.accepted_event_ids);
+        const simulated =
+          config.provider_type === 'mock'
+            ? null
+            : `Demo Mode: simulated with the built-in mock (no request was sent to ${PROVIDER_LABELS[config.provider_type]}).`;
+        return {
+          ...result,
+          allowed: result.valid,
+          warning_message: [result.warning_message, simulated].filter(Boolean).join(' ') || null,
+          ticket_code_masked: maskTicketCode(ticketCode),
+          locked_until: null,
+          provider_type: config.provider_type,
+          tested_saved_config: false,
+        };
+      }
+    );
+  },
+
+  // --------------------------------------------------------------------------
+  // PHASE 15: "CONTINUE WITH KYUUCON" SSO
+  // --------------------------------------------------------------------------
+
+  /** Show the KYUUCON button? Demo Mode (no backend) uses the simulated modal. */
+  async getKyuuconSsoConfig(): Promise<KyuuconSsoConfig> {
+    try {
+      return await requestWithFallback<KyuuconSsoConfig>('/api/auth/kyuucon/config', { method: 'GET' }, () => ({
+        enabled: true,
+        mode: 'demo',
+      }));
+    } catch {
+      return { enabled: false, mode: 'live' };
+    }
+  },
+
+  /** Full-page navigation target that starts the OAuth + PKCE flow server-side. */
+  kyuuconStartUrl(redirectPath: string): string {
+    return `${API_BASE_URL}/api/auth/kyuucon/start?redirect=${encodeURIComponent(redirectPath)}`;
+  },
+
+  /** Redeem the callback's single-use login ticket for a RallyPOS session. */
+  async redeemKyuuconLoginTicket(loginTicket: string): Promise<AuthResponse> {
+    const res = await requestWithFallback<AuthResponse>(
+      '/api/auth/kyuucon/session',
+      { method: 'POST', body: JSON.stringify({ login_ticket: loginTicket }) },
+      () => {
+        throw new ApiHttpError('This sign-in link has expired or was already used. Please sign in again.', 401);
+      }
+    );
+    setAuthToken(res.token);
+    setLocalSessionUserId(res.user.id);
+    return res;
+  },
+
+  /** 1-step onboarding: unique display name -> new Visitor account bound to KYUUCON. */
+  async completeKyuuconSignIn(onboardingToken: string, displayName: string): Promise<AuthResponse> {
+    const cleanName = normalizeDisplayName(displayName);
+    const res = await requestWithFallback<AuthResponse>(
+      '/api/auth/kyuucon/complete',
+      {
+        method: 'POST',
+        body: JSON.stringify({ onboarding_token: onboardingToken, display_name: cleanName }),
+      },
+      () =>
+        mutateLocalDataset((prev) => {
+          const claims = onboardingToken.startsWith('demo.') ? readOnboardingClaims(onboardingToken) : null;
+          if (!claims || (claims.exp !== null && claims.exp * 1000 < Date.now())) {
+            throw new ApiHttpError('Your KYUUCON sign-in expired. Please continue with KYUUCON again.', 401);
+          }
+          if (prev.users.some((u) => u.kyuucon_sub === claims.sub)) {
+            throw new ApiHttpError(
+              'This KYUUCON account already has a RallyPOS account. Continue with KYUUCON to sign in.',
+              409
+            );
+          }
+          if (!localDisplayNameAvailability(cleanName, prev.users).available) {
+            throw new ApiHttpError(DISPLAY_NAME_TAKEN, 409);
+          }
+          const nowIso = new Date().toISOString();
+          const newUser: UserRecord = {
+            id: createUuid(),
+            email: emailForNewKyuuconAccount(prev.users, claims),
+            username: cleanName,
+            password_hash: KYUUCON_PASSWORD_SENTINEL,
+            kyuucon_sub: claims.sub,
+            active_view_mode: 'buyer',
+            lifetime_actual_spent_idr: 0,
+            lifetime_sales_idr: 0,
+            events_count: 0,
+            earned_badges: [],
+            created_at: nowIso,
+            updated_at: nowIso,
+          };
+          const next: DemoSeedDataset = {
+            ...prev,
+            users: [...prev.users, newUser],
+            user_role_assignments: grantRole(prev.user_role_assignments, {
+              userId: newUser.id,
+              role: BUYER,
+              createdAt: nowIso,
+              createId: createUuid,
+            }),
+          };
+          return { next, result: { token: `local-jwt-${newUser.id}`, user: hydrateUser(next, newUser) } };
+        })
+    );
+    setAuthToken(res.token);
+    setLocalSessionUserId(res.user.id);
+    return res;
+  },
+
+  /**
+   * Demo Mode only: the simulated KYUUCON modal's choice, resolved with the
+   * server's rules (sub first; link a verified email; else onboarding).
+   */
+  demoKyuuconSignIn(account: DemoKyuuconAccount): DemoKyuuconSignInResult {
+    return mutateLocalDataset<DemoKyuuconSignInResult>((prev) => {
+      const resolution = resolveDemoKyuuconAccount(prev.users, account);
+      if (resolution.kind === 'onboarding') {
+        return {
+          next: prev,
+          result: { kind: 'onboarding' as const, onboardingToken: encodeDemoOnboardingToken(account) },
+        };
+      }
+      const users = resolution.linkSub
+        ? prev.users.map((u) =>
+            u.id === resolution.userId ? { ...u, kyuucon_sub: account.sub, updated_at: new Date().toISOString() } : u
+          )
+        : prev.users;
+      const next = { ...prev, users };
+      const record = users.find((u) => u.id === resolution.userId) as UserRecord;
+      const auth: AuthResponse = { token: `local-jwt-${record.id}`, user: hydrateUser(next, record) };
+      setAuthToken(auth.token);
+      setLocalSessionUserId(record.id);
+      return { next, result: { kind: 'session' as const, auth, linked: resolution.linkSub } };
+    });
   },
 };

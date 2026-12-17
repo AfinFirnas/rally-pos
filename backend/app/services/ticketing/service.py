@@ -200,7 +200,10 @@ class TicketingVerificationService:
         participant: dict[str, Any] | None = None,
         config: TicketingConfig | None = None,
         persist_lock: bool = True,
+        record: bool = True,
     ) -> VerificationOutcome:
+        """`record=False` (pre-save test of an event that does not exist yet):
+        no log row, no lock, no participant update."""
         if config is None:
             config = load_enabled_config(event_id)
             if config is None:
@@ -230,7 +233,7 @@ class TicketingVerificationService:
             result = result.with_updates(warning_message=policy_warning)
 
         participant_id = str(participant["id"]) if participant else None
-        log_id = self._record(
+        log_id = None if not record else self._record(
             config=config,
             result=result,
             allowed=allowed,

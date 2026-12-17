@@ -12,6 +12,8 @@ import { isMerchant } from '../lib/roles';
 import { offlineQueue, type SyncOutcome } from '../lib/offlineQueue';
 import { mergeEventMeetups, mergeEventScope } from '../lib/eventScope';
 import { mergeStockItems } from '../lib/itemStock';
+import type { DemoKyuuconAccount } from '../lib/kyuuconSso';
+import type { TicketingConfigInput } from '../lib/ticketVerification';
 import {
   API_BASE_URL,
   ApiHttpError,
@@ -77,6 +79,8 @@ export interface CreateEventPayload {
   end_date?: string;
   event_time?: string;
   venue_location?: string;
+  /** Phase 15: optional 3rd-party ticketing API, saved with the event (null = none). */
+  ticketing_verification?: TicketingConfigInput | null;
 }
 
 /** Phase 11: one-time, account-level Tenant brand (no event / booth / ticket). */
@@ -143,6 +147,16 @@ export interface AppContextValue {
   loginWithEmail: (payload: LoginPayload) => Promise<User>;
   loginWithGoogle: () => Promise<void>;
   loginWithDemoAccount: (preset?: DemoPresetRole) => Promise<User>;
+  /** Phase 15: full-page redirect into the KYUUCON OAuth + PKCE flow. */
+  beginKyuuconSignIn: (redirectPath: string) => void;
+  /** Phase 15: redeem the callback's single-use login ticket. */
+  completeKyuuconLoginTicket: (loginTicket: string) => Promise<User>;
+  /** Phase 15: 1-step onboarding (unique display name) for a new KYUUCON user. */
+  finishKyuuconOnboarding: (onboardingToken: string, displayName: string) => Promise<User>;
+  /** Phase 15 Demo Mode: the simulated KYUUCON modal's account choice. */
+  demoKyuuconSignIn: (
+    account: DemoKyuuconAccount
+  ) => Promise<{ kind: 'session'; user: User; linked: boolean } | { kind: 'onboarding'; onboardingToken: string }>;
   logout: () => Promise<void>;
   switchViewMode: (mode: ViewMode) => Promise<void>;
   /** Display name and/or leaderboard privacy; the session user updates in place. */
@@ -527,6 +541,57 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [persistSessionUser, refreshDataset]
   );
 
+  // --------------------------------------------------------------------------
+  // PHASE 15: "CONTINUE WITH KYUUCON"
+  // --------------------------------------------------------------------------
+
+  const adoptSignedInUser = useCallback(
+    async (user: User): Promise<User> => {
+      setIsFallbackMode(apiClient.isFallbackActive());
+      setDataset((prev) => {
+        const exists = prev.users.some((u) => u.id === user.id);
+        return {
+          ...prev,
+          users: exists ? prev.users.map((u) => (u.id === user.id ? user : u)) : [...prev.users, user],
+        };
+      });
+      persistSessionUser(user.id);
+      await refreshDataset();
+      return user;
+    },
+    [persistSessionUser, refreshDataset]
+  );
+
+  const beginKyuuconSignIn = useCallback((redirectPath: string): void => {
+    window.location.assign(apiClient.kyuuconStartUrl(redirectPath));
+  }, []);
+
+  const completeKyuuconLoginTicket = useCallback(
+    async (loginTicket: string): Promise<User> => {
+      const { user } = await apiClient.redeemKyuuconLoginTicket(loginTicket);
+      return adoptSignedInUser(user);
+    },
+    [adoptSignedInUser]
+  );
+
+  const finishKyuuconOnboarding = useCallback(
+    async (onboardingToken: string, displayName: string): Promise<User> => {
+      const { user } = await apiClient.completeKyuuconSignIn(onboardingToken, displayName);
+      return adoptSignedInUser(user);
+    },
+    [adoptSignedInUser]
+  );
+
+  const demoKyuuconSignIn = useCallback(
+    async (account: DemoKyuuconAccount) => {
+      const outcome = apiClient.demoKyuuconSignIn(account);
+      if (outcome.kind === 'onboarding') return outcome;
+      const user = await adoptSignedInUser(outcome.auth.user);
+      return { kind: 'session' as const, user, linked: outcome.linked };
+    },
+    [adoptSignedInUser]
+  );
+
   const logout = useCallback(async (): Promise<void> => {
     await apiClient.logout();
     persistSessionUser(null);
@@ -815,6 +880,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loginWithEmail,
       loginWithGoogle,
       loginWithDemoAccount,
+      beginKyuuconSignIn,
+      completeKyuuconLoginTicket,
+      finishKyuuconOnboarding,
+      demoKyuuconSignIn,
       logout,
       switchViewMode,
       updateProfile,
@@ -850,6 +919,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loginWithEmail,
       loginWithGoogle,
       loginWithDemoAccount,
+      beginKyuuconSignIn,
+      completeKyuuconLoginTicket,
+      finishKyuuconOnboarding,
+      demoKyuuconSignIn,
       logout,
       switchViewMode,
       updateProfile,

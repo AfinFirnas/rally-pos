@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Navigate, useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowRight,
@@ -24,6 +24,13 @@ import {
   displayNameCheckMessage,
   useDisplayNameAvailability,
 } from '../lib/useDisplayNameAvailability';
+import { DemoKyuuconModal, KyuuconButton } from '../components/auth/KyuuconSignIn';
+import { apiClient } from '../services/apiClient';
+import {
+  KYUUCON_COMPLETE_PATH,
+  type DemoKyuuconAccount,
+  type KyuuconSsoConfig,
+} from '../lib/kyuuconSso';
 
 export const AuthPage: React.FC = () => {
   const {
@@ -33,6 +40,8 @@ export const AuthPage: React.FC = () => {
     loginWithEmail,
     loginWithGoogle,
     loginWithDemoAccount,
+    beginKyuuconSignIn,
+    demoKyuuconSignIn,
   } = useApp();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -53,6 +62,27 @@ export const AuthPage: React.FC = () => {
   const nameCheck = useDisplayNameAvailability(username, mode === 'register');
   const nameNotice = displayNameCheckMessage(nameCheck);
   const nameBlocked = mode === 'register' && blocksSubmit(nameCheck);
+  // Phase 15: "Continue with KYUUCON" (hidden unless the server enables it;
+  // Demo Mode opens the simulated KYUUCON account picker).
+  const [kyuucon, setKyuucon] = useState<KyuuconSsoConfig | null>(null);
+  const [kyuuconBusy, setKyuuconBusy] = useState(false);
+  const [demoKyuuconOpen, setDemoKyuuconOpen] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void apiClient.getKyuuconSsoConfig().then((config) => {
+      if (!cancelled) setKyuucon(config);
+    });
+    // Back from KYUUCON via the browser's back button (bfcache): re-enable.
+    const onPageShow = (e: PageTransitionEvent) => {
+      if (e.persisted) setKyuuconBusy(false);
+    };
+    window.addEventListener('pageshow', onPageShow);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('pageshow', onPageShow);
+    };
+  }, []);
 
   if (currentUser) {
     return <Navigate to={afterAuthPath} replace />;
@@ -105,6 +135,36 @@ export const AuthPage: React.FC = () => {
       setError(err instanceof Error ? err.message : 'Unable to launch Interactive Demo Preview.');
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  const handleKyuuconLogin = () => {
+    setError(null);
+    if (!kyuucon?.enabled) return;
+    if (kyuucon.mode === 'demo' || isDemoMode) {
+      setDemoKyuuconOpen(true);
+      return;
+    }
+    setKyuuconBusy(true);
+    beginKyuuconSignIn(afterAuthPath);
+  };
+
+  const handleDemoKyuuconChoice = async (account: DemoKyuuconAccount) => {
+    setKyuuconBusy(true);
+    try {
+      const outcome = await demoKyuuconSignIn(account);
+      setDemoKyuuconOpen(false);
+      if (outcome.kind === 'session') {
+        navigate(afterAuthPath, { replace: true });
+      } else {
+        const fragment = new URLSearchParams({ onboarding_token: outcome.onboardingToken, next: afterAuthPath });
+        navigate(`${KYUUCON_COMPLETE_PATH}#${fragment.toString()}`);
+      }
+    } catch (err) {
+      setDemoKyuuconOpen(false);
+      setError(err instanceof Error ? err.message : 'KYUUCON sign-in failed.');
+    } finally {
+      setKyuuconBusy(false);
     }
   };
 
@@ -464,6 +524,18 @@ export const AuthPage: React.FC = () => {
               </svg>
               <span>Continue with Google</span>
             </button>
+
+            {kyuucon?.enabled && (
+              <div className="mt-2.5">
+                <KyuuconButton onClick={handleKyuuconLogin} busy={kyuuconBusy} />
+              </div>
+            )}
+            <DemoKyuuconModal
+              isOpen={demoKyuuconOpen}
+              onClose={() => setDemoKyuuconOpen(false)}
+              onChoose={(account) => void handleDemoKyuuconChoice(account)}
+              busy={kyuuconBusy}
+            />
           </div>
         </div>
       </div>

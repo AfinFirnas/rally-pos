@@ -637,3 +637,9 @@
     animation: none;
   }
 }
+
+/* Phase 15: "Continue with KYUUCON" keeps KYUUCON's fixed brand colors in
+   every Sky Hours theme (inline styles); only the hover shade lives here. */
+.kyuucon-btn:not(:disabled):hover {
+  background-color: #2a1d52 !important;
+}

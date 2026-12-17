@@ -37,6 +37,14 @@ import { buildBoothMap, buildEventBooths, isOrganizerOwnedBooth, upsertById } fr
 import { pickDefaultAdminEventId } from '../lib/adminDefaults';
 import { TransactionItemsList } from '../components/TransactionItemsList';
 import { TicketingIntegrationPanel } from '../components/admin/TicketingIntegrationPanel';
+import { CreateEventTicketingSection } from '../components/admin/CreateEventTicketingSection';
+import {
+  buildCreateEventTicketingInput,
+  EMPTY_CREATE_EVENT_TICKETING,
+  TICKETING_BADGE_LABELS,
+  type CreateEventTicketingDraft,
+} from '../lib/createEventTicketing';
+import type { TicketingConfigInput } from '../lib/ticketVerification';
 import { UNCLAIMED_LABEL, WALK_UP_LABEL } from '../lib/walkUp';
 import { soundFeedback } from '../lib/soundFeedback';
 import { apiClient, LEDGER_DEFAULT_LIMIT, type LedgerEntry } from '../services/apiClient';
@@ -102,6 +110,8 @@ export const AdminCommandPage: React.FC = () => {
   const [newEventEndDate, setNewEventEndDate] = useState('');
   const [newEventTime, setNewEventTime] = useState('');
   const [newEventVenue, setNewEventVenue] = useState('');
+  // Phase 15: optional 3rd-party ticketing API, saved with the new event.
+  const [newEventTicketing, setNewEventTicketing] = useState<CreateEventTicketingDraft>(EMPTY_CREATE_EVENT_TICKETING);
   const [newMeetupLocations, setNewMeetupLocations] = useState<string[]>([
     ...DEFAULT_MEETUP_LOCATIONS,
   ]);
@@ -423,6 +433,13 @@ export const AdminCommandPage: React.FC = () => {
       setErrorMsg('End date cannot be before the start date.');
       return;
     }
+    let ticketingInput: TicketingConfigInput | null;
+    try {
+      ticketingInput = buildCreateEventTicketingInput(newEventTicketing);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Check the ticketing API fields.');
+      return;
+    }
 
     setCreatingEvent(true);
     setErrorMsg(null);
@@ -438,6 +455,7 @@ export const AdminCommandPage: React.FC = () => {
         end_date: newEventEndDate || undefined,
         event_time: newEventTime.trim() || undefined,
         venue_location: newEventVenue.trim() || undefined,
+        ticketing_verification: ticketingInput,
       });
       setSelectedEventId(newEvent.id);
       setTicketCtaEventId(newEvent.id);
@@ -449,8 +467,13 @@ export const AdminCommandPage: React.FC = () => {
       setNewEventVenue('');
       setNewMeetupLocations([...DEFAULT_MEETUP_LOCATIONS]);
       setNewMeetupLocationInput('');
+      setNewEventTicketing(EMPTY_CREATE_EVENT_TICKETING);
       await soundFeedback.playSuccessChime(false);
-      showToast(`Created draft event "${newEvent.name}". Generate its ticket codes, then Start Event to go live.`);
+      showToast(
+        newEvent.ticketing_provider_type
+          ? `Created draft event "${newEvent.name}" with ${TICKETING_BADGE_LABELS[newEvent.ticketing_provider_type]} ticket verification. Edit it anytime in Ticket Verification.`
+          : `Created draft event "${newEvent.name}". Generate its ticket codes, then Start Event to go live.`
+      );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to create event.');
     } finally {
@@ -1774,6 +1797,11 @@ export const AdminCommandPage: React.FC = () => {
                 />
               </div>
             </div>
+            <CreateEventTicketingSection
+              draft={newEventTicketing}
+              onChange={setNewEventTicketing}
+              disabled={creatingEvent}
+            />
             <button
               type="submit"
               disabled={creatingEvent}
@@ -1803,7 +1831,7 @@ export const AdminCommandPage: React.FC = () => {
                 >
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-base font-bold text-ink">{ev.name}</span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
@@ -1816,6 +1844,22 @@ export const AdminCommandPage: React.FC = () => {
                         >
                           {ev.status}
                         </span>
+                        {ev.ticketing_provider_type && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedEventId(ev.id);
+                              setActiveTab('ticketing');
+                            }}
+                            data-testid="event-ticketing-badge"
+                            title="Open Ticket Verification for this event"
+                            className="inline-flex items-center gap-1 rounded-full border border-line-strong bg-surface px-2 py-0.5 text-[10px] font-semibold text-ink hover:bg-raised"
+                          >
+                            <ShieldCheck className="h-3 w-3" aria-hidden="true" />
+                            {TICKETING_BADGE_LABELS[ev.ticketing_provider_type]}
+                            {!ev.ticketing_enabled && <span className="text-ink-muted">· off</span>}
+                          </button>
+                        )}
                       </div>
                       <EventScheduleMeta event={ev} className="mt-1" />
                       <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink-muted">

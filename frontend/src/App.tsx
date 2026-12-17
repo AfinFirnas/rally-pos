@@ -26,6 +26,7 @@ import { AppProvider, useApp } from './context/AppContext';
 import { InstallAppButton, InstallPwaBanner } from './components/InstallPwaBanner';
 import { AccountMenu } from './components/AccountMenu';
 import { AuthPage } from './pages/AuthPage';
+import { KyuuconCompletePage } from './pages/KyuuconCompletePage';
 import { GlobalProfilePage } from './pages/GlobalProfilePage';
 import { EventsDirectoryPage } from './pages/EventsDirectoryPage';
 import { EventHubPage } from './pages/EventHubPage';
@@ -402,6 +403,7 @@ export const App: React.FC = () => {
           <Routes>
             <Route path="/" element={<RootRedirect />} />
             <Route path="/auth" element={<AuthPage />} />
+            <Route path="/auth/kyuucon/complete" element={<KyuuconCompletePage />} />
             <Route
               path="/profile"
               element={
