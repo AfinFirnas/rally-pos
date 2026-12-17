@@ -363,6 +363,61 @@ class Phase12TicketingDbTests(unittest.TestCase):
         self.assert_http(409, self.check_in, self.new_user(), "KYC26-OK-A1B2C3")
         self.assertEqual(self.upstream.calls, calls)
 
+    def test_new_kyuucon_event_with_zero_local_codes_starts_and_checks_in(self) -> None:
+        """An event created with KYUUCON verification and NO RallyPOS Event
+        Ticket Codes starts cleanly and admits a visitor holding a paid
+        KYUUCON ticket (the organizer card only prompts for Booth codes)."""
+        from app.routers.admin import create_event, update_event_status
+        from app.routers.events import check_in_event
+        from app.schemas import CheckInRequest, CreateEventRequest, UpdateEventStatusRequest
+
+        organizer = self.load_user(ORGANIZER_ID)
+        payload = CreateEventRequest.model_validate(
+            {
+                "name": f"P15 KYUUCON Zero Codes {uuid.uuid4().hex[:6]}",
+                "min_stamp_spend_idr": 20000,
+                "admin_void_pin": "1234",
+                "ticketing_verification": {
+                    "enabled": True,
+                    "provider_type": "kyuucon_2026",
+                    "endpoint_url": "",
+                    "api_key": API_KEY,
+                    "hmac_enabled": True,
+                    "signing_secret": SIGNING_SECRET,
+                    "accepted_event_ids": ACCEPTED,
+                    "timeout_ms": 1000,
+                    "failure_policy": "strict",
+                },
+            }
+        )
+        with self.request_conn() as conn:
+            event = create_event(payload, organizer, conn).event
+        self.assertEqual(event.ticketing_provider_type, "kyuucon_2026")
+        count = self.query_one("SELECT COUNT(*) AS n FROM public.ticket_uids WHERE event_id = %s", (event.id,))
+        self.assertEqual(count["n"], 0)
+
+        with self.request_conn() as conn:
+            started = update_event_status(event.id, UpdateEventStatusRequest(status="active"), organizer, conn)
+        self.assertEqual(started.event.status, "active")
+
+        user_id = self.new_user()
+        with self.request_conn() as conn:
+            res = check_in_event(
+                event.id, CheckInRequest(uid_code="KYC26-OK-Z0C0DE"), self.load_user(user_id), conn
+            )
+        self.assertEqual(res.role_type, "buyer")
+        self.assertIsNone(res.ticket_uid)
+        self.assertTrue(res.ticket_verification.allowed)
+        self.assertEqual(res.participant.holder_name, "Holder C0DE")
+        row = self.query_one(
+            "SELECT external_ticket_code FROM public.event_participants WHERE event_id = %s AND user_id = %s",
+            (event.id, user_id),
+        )
+        self.assertEqual(row["external_ticket_code"], "KYC26-OK-Z0C0DE")
+        # Still no local codes: nothing was minted to make the check-in work.
+        count = self.query_one("SELECT COUNT(*) AS n FROM public.ticket_uids WHERE event_id = %s", (event.id,))
+        self.assertEqual(count["n"], 0)
+
     def test_check_in_with_rejected_ticket_creates_nothing(self) -> None:
         for code, expected in [("KYC26-UNPAID-0001", "not been paid"), ("KYC26-DAY3-0001", "not valid for this event day")]:
             with self.subTest(code=code):

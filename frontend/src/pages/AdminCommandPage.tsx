@@ -10,6 +10,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  Info,
   Flame,
   Gift,
   KeyRound,
@@ -45,6 +46,13 @@ import {
   type CreateEventTicketingDraft,
 } from '../lib/createEventTicketing';
 import type { TicketingConfigInput } from '../lib/ticketVerification';
+import {
+  defaultTicketRole,
+  eventTicketCta,
+  eventTicketSummary,
+  externalTicketingProviderName,
+  ticketCodesExternalBanner,
+} from '../lib/externalTicketingUi';
 import { UNCLAIMED_LABEL, WALK_UP_LABEL } from '../lib/walkUp';
 import { soundFeedback } from '../lib/soundFeedback';
 import { apiClient, LEDGER_DEFAULT_LIMIT, type LedgerEntry } from '../services/apiClient';
@@ -210,6 +218,22 @@ export const AdminCommandPage: React.FC = () => {
     }
     return counts;
   }, [liveDataset.ticket_uids]);
+
+  const boothCodeCountByEvent = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const t of liveDataset.ticket_uids) {
+      if (t.role_type !== 'merchant') continue;
+      counts.set(t.event_id, (counts.get(t.event_id) ?? 0) + 1);
+    }
+    return counts;
+  }, [liveDataset.ticket_uids]);
+
+  // External ticketing (KYUUCON / custom / mock): visitors are verified live,
+  // so the Ticket Codes generator defaults to Booth codes for that event.
+  const selectedExternalProvider = externalTicketingProviderName(selectedEvent);
+  useEffect(() => {
+    setTicketRole(defaultTicketRole(selectedExternalProvider));
+  }, [selectedEvent?.id, selectedExternalProvider]);
 
   // tenant_events.id -> booth joined with its brand (for ledger / fraud rows)
   const boothMap = useMemo(() => buildBoothMap(liveDataset), [liveDataset]);
@@ -1462,6 +1486,16 @@ export const AdminCommandPage: React.FC = () => {
       {/* TAB 3: TICKET UID GENERATOR & CSV IMPORT */}
       {activeTab === 'tickets' && selectedEvent && (
         <div className="grid gap-6 lg:grid-cols-12">
+          {selectedExternalProvider && (
+            <div
+              role="note"
+              data-testid="ticket-codes-external-banner"
+              className="flex items-start gap-2 rounded-xl border border-info-500/30 bg-info-500/10 px-4 py-2.5 text-xs text-info-200 lg:col-span-12"
+            >
+              <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{ticketCodesExternalBanner(selectedExternalProvider)}</span>
+            </div>
+          )}
           <div className="space-y-4 lg:col-span-5">
             <div className="rounded-2xl border border-line bg-surface/95 p-5">
               <h2 className="flex items-center gap-2 text-base font-bold text-ink">
@@ -1478,8 +1512,17 @@ export const AdminCommandPage: React.FC = () => {
                   onChange={(e) => setTicketRole(e.target.value as TicketRoleType)}
                   className="rounded-xl border border-line-strong bg-recess px-3 py-2 text-xs font-semibold text-ink"
                 >
-                  <option value="buyer">Visitor Ticket (BYR)</option>
-                  <option value="merchant">Tenant Booth (SLR)</option>
+                  {selectedExternalProvider ? (
+                    <>
+                      <option value="merchant">Tenant Booth (SLR)</option>
+                      <option value="buyer">Visitor Comp Pass (BYR)</option>
+                    </>
+                  ) : (
+                    <>
+                      <option value="buyer">Visitor Ticket (BYR)</option>
+                      <option value="merchant">Tenant Booth (SLR)</option>
+                    </>
+                  )}
                 </select>
                 <input
                   type="number"
@@ -1819,8 +1862,15 @@ export const AdminCommandPage: React.FC = () => {
             {liveDataset.events.map((ev) => {
               const pinRevealed = revealedPinEventIds.has(ev.id);
               const ticketCount = ticketCountByEvent.get(ev.id) ?? 0;
-              const showTicketCta =
-                ev.status !== 'archived' && (ticketCtaEventId === ev.id || ticketCount === 0);
+              const boothCodeCount = boothCodeCountByEvent.get(ev.id) ?? 0;
+              const externalProvider = externalTicketingProviderName(ev);
+              const ticketCta = eventTicketCta({
+                archived: ev.status === 'archived',
+                providerName: externalProvider,
+                ticketCount,
+                boothCodeCount,
+                justCreated: ticketCtaEventId === ev.id,
+              });
               const editingMeetups = editingMeetupEventId === ev.id;
               return (
                 <div
@@ -1863,8 +1913,11 @@ export const AdminCommandPage: React.FC = () => {
                       </div>
                       <EventScheduleMeta event={ev} className="mt-1" />
                       <p className="mt-1 flex flex-wrap items-center gap-1 text-xs text-ink-muted">
-                        Min Stamp: {formatIdr(ev.min_stamp_spend_idr)} &middot; {ticketCount}{' '}
-                        {ticketCount === 1 ? 'ticket' : 'tickets'} &middot; Void PIN:
+                        Min Stamp: {formatIdr(ev.min_stamp_spend_idr)} &middot;{' '}
+                        <span data-testid="event-ticket-summary">
+                          {eventTicketSummary(externalProvider, ticketCount, boothCodeCount)}
+                        </span>{' '}
+                        &middot; Void PIN:
                         <code className="font-mono text-warning-300">
                           {pinRevealed ? ev.admin_void_pin : '••••••'}
                         </code>
@@ -1916,20 +1969,36 @@ export const AdminCommandPage: React.FC = () => {
                     </div>
                   </div>
 
-                  {showTicketCta && (
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success-500/30 bg-success-500/10 px-3 py-2 text-xs">
-                      <span className="text-success-200">
-                        {ticketCount === 0
-                          ? 'No Event Ticket Codes yet. Visitors and booths need one to check in.'
-                          : 'Ready for check-in? Generate more Event Ticket Codes.'}
+                  {ticketCta.kind === 'external' && (
+                    <div
+                      data-testid="event-external-ticketing-strip"
+                      className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-info-500/30 bg-info-500/10 px-3 py-2 text-xs"
+                    >
+                      <span className="flex items-start gap-1.5 text-info-200">
+                        <Info className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        {ticketCta.message}
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => goToTicketGenerator(ev.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-info-500/40 px-3 py-1.5 font-semibold text-info-200 hover:bg-info-500/15"
+                      >
+                        {ticketCta.buttonLabel}
+                        <ArrowRight className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  )}
+
+                  {ticketCta.kind === 'local' && (
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-success-500/30 bg-success-500/10 px-3 py-2 text-xs">
+                      <span className="text-success-200">{ticketCta.message}</span>
                       <button
                         type="button"
                         onClick={() => goToTicketGenerator(ev.id)}
                         className="inline-flex items-center gap-1 rounded-lg bg-success-600 px-3 py-1.5 font-bold text-on-brand hover:bg-success-500"
                       >
                         <Ticket className="h-3.5 w-3.5" />
-                        Generate Ticket Codes
+                        {ticketCta.buttonLabel}
                         <ArrowRight className="h-3.5 w-3.5" />
                       </button>
                     </div>
