@@ -18,12 +18,29 @@ from .routers import leaderboard, live, meetups
 from .sales.router import router as sales_router
 from .services.ticketing import http as ticketing_http
 
-
 logger = logging.getLogger(__name__)
 
 
+def _error_response(
+    status_code: int,
+    message: str,
+    detail: Any,
+    *,
+    headers: dict[str, str] | None = None,
+    extra: dict[str, Any] | None = None,
+) -> JSONResponse:
+    content: dict[str, Any] = {
+        "error": message,
+        "message": message,
+        "detail": detail,
+    }
+    if extra:
+        content.update(extra)
+    return JSONResponse(status_code=status_code, content=content, headers=headers)
+
+
 async def _meetup_cleanup_loop() -> None:
-    """Phase 14: delete expired meetups every minute (and tell live clients)."""
+    """Phase 14: delete expired meetups every minute and broadcast meetup.deleted."""
     while True:
         await asyncio.sleep(meetups.MEETUP_CLEANUP_INTERVAL_SECONDS)
         try:
@@ -35,7 +52,6 @@ async def _meetup_cleanup_loop() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     init_pool()
-    # One pooled HTTP client for 3rd-party ticket lookups (Phase 12).
     await ticketing_http.startup()
     cleanup_task = asyncio.create_task(_meetup_cleanup_loop())
     try:
@@ -66,38 +82,24 @@ app.add_middleware(
 
 @app.exception_handler(HTTPException)
 async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse:
-    message = str(exc.detail)
-    content: dict[str, Any] = {
-        "error": message,
-        "message": message,
-        "detail": exc.detail,
-    }
-    # Phase 13: a 409 out-of-stock checkout names the item and what is left.
     stock = getattr(exc, "stock", None)
-    if stock is not None:
-        content["stock"] = stock
-    return JSONResponse(
-        status_code=exc.status_code,
-        content=content,
+    return _error_response(
+        exc.status_code,
+        str(exc.detail),
+        exc.detail,
         headers=exc.headers,
+        extra={"stock": stock} if stock is not None else None,
     )
 
 
 @app.exception_handler(RequestValidationError)
 async def validation_exception_handler(_: Request, exc: RequestValidationError) -> JSONResponse:
-    # Drop `ctx`: for custom validators it holds the raw ValueError object, which
-    # is not JSON-serializable and would turn this 422 into a 500.
+    # Drop `ctx`: custom validators store raw ValueError objects that fail JSON encoding.
     errors = [{k: v for k, v in err.items() if k != "ctx"} for err in exc.errors()]
-    first_msg = errors[0].get("msg", "Invalid request payload.") if errors else "Invalid request payload."
-    first_msg = first_msg.removeprefix("Value error, ")
-    return JSONResponse(
-        status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-        content={
-            "error": first_msg,
-            "message": first_msg,
-            "detail": errors,
-        },
-    )
+    first_msg = (
+        errors[0].get("msg", "Invalid request payload.") if errors else "Invalid request payload."
+    ).removeprefix("Value error, ")
+    return _error_response(status.HTTP_422_UNPROCESSABLE_ENTITY, first_msg, errors)
 
 
 @app.get("/health", tags=["health"])

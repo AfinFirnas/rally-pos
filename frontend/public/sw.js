@@ -4,9 +4,7 @@ const APP_SHELL_URLS = ['/', '/index.html', '/manifest.json'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => {
-      return cache.addAll(APP_SHELL_URLS).catch(() => undefined);
-    })
+    caches.open(CACHE_NAME).then((cache) => cache.addAll(APP_SHELL_URLS).catch(() => undefined))
   );
   self.skipWaiting();
 });
@@ -17,9 +15,7 @@ self.addEventListener('activate', (event) => {
       .keys()
       .then((keys) =>
         Promise.all(
-          keys
-            .filter((key) => key !== CACHE_NAME)
-            .map((obsoleteKey) => caches.delete(obsoleteKey))
+          keys.filter((key) => key !== CACHE_NAME).map((obsoleteKey) => caches.delete(obsoleteKey))
         )
       )
       .then(() => self.clients.claim())
@@ -33,60 +29,52 @@ self.addEventListener('message', (event) => {
 });
 
 function shouldBypassCache(url) {
-  if (url.origin !== self.location.origin) {
-    return true;
+  return url.origin !== self.location.origin || url.pathname.startsWith('/api/');
+}
+
+function cacheIfValid(request, response, requireBasic = false) {
+  if (!response || !response.ok) return;
+  if (requireBasic && response.type !== 'basic') return;
+  const copy = response.clone();
+  caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
+}
+
+async function handleNavigateRequest(request) {
+  try {
+    const response = await fetch(request);
+    cacheIfValid(request, response);
+    return response;
+  } catch {
+    return (
+      (await caches.match(request)) ||
+      (await caches.match('/index.html')) ||
+      (await caches.match('/'))
+    );
   }
-  const path = url.pathname;
-  return path.startsWith('/api/');
+}
+
+async function handleStaticAssetRequest(request) {
+  const cachedResponse = await caches.match(request);
+  const networkFetch = fetch(request)
+    .then((networkResponse) => {
+      cacheIfValid(request, networkResponse, true);
+      return networkResponse;
+    })
+    .catch(() => cachedResponse);
+
+  return cachedResponse || networkFetch;
 }
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
-  if (request.method !== 'GET') {
-    return;
-  }
+  if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  if (shouldBypassCache(url)) {
-    return;
-  }
+  if (shouldBypassCache(url)) return;
 
-  // SPA navigation requests: Network-first with cached index.html fallback
-  if (request.mode === 'navigate') {
-    event.respondWith(
-      fetch(request)
-        .then((response) => {
-          if (response && response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return response;
-        })
-        .catch(async () => {
-          const cachedRoute = await caches.match(request);
-          if (cachedRoute) return cachedRoute;
-          const cachedIndex = await caches.match('/index.html');
-          if (cachedIndex) return cachedIndex;
-          return caches.match('/');
-        })
-    );
-    return;
-  }
-
-  // Static assets: Stale-While-Revalidate
   event.respondWith(
-    caches.match(request).then((cachedResponse) => {
-      const networkFetch = fetch(request)
-        .then((networkResponse) => {
-          if (networkResponse && networkResponse.ok && networkResponse.type === 'basic') {
-            const copy = networkResponse.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-          }
-          return networkResponse;
-        })
-        .catch(() => cachedResponse);
-
-      return cachedResponse || networkFetch;
-    })
+    request.mode === 'navigate'
+      ? handleNavigateRequest(request)
+      : handleStaticAssetRequest(request)
   );
 });

@@ -1,6 +1,7 @@
 import React from 'react';
-import { CheckCircle2, Copy, Info, Plus, Ticket, Upload } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Info, Plus, Ticket, Upload } from 'lucide-react';
 import { ticketCodesExternalBanner } from '../../../../lib/externalTicketingUi';
+import { useCopyFeedback } from '../../../../lib/useCopyFeedback';
 import type { Event, TicketRoleType } from '../../../../types/types';
 import type { TicketCodeTools } from './useTicketCodes';
 
@@ -8,10 +9,11 @@ import type { TicketCodeTools } from './useTicketCodes';
 export const TicketCodesTab: React.FC<{ selectedEvent: Event; tickets: TicketCodeTools }> = ({ selectedEvent, tickets }) => {
   const {
     ticketRole, setTicketRole, ticketBatchCount, setTicketBatchCount, ticketSearch, setTicketSearch,
-    csvBulkText, setCsvBulkText, copiedTicketId, setCopiedTicketId,
+    csvBulkText, setCsvBulkText,
     userMap, eventTickets, selectedExternalProvider,
     handleGenerateTickets, processCsvTicketLines, handleCsvFileUpload,
   } = tickets;
+  const { copiedKey: copiedTicketId, copy } = useCopyFeedback(1200);
   return (
     <div className="grid gap-6 lg:grid-cols-12">
       {selectedExternalProvider && (
@@ -159,15 +161,15 @@ export const TicketCodesTab: React.FC<{ selectedEvent: Event; tickets: TicketCod
                   )}
                   <button
                     type="button"
-                    onClick={() => {
-                      void navigator.clipboard?.writeText(t.uid_code);
-                      setCopiedTicketId(t.id);
-                      window.setTimeout(() => setCopiedTicketId(null), 1200);
-                    }}
+                    onClick={() => void copy(t.uid_code, t.id)}
                     className="rounded-lg bg-raised p-1.5 text-ink-soft hover:text-ink"
                     title="Copy Event Ticket Code"
                   >
-                    <Copy className="h-3.5 w-3.5" />
+                    {copiedTicketId === t.id ? (
+                      <Check className="h-3.5 w-3.5 text-success-400" />
+                    ) : (
+                      <Copy className="h-3.5 w-3.5" />
+                    )}
                   </button>
                   {copiedTicketId === t.id && (
                     <span className="text-[10px] text-success-300">Copied</span>

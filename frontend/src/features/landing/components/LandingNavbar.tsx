@@ -3,8 +3,14 @@ import { Link } from 'react-router-dom';
 import { ArrowRight, Menu, QrCode, X } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { OfflineSyncBadge } from '../../../components/OfflineSyncBadge';
-import { LANDING_SECTIONS, landingNavCta, type LandingSectionId } from '../landingRoutes';
-import { ThemePicker } from './ThemePicker';
+import {
+  AUTH_PATH,
+  AUTH_REGISTER_PATH,
+  LANDING_SECTIONS,
+  landingNavCta,
+  type LandingSectionId,
+} from '../landingRoutes';
+import { ThemeToggle } from './ThemeToggle';
 
 /** Smooth-scroll to an in-page section (instant when reduced motion is requested). */
 export function scrollToSection(id: LandingSectionId): void {
@@ -36,7 +42,7 @@ export const LandingNavbar: React.FC = () => {
   return (
     <header className="sticky top-0 z-40 border-b border-line sky-chrome">
       {/* 3-column grid on md+: the section links stay dead-center whatever the
-          side columns hold (theme name, sync state, signed-in CTA). */}
+          side columns hold (sync state, signed-in CTA). */}
       <div className="mx-auto grid h-14 max-w-7xl grid-cols-[1fr_auto] items-center gap-2 px-3 sm:gap-3 sm:px-4 md:grid-cols-[1fr_auto_1fr]">
         <Link to="/" className="flex min-w-0 items-center gap-2 justify-self-start text-ink" aria-label="RallyPOS home">
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand">
@@ -63,23 +69,39 @@ export const LandingNavbar: React.FC = () => {
           ))}
         </nav>
 
-        <div className="flex shrink-0 items-center gap-1.5 justify-self-end sm:gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 justify-self-end max-[359px]:gap-1 sm:gap-2">
           <OfflineSyncBadge pill labelFrom="lg" />
-          <span className="hidden lg:block">
-            <ThemePicker />
-          </span>
-          <span className="lg:hidden">
-            <ThemePicker compact />
-          </span>
+          <ThemeToggle />
 
-          <Link
-            to={cta.to}
-            className="inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap rounded-full border border-brand-highlight/60 bg-brand/15 px-3 text-xs font-semibold tracking-wide text-ink transition hover:bg-brand/25"
-          >
-            <span className="hidden md:inline">{cta.label}</span>
-            <span className="md:hidden">{cta.shortLabel}</span>
-            {currentUser && <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />}
-          </Link>
+          {currentUser ? (
+            <Link
+              to={cta.to}
+              className="inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap rounded-full border border-brand-highlight/60 bg-brand/15 px-3 text-xs font-semibold tracking-wide text-ink transition hover:bg-brand/25"
+            >
+              <span className="hidden md:inline">{cta.label}</span>
+              <span className="md:hidden">{cta.shortLabel}</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </Link>
+          ) : (
+            <>
+              <Link
+                to={AUTH_PATH}
+                className="landing-nav-link hidden h-8 items-center whitespace-nowrap rounded-lg px-2.5 text-xs font-medium text-ink-muted transition hover:text-ink sm:inline-flex"
+              >
+                Sign in
+              </Link>
+              <Link
+                to={AUTH_REGISTER_PATH}
+                className="group inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg bg-brand px-3.5 text-xs font-semibold text-on-brand transition hover:bg-brand-hover max-[359px]:px-2"
+              >
+                Sign up
+                <ArrowRight
+                  className="h-3.5 w-3.5 transition-transform group-hover:translate-x-0.5 motion-reduce:transform-none max-[359px]:hidden"
+                  aria-hidden="true"
+                />
+              </Link>
+            </>
+          )}
 
           <button
             type="button"

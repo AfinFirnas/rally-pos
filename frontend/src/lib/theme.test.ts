@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   DEFAULT_THEME,
+  LAST_DARK_THEME_KEY,
   THEMES,
   THEME_STORAGE_KEY,
   applyTheme,
@@ -13,6 +14,7 @@ import {
   isThemeId,
   setTheme,
   skyGradientCss,
+  toggleDarkLightTheme,
 } from './theme';
 
 function memoryStorage(initial: Record<string, string> = {}) {
@@ -130,6 +132,50 @@ test('theme: setTheme applies and persists; storage failures are non-fatal', () 
 
   assert.doesNotThrow(() => setTheme('sunset', { storage: throwingStorage(), root: el }));
   assert.equal(root.dataset.theme, 'sunset');
+});
+
+test('theme: toggle goes dawn -> morning -> dawn from the default', () => {
+  const { root, el } = fakeRoot();
+  const storage = memoryStorage();
+  assert.equal(getActiveTheme(el), 'dawn');
+  assert.equal(toggleDarkLightTheme({ storage, root: el }), 'morning');
+  assert.equal(root.dataset.theme, 'morning');
+  assert.equal(storage.data.get(THEME_STORAGE_KEY), 'morning');
+  assert.equal(storage.data.get(LAST_DARK_THEME_KEY), 'dawn');
+  assert.equal(toggleDarkLightTheme({ storage, root: el }), 'dawn');
+  assert.equal(root.dataset.theme, 'dawn');
+});
+
+test('theme: toggle returns to the dark sky chosen with setTheme', () => {
+  for (const dark of ['midnight', 'sunset'] as const) {
+    const { el } = fakeRoot();
+    const storage = memoryStorage();
+    setTheme(dark, { storage, root: el });
+    assert.equal(storage.data.get(LAST_DARK_THEME_KEY), dark);
+    assert.equal(toggleDarkLightTheme({ storage, root: el }), 'morning');
+    assert.equal(storage.data.get(LAST_DARK_THEME_KEY), dark, 'a light sky never overwrites it');
+    assert.equal(toggleDarkLightTheme({ storage, root: el }), dark);
+  }
+});
+
+test('theme: toggle remembers a dark sky that was only painted on load', () => {
+  const { el } = fakeRoot();
+  const storage = memoryStorage({ [THEME_STORAGE_KEY]: 'sunset' });
+  initTheme({ storage, root: el });
+  toggleDarkLightTheme({ storage, root: el });
+  assert.equal(toggleDarkLightTheme({ storage, root: el }), 'sunset');
+});
+
+test('theme: a bad or unreadable last-dark value falls back to dawn', () => {
+  for (const bad of ['neon', 'morning', '']) {
+    const { root, el } = fakeRoot();
+    root.dataset.theme = 'morning';
+    const storage = memoryStorage({ [LAST_DARK_THEME_KEY]: bad });
+    assert.equal(toggleDarkLightTheme({ storage, root: el }), 'dawn');
+  }
+  const { root, el } = fakeRoot();
+  root.dataset.theme = 'morning';
+  assert.equal(toggleDarkLightTheme({ storage: throwingStorage(), root: el }), 'dawn');
 });
 
 test('theme: initTheme re-applies the stored sky', () => {

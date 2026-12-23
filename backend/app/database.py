@@ -11,10 +11,15 @@ from psycopg_pool import ConnectionPool
 
 from .config import settings
 
+_POOL_MIN_SIZE = 1
+_POOL_MAX_SIZE = 10
+_ACQUIRE_TIMEOUT_SECONDS = 10.0
+_HEALTH_TIMEOUT_SECONDS = 3.0
+
 pool = ConnectionPool(
     conninfo=settings.database_url,
-    min_size=1,
-    max_size=10,
+    min_size=_POOL_MIN_SIZE,
+    max_size=_POOL_MAX_SIZE,
     open=False,
     kwargs={
         "row_factory": dict_row,
@@ -24,8 +29,7 @@ pool = ConnectionPool(
 
 
 def init_pool() -> None:
-    # Pool is created with open=False, so it is always 'closed' until first opened.
-    pool.open(wait=True, timeout=10.0)
+    pool.open(wait=True, timeout=_ACQUIRE_TIMEOUT_SECONDS)
 
 
 def close_pool() -> None:
@@ -33,12 +37,10 @@ def close_pool() -> None:
 
 
 def get_db() -> Iterator[Connection[dict[str, Any]]]:
-    # Only failures to *acquire* a connection are a 503. Errors raised by the
-    # route itself (HTTPException 404/409/422, validation errors, ...) are thrown
-    # back into this generator at `yield` and must propagate unchanged.
+    """Yield a pooled DB connection. Only connection acquisition failures map to 503."""
     with ExitStack() as stack:
         try:
-            conn = stack.enter_context(pool.connection(timeout=10.0))
+            conn = stack.enter_context(pool.connection(timeout=_ACQUIRE_TIMEOUT_SECONDS))
         except Exception as exc:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -49,7 +51,7 @@ def get_db() -> Iterator[Connection[dict[str, Any]]]:
 
 def check_database_health() -> bool:
     try:
-        with pool.connection(timeout=3.0) as conn:
+        with pool.connection(timeout=_HEALTH_TIMEOUT_SECONDS) as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT 1 AS ok")
                 row = cur.fetchone()

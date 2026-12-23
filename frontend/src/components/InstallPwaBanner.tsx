@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Download, Share, Smartphone, X } from 'lucide-react';
 
 interface BeforeInstallPromptEvent extends Event {
@@ -15,10 +15,7 @@ const DISMISS_STORAGE_KEY = 'rallypos_pwa_banner_dismissed_v1';
 function detectStandaloneMode(): boolean {
   if (typeof window === 'undefined') return false;
   const nav = window.navigator as Navigator & { standalone?: boolean };
-  return (
-    window.matchMedia('(display-mode: standalone)').matches ||
-    nav.standalone === true
-  );
+  return window.matchMedia('(display-mode: standalone)').matches || nav.standalone === true;
 }
 
 function detectIosSafari(): boolean {
@@ -29,15 +26,16 @@ function detectIosSafari(): boolean {
   return isIos && isSafari;
 }
 
-// The browser fires beforeinstallprompt once, usually before anyone is signed
-// in. Capture it at module load so components mounted later (the account menu
-// after sign-in) can still offer the native install prompt.
+// Capture beforeinstallprompt at module load so components mounted after sign-in
+// can still trigger the native install dialog.
 let capturedPrompt: BeforeInstallPromptEvent | null = null;
 const promptListeners = new Set<(e: BeforeInstallPromptEvent | null) => void>();
-function setCapturedPrompt(e: BeforeInstallPromptEvent | null) {
-  capturedPrompt = e;
-  promptListeners.forEach((fn) => fn(e));
+
+function setCapturedPrompt(event: BeforeInstallPromptEvent | null): void {
+  capturedPrompt = event;
+  promptListeners.forEach((listener) => listener(event));
 }
+
 if (typeof window !== 'undefined') {
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
@@ -47,53 +45,46 @@ if (typeof window !== 'undefined') {
 }
 
 export function usePwaInstall() {
-  const [deferredPrompt, setDeferredPrompt] =
-    useState<BeforeInstallPromptEvent | null>(() => capturedPrompt);
-  const [isInstalled, setIsInstalled] = useState<boolean>(() =>
-    detectStandaloneMode()
+  const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(
+    () => capturedPrompt
   );
+  const [isInstalled, setIsInstalled] = useState<boolean>(() => detectStandaloneMode());
   const [isIosSafari] = useState<boolean>(() => detectIosSafari());
 
   useEffect(() => {
     promptListeners.add(setDeferredPrompt);
     setDeferredPrompt(capturedPrompt);
 
-    const handleAppInstalled = () => {
+    const markInstalled = () => {
       setIsInstalled(true);
       setDeferredPrompt(null);
     };
 
     const mediaQuery = window.matchMedia('(display-mode: standalone)');
     const handleDisplayChange = (e: MediaQueryListEvent) => {
-      if (e.matches) {
-        setIsInstalled(true);
-        setDeferredPrompt(null);
-      }
+      if (e.matches) markInstalled();
     };
 
-    window.addEventListener('appinstalled', handleAppInstalled);
+    window.addEventListener('appinstalled', markInstalled);
     mediaQuery.addEventListener('change', handleDisplayChange);
 
     return () => {
       promptListeners.delete(setDeferredPrompt);
-      window.removeEventListener('appinstalled', handleAppInstalled);
+      window.removeEventListener('appinstalled', markInstalled);
       mediaQuery.removeEventListener('change', handleDisplayChange);
     };
   }, []);
 
-  const promptInstall = async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
-    if (!deferredPrompt) {
-      return 'unavailable';
-    }
+  const promptInstall = useCallback(async (): Promise<'accepted' | 'dismissed' | 'unavailable'> => {
+    if (!deferredPrompt) return 'unavailable';
     await deferredPrompt.prompt();
     const choice = await deferredPrompt.userChoice;
     if (choice.outcome === 'accepted') {
       setIsInstalled(true);
     }
-    // A prompt event can only be used once.
     setCapturedPrompt(null);
     return choice.outcome;
-  };
+  }, [deferredPrompt]);
 
   return {
     canNativeInstall: Boolean(deferredPrompt) && !isInstalled,
@@ -111,9 +102,7 @@ export const InstallAppButton: React.FC<InstallAppButtonProps> = ({ className = 
   const { canNativeInstall, isInstalled, isIosSafari, promptInstall } = usePwaInstall();
   const [showIosTip, setShowIosTip] = useState(false);
 
-  if (isInstalled || (!canNativeInstall && !isIosSafari)) {
-    return null;
-  }
+  if (isInstalled || (!canNativeInstall && !isIosSafari)) return null;
 
   const handleClick = async () => {
     if (canNativeInstall) {
@@ -127,7 +116,7 @@ export const InstallAppButton: React.FC<InstallAppButtonProps> = ({ className = 
     <div className="relative">
       <button
         type="button"
-        onClick={handleClick}
+        onClick={() => void handleClick()}
         className={`inline-flex items-center gap-1.5 rounded-lg border border-accent-500/40 bg-accent-500/15 px-3 py-1.5 text-xs font-semibold text-accent-200 transition hover:bg-accent-500/25 ${className}`}
       >
         <Download className="h-3.5 w-3.5" />
@@ -149,8 +138,7 @@ export const InstallAppButton: React.FC<InstallAppButtonProps> = ({ className = 
           </div>
           <p className="text-ink-soft">
             Tap the Safari <Share className="mx-0.5 inline h-3.5 w-3.5 text-brand-highlight" />{' '}
-            <strong>Share</strong> button, then select{' '}
-            <strong>Add to Home Screen</strong>.
+            <strong>Share</strong> button, then select <strong>Add to Home Screen</strong>.
           </p>
         </div>
       )}
@@ -165,17 +153,11 @@ export const InstallPwaBanner: React.FC = () => {
     return window.localStorage.getItem(DISMISS_STORAGE_KEY) === '1';
   });
 
-  if (isInstalled || dismissed || (!canNativeInstall && !isIosSafari)) {
-    return null;
-  }
+  if (isInstalled || dismissed || (!canNativeInstall && !isIosSafari)) return null;
 
   const handleDismiss = () => {
     setDismissed(true);
     window.localStorage.setItem(DISMISS_STORAGE_KEY, '1');
-  };
-
-  const handleInstall = async () => {
-    await promptInstall();
   };
 
   return (
@@ -196,7 +178,8 @@ export const InstallPwaBanner: React.FC = () => {
               </p>
             ) : (
               <p className="text-ink-soft">
-                Save your Event Pass to your home screen for quick QR scanning even in low-signal halls.
+                Save your Event Pass to your home screen for quick QR scanning even in low-signal
+                halls.
               </p>
             )}
           </div>
@@ -206,7 +189,7 @@ export const InstallPwaBanner: React.FC = () => {
           {canNativeInstall && (
             <button
               type="button"
-              onClick={handleInstall}
+              onClick={() => void promptInstall()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-brand px-3.5 py-1.5 text-xs font-semibold text-on-brand shadow-sm transition hover:bg-brand-hover"
             >
               <Download className="h-3.5 w-3.5" />

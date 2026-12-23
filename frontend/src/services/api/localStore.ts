@@ -1,11 +1,10 @@
 // ============================================================================
-// Demo Mode store: the whole dataset in localStorage (or memory under Node).
-//
-// Used as the fallback of every API call (see http.ts) and by the UI to keep
-// Demo Mode state across reloads. Older saved stores are migrated on load.
+// Demo Mode store: full dataset persisted in localStorage (or memory in Node).
+// Used as the local fallback for API calls (see http.ts).
 // ============================================================================
 
 import { DEMO_SEED_DATA } from '../../db/seed';
+import { toApiUser, toUserRecord } from '../../features/identity/roles';
 import { withTotalBuyers } from '../../features/sales/ledgerEngine';
 import {
   isLegacyDemoDataset,
@@ -14,11 +13,20 @@ import {
   migratePhase2DemoDataset,
   type Phase1Dataset,
 } from '../../lib/demoMigration';
-import { toApiUser, toUserRecord } from '../../features/identity/roles';
-import { DEFAULT_MEETUP_LOCATIONS } from '../../types/types';
-import type { ClientDataset, DemoSeedDataset, Event, Transaction, User, UserRecord } from '../../types/types';
+import {
+  DEFAULT_MEETUP_LOCATIONS,
+  type ClientDataset,
+  type DemoSeedDataset,
+  type Event,
+  type Transaction,
+  type User,
+  type UserRecord,
+} from '../../types/types';
 
 export const DEMO_STORE_KEY = 'rallypos_demo_dataset_v1';
+
+const SCHEDULE_KEYS = ['start_date', 'end_date', 'event_time', 'venue_location'] as const;
+const SEED_EVENT_BY_ID = new Map(DEMO_SEED_DATA.events.map((event) => [event.id, event]));
 
 let memoryDatasetCache: DemoSeedDataset | null = null;
 
@@ -37,61 +45,60 @@ export function cloneSeedDataset(): DemoSeedDataset {
   return JSON.parse(JSON.stringify(DEMO_SEED_DATA)) as DemoSeedDataset;
 }
 
+function hasRequiredDatasetCollections(parsed: Partial<DemoSeedDataset>): boolean {
+  return (
+    Array.isArray(parsed.users) &&
+    Array.isArray(parsed.events) &&
+    Array.isArray(parsed.tenants) &&
+    Array.isArray(parsed.tenant_events) &&
+    Array.isArray(parsed.user_types) &&
+    Array.isArray(parsed.user_role_assignments)
+  );
+}
+
+function resetToFreshSeed(): DemoSeedDataset {
+  const fresh = cloneSeedDataset();
+  memoryDatasetCache = fresh;
+  return fresh;
+}
+
 export function loadLocalDataset(): DemoSeedDataset {
   if (typeof window === 'undefined') {
-    if (!memoryDatasetCache) {
-      memoryDatasetCache = cloneSeedDataset();
-    }
-    return memoryDatasetCache;
+    return memoryDatasetCache ?? resetToFreshSeed();
   }
+
   try {
     const raw = window.localStorage.getItem(DEMO_STORE_KEY);
-    if (!raw) {
-      const fresh = cloneSeedDataset();
-      memoryDatasetCache = fresh;
-      return fresh;
-    }
+    if (!raw) return resetToFreshSeed();
+
     let parsed = JSON.parse(raw) as DemoSeedDataset;
     let migrated = false;
+
     if (isLegacyDemoDataset(parsed)) {
-      // Pre-Phase-1 save (per-event tenants, item_summary): upgrade in place once.
       parsed = migrateLegacyDemoDataset(parsed, createUuid) as unknown as DemoSeedDataset;
       migrated = true;
     }
     if (isPrePhase2DemoDataset(parsed)) {
-      // Pre-Phase-2 save (users.is_merchant / is_admin): move to role assignments.
       parsed = migratePhase2DemoDataset(parsed as unknown as Phase1Dataset, createUuid);
       migrated = true;
     }
-    if (
-      !Array.isArray(parsed.users) ||
-      !Array.isArray(parsed.events) ||
-      !Array.isArray(parsed.tenants) ||
-      !Array.isArray(parsed.tenant_events) ||
-      !Array.isArray(parsed.user_types) ||
-      !Array.isArray(parsed.user_role_assignments)
-    ) {
-      const fresh = cloneSeedDataset();
-      memoryDatasetCache = fresh;
-      return fresh;
+    if (!hasRequiredDatasetCollections(parsed)) {
+      return resetToFreshSeed();
     }
+
     const transactions = (parsed.transactions ?? []).map(normalizeTransaction);
     const normalized: DemoSeedDataset = {
       ...parsed,
       events: parsed.events.map((e) => normalizeEventMeetupLocations(backfillDemoEventSchedule(e))),
       transactions,
-      // total_buyers is derived; always recompute it from local transactions.
       tenant_events: withTotalBuyers(parsed.tenant_events, transactions),
     };
-    if (migrated) {
-      saveLocalDataset(normalized);
-    }
+
+    if (migrated) saveLocalDataset(normalized);
     memoryDatasetCache = normalized;
     return normalized;
   } catch {
-    const fresh = cloneSeedDataset();
-    memoryDatasetCache = fresh;
-    return fresh;
+    return resetToFreshSeed();
   }
 }
 
@@ -105,12 +112,11 @@ export function saveLocalDataset(dataset: DemoSeedDataset): void {
   }
 }
 
-/** The Demo Mode store as the UI sees it: users hydrated with their roles. */
+/** The Demo Mode store as the UI sees it: users hydrated with roles, claim secrets stripped. */
 export function toClientDataset(dataset: DemoSeedDataset): ClientDataset {
   const { user_types: _types, user_role_assignments: assignments, ...rest } = dataset;
   return {
     ...rest,
-    // Like the live API, the UI never holds walk-up claim secrets.
     transactions: dataset.transactions.map((tx) => (tx.claim_token ? withoutClaimToken(tx) : tx)),
     users: dataset.users.map((u) => toApiUser(u, assignments)),
   };
@@ -121,20 +127,20 @@ export function loadClientDataset(): ClientDataset {
 }
 
 /**
- * Persist UI state to the Demo Mode store. Role tables are never taken from
- * the UI: every role change goes through apiClient, so the stored
- * user_types / user_role_assignments are always the source of truth.
+ * Persist UI state to the Demo Mode store while preserving server-private
+ * claim tokens and role assignment tables.
  */
 export function saveClientDataset(dataset: ClientDataset): void {
   const stored = loadLocalDataset();
-  // Walk-up claim secrets live only in the store: keep them (the UI copy has none).
   const storedTokens = new Map(
     stored.transactions.filter((tx) => tx.claim_token).map((tx) => [tx.id, tx.claim_token])
   );
   saveLocalDataset({
     ...dataset,
     transactions: dataset.transactions.map((tx) =>
-      storedTokens.has(tx.id) && !tx.claim_token ? { ...tx, claim_token: storedTokens.get(tx.id) } : tx
+      storedTokens.has(tx.id) && !tx.claim_token
+        ? { ...tx, claim_token: storedTokens.get(tx.id) }
+        : tx
     ),
     users: dataset.users.map(toUserRecord),
     user_types: stored.user_types,
@@ -142,7 +148,9 @@ export function saveClientDataset(dataset: ClientDataset): void {
   });
 }
 
-export function mutateLocalDataset<T>(mutator: (draft: DemoSeedDataset) => { next: DemoSeedDataset; result: T }): T {
+export function mutateLocalDataset<T>(
+  mutator: (draft: DemoSeedDataset) => { next: DemoSeedDataset; result: T }
+): T {
   const current = loadLocalDataset();
   const { next, result } = mutator(current);
   saveLocalDataset(next);
@@ -150,22 +158,15 @@ export function mutateLocalDataset<T>(mutator: (draft: DemoSeedDataset) => { nex
 }
 
 /** Demo Mode equivalent of attach_roles(): a stored user row plus its roles. */
-export function hydrateUser(ds: Pick<DemoSeedDataset, 'user_role_assignments'>, record: UserRecord): User {
+export function hydrateUser(
+  ds: Pick<DemoSeedDataset, 'user_role_assignments'>,
+  record: UserRecord
+): User {
   return toApiUser(record, ds.user_role_assignments);
 }
 
-// ----------------------------------------------------------------------------
-// Normalizers for rows saved by older builds
-// ----------------------------------------------------------------------------
-
-const SCHEDULE_KEYS = ['start_date', 'end_date', 'event_time', 'venue_location'] as const;
-
-/**
- * Demo stores saved before migration 008 lack schedule fields: seeded events
- * get the seed's values (like the migration's backfill), others stay unset.
- */
 export function backfillDemoEventSchedule(event: Event): Event {
-  const seedEvent = DEMO_SEED_DATA.events.find((e) => e.id === event.id);
+  const seedEvent = SEED_EVENT_BY_ID.get(event.id);
   if (!seedEvent) return event;
   const next = { ...event };
   for (const key of SCHEDULE_KEYS) {
@@ -175,7 +176,6 @@ export function backfillDemoEventSchedule(event: Event): Event {
 }
 
 export function normalizeEventMeetupLocations(event: Event): Event {
-  // Servers before migration 008 omit the schedule fields: treat as unset.
   const schedule = Object.fromEntries(
     SCHEDULE_KEYS.map((key) => [key, event[key] ?? null])
   ) as Pick<Event, (typeof SCHEDULE_KEYS)[number]>;
@@ -192,7 +192,7 @@ export function normalizeTransaction(tx: Transaction): Transaction {
   return { ...tx, items: Array.isArray(tx.items) ? tx.items : [] };
 }
 
-/** The local store keeps claim_token; the UI-facing copy never needs it. */
+/** Strips the walk-up claim_token secret before exposing a transaction to the UI. */
 export function withoutClaimToken(tx: Transaction): Transaction {
   const { claim_token: _secret, ...rest } = tx;
   return rest;

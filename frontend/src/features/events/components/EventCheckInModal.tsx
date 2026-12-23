@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { ArrowRight, BadgeCheck, CheckCircle2, ShieldCheck, Ticket, X } from 'lucide-react';
+import { ArrowRight, BadgeCheck, CheckCircle2, ScanLine, ShieldCheck, Ticket, X } from 'lucide-react';
+import { FullScreenQrScannerModal } from '../../../components/FullScreenQrScannerModal';
 import { type JoinEventResult, useApp } from '../../../context/AppContext';
 import { findUserBooth, findUserBrands } from '../../../lib/booths';
 import { soundFeedback } from '../../../lib/soundFeedback';
 import { apiClient, ApiHttpError } from '../../../services/apiClient';
+import { extractTicketCodeFromQr } from '../ticketQr';
 import { holderPillLabel } from '../ticketVerification';
 import { DemoTicketPills } from './DemoTicketPills';
 import type { Event } from '../../../types/types';
@@ -53,6 +55,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
   );
 
   const [ticketCodeInput, setTicketCodeInput] = useState('');
+  const [scannerOpen, setScannerOpen] = useState(false);
   const [boothNameInput, setBoothNameInput] = useState('');
   const [boothNumberInput, setBoothNumberInput] = useState('');
   const [inlineError, setInlineError] = useState<string | null>(null);
@@ -80,6 +83,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
   useEffect(() => {
     if (isOpen) {
       setTicketCodeInput('');
+      setScannerOpen(false);
       setBoothNameInput('');
       setBoothNumberInput('');
       setInlineError(null);
@@ -152,6 +156,16 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleScanned = (text: string): string | null => {
+    const code = extractTicketCodeFromQr(text);
+    if (!code) return "That QR code doesn't look like an event ticket.";
+    setTicketCodeInput(code.toUpperCase());
+    setInlineError(null);
+    setScannerOpen(false);
+    void soundFeedback.playTapTick();
+    return null;
   };
 
   return (
@@ -250,6 +264,17 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
               >
                 Event Ticket Code
               </label>
+              <button
+                type="button"
+                onClick={() => {
+                  void soundFeedback.unlockAudioContext();
+                  setScannerOpen(true);
+                }}
+                className="mb-2 flex min-h-[44px] w-full items-center justify-center gap-2 rounded-xl border border-accent-500/40 bg-recess px-4 py-2 text-xs font-bold text-ink transition hover:border-accent-400 hover:bg-raised"
+              >
+                <ScanLine className="h-4 w-4 text-brand-highlight" aria-hidden="true" />
+                <span>Scan Ticket QR</span>
+              </button>
               <div className="relative">
                 <Ticket className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-dim" />
                 <input
@@ -384,6 +409,13 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
           </form>
         )}
       </div>
+
+      <FullScreenQrScannerModal
+        isOpen={scannerOpen && !checkInResult}
+        title="Scan Ticket QR"
+        onClose={() => setScannerOpen(false)}
+        onDecode={handleScanned}
+      />
     </div>
   );
 };

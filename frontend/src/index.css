@@ -638,6 +638,46 @@
   }
 }
 
+/* Full-screen QR scanner: camera feed covers the screen, gold scan bar. */
+.tm-scanner-feed {
+  position: absolute !important;
+  inset: 0;
+  overflow: hidden;
+}
+/* Cover without object-fit: the decoder maps the video's box to its frame, so
+   the box must keep the camera's aspect ratio. */
+.tm-scanner-feed video {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  width: auto !important;
+  height: auto !important;
+  min-width: 100%;
+  min-height: 100%;
+  max-width: none;
+}
+.tm-scanline {
+  height: 3px;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, transparent, rgb(var(--tm-gold)), transparent);
+  box-shadow: 0 0 18px 4px rgb(var(--tm-gold) / 0.55);
+  animation: tm-scan 2.4s ease-in-out infinite alternate;
+}
+@keyframes tm-scan {
+  from {
+    transform: translateY(-110px);
+  }
+  to {
+    transform: translateY(110px);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tm-scanline {
+    animation: none;
+  }
+}
+
 /* Phase 15: "Continue with KYUUCON" keeps KYUUCON's fixed brand colors in
    every Sky Hours theme (inline styles); only the hover shade lives here. */
 .kyuucon-btn:not(:disabled):hover {

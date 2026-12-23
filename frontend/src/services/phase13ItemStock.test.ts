@@ -313,10 +313,9 @@ test('Demo Mode: multi-item cart short on one line deducts nothing', async () =>
 // ---------------------------------------------------------------------------
 
 test('Stamp Passport booth modal shows details, not a merchandise list', () => {
-  const src = readFileSync(
-    path.join(process.cwd(), 'src', 'components', 'buyer', 'BuyerDashboardPanel.tsx'),
-    'utf8'
-  );
+  const src = ['BuyerDashboardPanel', 'StampPassportSection', 'BoothDetailsModal']
+    .map((name) => readFileSync(path.join(process.cwd(), 'src', 'components', 'buyer', `${name}.tsx`), 'utf8'))
+    .join('\n');
   assert.match(src, /Tap any booth for booth details\./);
   assert.doesNotMatch(src, /preview its menu/);
   assert.doesNotMatch(src, /Booth Menu/);

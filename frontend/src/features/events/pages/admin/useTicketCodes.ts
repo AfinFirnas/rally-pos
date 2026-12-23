@@ -20,7 +20,6 @@ export function useTicketCodes({ selectedEvent, feedback }: { selectedEvent: Eve
   const [ticketBatchCount, setTicketBatchCount] = useState(5);
   const [ticketSearch, setTicketSearch] = useState('');
   const [csvBulkText, setCsvBulkText] = useState('');
-  const [copiedTicketId, setCopiedTicketId] = useState<string | null>(null);
 
   const userMap = useMemo(
     () => new Map(liveDataset.users.map((u) => [u.id, u])),
@@ -135,7 +134,7 @@ export function useTicketCodes({ selectedEvent, feedback }: { selectedEvent: Eve
 
   return {
     ticketRole, setTicketRole, ticketBatchCount, setTicketBatchCount, ticketSearch, setTicketSearch,
-    csvBulkText, setCsvBulkText, copiedTicketId, setCopiedTicketId,
+    csvBulkText, setCsvBulkText,
     userMap, eventTickets, selectedExternalProvider,
     handleGenerateTickets, processCsvTicketLines, handleCsvFileUpload,
   };

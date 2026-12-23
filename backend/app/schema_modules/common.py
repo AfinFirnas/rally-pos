@@ -1,0 +1,115 @@
+from __future__ import annotations
+
+from datetime import date, datetime
+from typing import Annotated, Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, BeforeValidator, ConfigDict
+
+ViewMode = Literal["buyer", "merchant"]
+EventStatus = Literal["draft", "active", "archived"]
+TicketRoleType = Literal["buyer", "merchant"]
+UserTypeCode = str
+StampType = Literal["checkin", "booth"]
+TransactionStatus = Literal["completed", "voided"]
+ChatSenderRole = Literal["organizer", "buyer", "merchant"]
+ChatMessageType = Literal["admin_announcement", "looking_for"]
+DemoPresetRole = Literal["fresh_buyer", "active_buyer", "merchant", "admin"]
+
+DEFAULT_MEETUP_LOCATIONS: tuple[str, ...] = (
+    "Main Stage",
+    "Photo Zone A",
+    "Cosplay Lounge",
+    "Food Court",
+)
+SOCIAL_HANDLE_MAX_LENGTH = 120
+EVENT_TIME_MAX_LENGTH = 60
+VENUE_LOCATION_MAX_LENGTH = 160
+MAX_STOCK_QTY = 1_000_000
+
+
+def _to_iso(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value.isoformat().replace("+00:00", "Z")
+    return value
+
+
+def _to_str(value: Any) -> Any:
+    if isinstance(value, UUID):
+        return str(value)
+    return value
+
+
+def _to_required_str(value: Any) -> Any:
+    return str(value) if value is not None else value
+
+
+def _to_plain_date(value: Any) -> Any:
+    return value.isoformat() if isinstance(value, date) else value
+
+
+def _to_float(value: Any) -> Any:
+    return float(value) if value is not None else value
+
+
+def _to_uuid_list(value: Any) -> list[str]:
+    return [str(item) for item in (value or [])]
+
+
+StrUUID = Annotated[str, BeforeValidator(_to_required_str)]
+OptionalStrUUID = Annotated[str | None, BeforeValidator(_to_str)]
+UuidStrList = Annotated[list[str], BeforeValidator(_to_uuid_list)]
+IsoDatetime = Annotated[str, BeforeValidator(_to_iso)]
+OptionalIsoDatetime = Annotated[str | None, BeforeValidator(_to_iso)]
+OptionalPlainDate = Annotated[str | None, BeforeValidator(_to_plain_date)]
+CoercedFloat = Annotated[float, BeforeValidator(_to_float)]
+OptionalCoercedFloat = Annotated[float | None, BeforeValidator(_to_float)]
+
+
+class ApiBaseModel(BaseModel):
+    model_config = ConfigDict(from_attributes=True, populate_by_name=True)
+
+
+def normalize_meetup_locations(values: list[str]) -> list[str]:
+    """Trim, reject blanks, de-duplicate (case-insensitive, first wins), require at least one."""
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for raw in values:
+        location = raw.strip()
+        if not location:
+            raise ValueError("Meetup locations cannot be empty.")
+        key = location.casefold()
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(location)
+    if not cleaned:
+        raise ValueError("At least one meetup location is required.")
+    return cleaned
+
+
+def normalize_social_handle(raw: str | None) -> str | None:
+    """Trim a social / portfolio handle; blank means unset."""
+    value = " ".join((raw or "").split())
+    if not value:
+        return None
+    if len(value) > SOCIAL_HANDLE_MAX_LENGTH:
+        raise ValueError(
+            f"Social / portfolio handle must be at most {SOCIAL_HANDLE_MAX_LENGTH} characters."
+        )
+    return value
+
+
+def clean_optional_text(value: str | None, max_length: int, label: str) -> str | None:
+    text = " ".join((value or "").split())
+    if not text:
+        return None
+    if len(text) > max_length:
+        raise ValueError(f"{label} must be at most {max_length} characters.")
+    return text
+
+
+def check_event_date_range(start: date | None, end: date | None) -> None:
+    if end is not None and start is None:
+        raise ValueError("Add a start date before the end date.")
+    if start is not None and end is not None and end < start:
+        raise ValueError("End date cannot be before the start date.")

@@ -2,25 +2,25 @@
 
 Mutating endpoints publish small typed notices AFTER their transaction commits:
 
-    order.created     {transaction_id, tenant_event_id}
-    order.voided      {transaction_id, tenant_event_id}
-    order.claimed     {transaction_id, tenant_event_id, order_id, booth_id,
-                       visitor_username, claimed_at}
+    order.created       {transaction_id, tenant_event_id}
+    order.voided        {transaction_id, tenant_event_id}
+    order.claimed       {transaction_id, tenant_event_id, order_id, booth_id,
+                         visitor_username, claimed_at}
     order.claim_revoked {transaction_id, tenant_event_id, order_id, booth_id}
-    bounty.triggered  {transaction_id, tenant_event_id}
-    bounty.updated    {tenant_event_ids}
-    meetup.created    {message_id, message_type}
-    meetup.closed     {message_id}
-    meetup.updated    {message_id}
+    bounty.triggered    {transaction_id, tenant_event_id}
+    bounty.updated      {tenant_event_ids}
+    meetup.created      {message_id, message_type}
+    meetup.closed       {message_id}
+    meetup.updated      {message_id}
+    meetup.deleted      {message_id}
 
-Payloads carry ids only, never amounts: every subscriber of an event receives
-them, and clients refetch through the normal privacy-aware endpoints. The one
-name is order.claimed's visitor_username, which is the public leaderboard
-handle ("Anonymous" for visitors who opted out), so the booth can spot a
-sniped Claim QR at once.
+Payloads carry IDs only, never amounts: subscribers refetch through the normal
+privacy-aware endpoints. The one name included is order.claimed's
+visitor_username (public leaderboard handle) so the booth can spot a sniped
+Claim QR immediately.
 
-The hub lives in one process. Running several API workers needs a shared
-broker (e.g. PostgreSQL LISTEN/NOTIFY or Redis) behind the same interface.
+The hub lives in one process. Multi-worker deployments need a shared broker
+(e.g. PostgreSQL LISTEN/NOTIFY or Redis) behind the same interface.
 """
 
 from __future__ import annotations
@@ -60,7 +60,6 @@ LIVE_EVENT_TYPES = frozenset(
         "meetup.created",
         "meetup.closed",
         "meetup.updated",
-        # Phase 14: a closed or expired meetup was permanently deleted.
         "meetup.deleted",
     }
 )
@@ -75,18 +74,26 @@ class LiveEvent:
     data: dict[str, Any]
 
     def to_payload(self) -> dict[str, Any]:
-        return {"id": self.id, "type": self.type, "event_id": self.event_id, "at": self.at, **self.data}
+        return {
+            "id": self.id,
+            "type": self.type,
+            "event_id": self.event_id,
+            "at": self.at,
+            **self.data,
+        }
 
 
 @dataclass(eq=False)
 class Subscription:
     event_id: str
     loop: asyncio.AbstractEventLoop
-    queue: asyncio.Queue[LiveEvent] = field(default_factory=lambda: asyncio.Queue(SUBSCRIBER_QUEUE_SIZE))
+    queue: asyncio.Queue[LiveEvent] = field(
+        default_factory=lambda: asyncio.Queue(SUBSCRIBER_QUEUE_SIZE)
+    )
 
 
 def _event_key(event_id: Any) -> str:
-    """One spelling per event: canonical lowercase UUID when it parses."""
+    """Canonical lowercase UUID when valid, otherwise stringified value."""
     try:
         return str(uuid.UUID(str(event_id)))
     except ValueError:
@@ -94,7 +101,7 @@ def _event_key(event_id: Any) -> str:
 
 
 def _offer(sub: Subscription, event: LiveEvent) -> None:
-    """Runs on the subscriber's loop. A slow client drops its oldest notice, never blocks."""
+    """Runs on the subscriber's loop; slow clients drop their oldest notice."""
     if sub.queue.full():
         try:
             sub.queue.get_nowait()
@@ -130,8 +137,13 @@ class LiveEventHub:
                 return len(self._subs.get(_event_key(event_id), ()))
             return sum(len(s) for s in self._subs.values())
 
-    def publish(self, event_id: str, event_type: str, data: dict[str, Any] | None = None) -> LiveEvent:
-        """Thread-safe: callable from sync (threadpool) handlers and from async code."""
+    def publish(
+        self,
+        event_id: str,
+        event_type: str,
+        data: dict[str, Any] | None = None,
+    ) -> LiveEvent:
+        """Thread-safe: callable from sync threadpool handlers and async code."""
         if event_type not in LIVE_EVENT_TYPES:
             raise ValueError(f"Unknown live event type: {event_type}")
         key = _event_key(event_id)
@@ -147,7 +159,7 @@ class LiveEventHub:
         for sub in targets:
             try:
                 sub.loop.call_soon_threadsafe(_offer, sub, event)
-            except RuntimeError:  # loop already closed: the stream is gone
+            except RuntimeError:
                 self.unsubscribe(sub)
         return event
 
@@ -167,11 +179,7 @@ async def sse_stream(
     live_hub: LiveEventHub = hub,
     heartbeat_seconds: float = HEARTBEAT_SECONDS,
 ) -> AsyncIterator[str]:
-    """SSE frames for one subscriber; always unsubscribes when the stream ends.
-
-    Ends when the client disconnects (checked between frames) or when the
-    server cancels the generator; the `finally` covers both.
-    """
+    """Yield SSE frames for one subscriber and always unsubscribe on exit."""
     sub = live_hub.subscribe(event_id)
     try:
         yield f"retry: {SSE_RETRY_MS}\n: connected\n\n"
@@ -193,17 +201,12 @@ def commit_and_publish(
     event_id: Any,
     notices: Iterable[tuple[str, dict[str, Any]]],
 ) -> None:
-    """Commit the request's transaction, then broadcast.
+    """Commit the request's transaction, then broadcast notices.
 
-    A failed COMMIT propagates (the write did not happen); a failed broadcast
-    is only logged.
-
-    The auth dependency already opened a transaction on this connection, so a
-    handler's `with conn.transaction()` is only a savepoint; committing here
-    guarantees subscribers that refetch immediately see the new rows.
+    Commit failures propagate; broadcast failures are logged only.
     """
-    notices = list(notices)
-    if not notices:
+    notice_list = list(notices)
+    if not notice_list:
         return
     try:
         info = getattr(conn, "info", None)
@@ -212,7 +215,8 @@ def commit_and_publish(
     except Exception:
         logger.exception("Commit before live broadcast failed; skipping broadcast.")
         raise
-    for event_type, data in notices:
+
+    for event_type, data in notice_list:
         try:
             hub.publish(event_id, event_type, data)
         except Exception:

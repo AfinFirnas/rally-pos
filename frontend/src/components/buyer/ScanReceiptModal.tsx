@@ -1,7 +1,11 @@
-import React, { useState } from 'react';
+import React, { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ArrowRight, ScanLine } from 'lucide-react';
-import { CLAIM_PATH_PREFIX, NOT_A_CLAIM_QR_MESSAGE, parseClaimTokenFromScan } from '../../features/sales/walkUp';
+import {
+  CLAIM_PATH_PREFIX,
+  NOT_A_CLAIM_QR_MESSAGE,
+  parseClaimTokenFromScan,
+} from '../../features/sales/walkUp';
 import { ModalShell } from '../ModalShell';
 import { QrCameraScanner } from '../QrCameraScanner';
 
@@ -10,10 +14,13 @@ interface ScanReceiptModalProps {
   onClose: () => void;
 }
 
+const DEFAULT_HINT_MESSAGE = 'Claim QRs expire 3 minutes after the sale.';
+const EMPTY_INPUT_MESSAGE = 'Paste the claim link or code first.';
+const CAMERA_FALLBACK_TEXT = 'Paste the claim link below instead.';
+
 /**
- * In-app "Scan Receipt QR" for visitors already inside the PWA. A valid Claim
- * Receipt QR (or pasted link / code) navigates to /claim/<token>, where the
- * Phase 10 claim flow runs as if the phone camera had opened the link.
+ * In-app "Scan Receipt QR" modal for visitors inside the PWA.
+ * Decoding a valid Claim Receipt QR (or pasting its link/code) navigates to /claim/<token>.
  */
 export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({ isOpen, onClose }) => {
   if (!isOpen) return null;
@@ -22,19 +29,36 @@ export const ScanReceiptModal: React.FC<ScanReceiptModalProps> = ({ isOpen, onCl
 
 const ScanReceiptBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const navigate = useNavigate();
-  const [manual, setManual] = useState('');
-  const [message, setMessage] = useState<string | null>(null);
+  const [manualInput, setManualInput] = useState('');
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
-  const openClaim = (raw: string): boolean => {
-    const token = parseClaimTokenFromScan(raw);
-    if (!token) {
-      setMessage(NOT_A_CLAIM_QR_MESSAGE);
-      return false;
+  const openClaim = useCallback(
+    (raw: string): boolean => {
+      const token = parseClaimTokenFromScan(raw);
+      if (!token) {
+        setErrorMessage(NOT_A_CLAIM_QR_MESSAGE);
+        return false;
+      }
+      setErrorMessage(null);
+      onClose();
+      navigate(`${CLAIM_PATH_PREFIX}${encodeURIComponent(token)}`);
+      return true;
+    },
+    [navigate, onClose]
+  );
+
+  const handleManualSubmit = (e: React.FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    if (!manualInput.trim()) {
+      setErrorMessage(EMPTY_INPUT_MESSAGE);
+      return;
     }
-    setMessage(null);
-    onClose();
-    navigate(`${CLAIM_PATH_PREFIX}${encodeURIComponent(token)}`);
-    return true;
+    openClaim(manualInput);
+  };
+
+  const handleManualChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    setManualInput(e.target.value);
+    if (errorMessage) setErrorMessage(null);
   };
 
   return (
@@ -45,28 +69,21 @@ const ScanReceiptBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
       subtitle="Point your camera at the Claim Receipt QR the booth shows after payment."
       icon={<ScanLine className="h-4 w-4" />}
     >
-      <QrCameraScanner onDecode={openClaim} className="aspect-square max-h-[48vh] w-full" />
+      <QrCameraScanner
+        onDecode={openClaim}
+        className="aspect-square max-h-[48vh] w-full"
+        fallbackActionText={CAMERA_FALLBACK_TEXT}
+      />
 
       <p
         role="status"
         aria-live="polite"
-        className={`mt-3 min-h-[1rem] text-xs font-medium ${message ? 'text-danger' : 'text-ink-muted'}`}
+        className={`mt-3 min-h-[1rem] text-xs font-medium ${errorMessage ? 'text-danger' : 'text-ink-muted'}`}
       >
-        {message ?? 'Claim QRs expire 3 minutes after the sale.'}
+        {errorMessage ?? DEFAULT_HINT_MESSAGE}
       </p>
 
-      <form
-        className="mt-3 border-t border-line pt-3"
-        noValidate
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!manual.trim()) {
-            setMessage('Paste the claim link or code first.');
-            return;
-          }
-          openClaim(manual);
-        }}
-      >
+      <form className="mt-3 border-t border-line pt-3" noValidate onSubmit={handleManualSubmit}>
         <label htmlFor="scan-receipt-manual" className="mb-1.5 block text-xs font-semibold text-ink">
           Or paste claim link / code
         </label>
@@ -77,11 +94,8 @@ const ScanReceiptBody: React.FC<{ onClose: () => void }> = ({ onClose }) => {
             inputMode="url"
             autoComplete="off"
             spellCheck={false}
-            value={manual}
-            onChange={(e) => {
-              setManual(e.target.value);
-              if (message) setMessage(null);
-            }}
+            value={manualInput}
+            onChange={handleManualChange}
             placeholder="https://…/claim/…"
             className="tm-input min-h-[44px] min-w-0 flex-1 px-3 text-sm"
           />

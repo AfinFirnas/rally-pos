@@ -1,14 +1,13 @@
-"""Phase 6 live meetup timers: expiry, early close and active/ended state.
+"""Phase 6 live meetup timers: expiry, early close, and active/ended state.
 
 Pure helpers (no database, no request state) shared by the meetups router and
-the response schemas, so the rules can be unit tested directly.
+response schemas so the rules can be unit tested directly.
 
-A meetup is ACTIVE while
-
+A meetup is ACTIVE while:
     closed_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())
 
-Rows without timers (official announcements, posts created before migration
-004, or rows read from a database where 004 has not run) are always active.
+Rows without timers (official announcements, pre-migration-004 posts, or rows
+read from a database where migration 004 has not run) are always active.
 """
 
 from __future__ import annotations
@@ -22,9 +21,8 @@ MEETUP_DURATION_DEFAULT_MINUTES = 30
 
 MeetupStatus = Literal["active", "expired", "closed"]
 
-# The same rule as meetup_status(), for SQL. to_jsonb() keeps it valid on
-# databases where migration 004 has not added the columns yet (keys missing ->
-# NULL -> active).
+# Mirrors meetup_status() in SQL. Reading via to_jsonb() keeps the query valid
+# on databases where migration 004 has not added the timer columns yet.
 MEETUP_STATUS_SQL = """
     CASE
         WHEN (to_jsonb(m) ->> 'closed_at') IS NOT NULL THEN 'closed'
@@ -33,6 +31,21 @@ MEETUP_STATUS_SQL = """
         ELSE 'active'
     END
 """
+
+_PURGE_FINISHED_BASE_SQL = """
+    DELETE FROM public.event_chat_messages m
+    WHERE m.message_type = 'looking_for'
+      AND (
+          (to_jsonb(m) ->> 'closed_at') IS NOT NULL
+          OR (
+              (to_jsonb(m) ->> 'expires_at') IS NOT NULL
+              AND (to_jsonb(m) ->> 'expires_at')::TIMESTAMPTZ <= NOW()
+          )
+      )
+"""
+
+_PURGE_FINISHED_ALL_SQL = f"{_PURGE_FINISHED_BASE_SQL} RETURNING m.id, m.event_id"
+_PURGE_FINISHED_EVENT_SQL = f"{_PURGE_FINISHED_BASE_SQL} AND m.event_id = %s RETURNING m.id, m.event_id"
 
 
 def compute_expires_at(now: datetime, duration_minutes: int) -> datetime:
@@ -55,11 +68,12 @@ def _as_datetime(value: Any) -> datetime | None:
 
 
 def meetup_status(row: Mapping[str, Any], now: datetime | None = None) -> MeetupStatus:
-    """'closed' wins over 'expired' so a closed card says Closed, not Ended."""
+    """'closed' takes precedence over 'expired' so closed cards read Closed."""
     if _as_datetime(row.get("closed_at")) is not None:
         return "closed"
     expires_at = _as_datetime(row.get("expires_at"))
-    if expires_at is not None and expires_at <= (now or datetime.now(timezone.utc)):
+    reference_now = now or datetime.now(timezone.utc)
+    if expires_at is not None and expires_at <= reference_now:
         return "expired"
     return "active"
 
@@ -69,36 +83,19 @@ def is_meetup_active(row: Mapping[str, Any], now: datetime | None = None) -> boo
 
 
 def can_close_meetup(row: Mapping[str, Any], user_id: str, user_is_organizer: bool) -> bool:
-    """The original poster or an organizer may close a meetup; announcements never close."""
+    """Only the original poster or an organizer may close a meetup; announcements never close."""
     if row.get("message_type") != "looking_for":
         return False
     return user_is_organizer or str(row.get("sender_user_id")) == str(user_id)
 
 
-# Phase 14: closed and expired meetups are DELETED instead of kept as "ended".
-# to_jsonb() keeps this valid before migration 004 (no timer columns -> nothing
-# matches). Announcements never carry a timer, so they are never purged.
-_PURGE_FINISHED_SQL = """
-    DELETE FROM public.event_chat_messages m
-    WHERE m.message_type = 'looking_for'
-      AND (
-          (to_jsonb(m) ->> 'closed_at') IS NOT NULL
-          OR (
-              (to_jsonb(m) ->> 'expires_at') IS NOT NULL
-              AND (to_jsonb(m) ->> 'expires_at')::TIMESTAMPTZ <= NOW()
-          )
-      )
-"""
-
-
 def purge_finished_meetups(cur: Any, event_id: str | None = None) -> list[dict[str, Any]]:
-    """Delete finished meetups (one event, or every event when None).
+    """Delete closed/expired meetups (one event, or all events when event_id is None).
 
-    Returns the deleted rows' {id, event_id} so the caller can broadcast
-    meetup.deleted after committing.
+    Returns deleted rows as {id, event_id} so callers can broadcast meetup.deleted.
     """
     if event_id is None:
-        cur.execute(_PURGE_FINISHED_SQL + " RETURNING m.id, m.event_id")
+        cur.execute(_PURGE_FINISHED_ALL_SQL)
     else:
-        cur.execute(_PURGE_FINISHED_SQL + " AND m.event_id = %s RETURNING m.id, m.event_id", (event_id,))
+        cur.execute(_PURGE_FINISHED_EVENT_SQL, (event_id,))
     return list(cur.fetchall())

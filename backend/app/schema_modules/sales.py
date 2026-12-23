@@ -1,0 +1,199 @@
+from __future__ import annotations
+
+from pydantic import AliasChoices, BaseModel, Field, field_validator
+
+from ..media import normalize_image_url
+from .common import MAX_STOCK_QTY, normalize_social_handle
+from .domain import (
+    EventParticipantOut,
+    StampOut,
+    TenantEventOut,
+    TenantItemOut,
+    TenantOut,
+    TransactionOut,
+)
+from .ticketing import TicketVerificationOut
+
+
+class UpdateBoothProfileRequest(BaseModel):
+    """Partial update of a booth and its brand. Omitted fields stay unchanged."""
+
+    brand_name: str | None = Field(
+        default=None,
+        min_length=2,
+        max_length=100,
+        validation_alias=AliasChoices("brand_name", "booth_name"),
+    )
+    description: str | None = None
+    default_stamp_image_url: str | None = None
+    booth_number: str | None = Field(default=None, min_length=1, max_length=20)
+    stamp_image_url: str | None = None
+    qris_payload: str | None = Field(default=None, max_length=600)
+    social_handle: str | None = Field(default=None, max_length=200)
+
+    @field_validator("social_handle", mode="after")
+    @classmethod
+    def _clean_social_handle(cls, v: str | None) -> str | None:
+        return normalize_social_handle(v)
+
+
+class TenantEnvelope(BaseModel):
+    tenant: TenantOut
+
+
+class TenantEventEnvelope(BaseModel):
+    tenant_event: TenantEventOut
+
+
+class BoothEnvelope(BaseModel):
+    tenant: TenantOut
+    tenant_event: TenantEventOut
+
+
+class CreateBoothItemRequest(BaseModel):
+    item_name: str = Field(min_length=1, max_length=100)
+    price_idr: int = Field(gt=0)
+    sort_order: int | None = None
+    is_active: bool = True
+    image_url: str | None = None
+    stock_qty: int | None = Field(default=None, ge=0, le=MAX_STOCK_QTY)
+
+    @field_validator("image_url")
+    @classmethod
+    def _clean_image(cls, v: str | None) -> str | None:
+        return normalize_image_url(v)
+
+
+class UpdateBoothItemRequest(BaseModel):
+    """Omitted fields stay unchanged; send null/"" to clear image_url or stock_qty."""
+
+    item_name: str | None = Field(default=None, min_length=1, max_length=100)
+    price_idr: int | None = Field(default=None, gt=0)
+    is_active: bool | None = None
+    sort_order: int | None = None
+    image_url: str | None = None
+    stock_qty: int | None = Field(default=None, ge=0, le=MAX_STOCK_QTY)
+
+    @field_validator("image_url")
+    @classmethod
+    def _clean_image(cls, v: str | None) -> str | None:
+        return normalize_image_url(v)
+
+    @property
+    def image_sent(self) -> bool:
+        return "image_url" in self.model_fields_set
+
+    @property
+    def stock_sent(self) -> bool:
+        return "stock_qty" in self.model_fields_set
+
+
+class BoothItemEnvelope(BaseModel):
+    item: TenantItemOut
+
+
+class DeleteBoothItemResponse(BaseModel):
+    ok: bool = True
+    id: str
+
+
+class BoothAnalyticsResponse(BaseModel):
+    tenant: TenantOut
+    tenant_event: TenantEventOut
+    total_sales_idr: int
+    completed_transactions_count: int
+    voided_transactions_count: int
+    total_buyers: int
+    unique_stamps_count: int
+    recent_transactions: list[TransactionOut]
+
+
+class CheckoutItemIn(BaseModel):
+    """One cart line. tenant_item_id is optional for ad-hoc/custom-amount lines."""
+
+    tenant_item_id: str | None = Field(
+        default=None, validation_alias=AliasChoices("tenant_item_id", "item_id")
+    )
+    item_name: str = Field(min_length=1, max_length=120)
+    unit_price_idr: int = Field(ge=0, le=999_999_999)
+    quantity: int = Field(gt=0, le=999)
+
+
+class PosCheckoutRequest(BaseModel):
+    client_tx_id: str = Field(
+        validation_alias=AliasChoices("client_tx_id", "transaction_uuid"),
+        min_length=4,
+        max_length=128,
+    )
+    event_id: str
+    tenant_event_id: str = Field(validation_alias=AliasChoices("tenant_event_id", "tenant_id"))
+    buyer_qr_code: str | None = Field(
+        default=None,
+        max_length=32,
+        validation_alias=AliasChoices("buyer_qr_code", "visitor_code"),
+    )
+    actual_amount_idr: int = Field(gt=0)
+    items: list[CheckoutItemIn] | None = Field(
+        default=None, max_length=100, validation_alias=AliasChoices("items", "item_summary")
+    )
+
+
+class PosCheckoutResponse(BaseModel):
+    transaction: TransactionOut
+    participant: EventParticipantOut | None = None
+    tenant_event: TenantEventOut
+    unlocked_stamp: StampOut | None = None
+    hidden_bounty_triggered: bool
+    hidden_bounty_bonus_idr: int
+    claim_token: str | None = None
+    claim_expires_at: str | None = None
+    stock_items: list[TenantItemOut] = Field(default_factory=list)
+
+
+class PosReverseRequest(BaseModel):
+    transaction_id: str
+    admin_void_pin: str | None = None
+
+
+class PosReverseResponse(BaseModel):
+    transaction: TransactionOut
+    participant: EventParticipantOut | None = None
+    tenant_event: TenantEventOut
+    reversed_stamp_id: str | None = None
+    deduct_actual_idr: int
+    deduct_leaderboard_idr: int
+    stock_items: list[TenantItemOut] = Field(default_factory=list)
+
+
+class ClaimOrderRequest(BaseModel):
+    claim_token: str = Field(min_length=1, max_length=128)
+
+
+class ClaimOrderResponse(BaseModel):
+    """A claimed walk-up receipt as returned to the visitor."""
+
+    transaction: TransactionOut
+    participant: EventParticipantOut
+    event_id: str
+    event_name: str
+    tenant_event_id: str
+    booth_number: str
+    brand_name: str
+    unlocked_stamp: StampOut | None = None
+    already_had_stamp: bool = False
+    stamp_min_spend_idr: int
+    hidden_bounty_triggered: bool = False
+    hidden_bounty_bonus_idr: int = 0
+    newly_claimed: bool = True
+    ticket_verification: TicketVerificationOut | None = None
+
+
+class RevokeClaimResponse(BaseModel):
+    """Order returned to walk-up state with a fresh 3-minute claim token."""
+
+    transaction: TransactionOut
+    tenant_event: TenantEventOut
+    claim_token: str
+    claim_expires_at: str
+    participant: EventParticipantOut | None = None
+    reversed_stamp_id: str | None = None

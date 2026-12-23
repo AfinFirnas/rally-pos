@@ -6,45 +6,64 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
-# Load backend/.env if present
 _BACKEND_ROOT = Path(__file__).resolve().parent.parent
 load_dotenv(_BACKEND_ROOT / ".env")
 
-
-def _parse_cors_origins(raw: str) -> list[str]:
-    origins = [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
-    if not origins:
-        origins = ["http://localhost:5173"]
-
-    # Dev convenience: if localhost:5173 is enabled, also allow Vite port 3000 & 127.0.0.1
-    if "http://localhost:5173" in origins:
-        for extra in (
-            "http://127.0.0.1:5173",
-            "http://localhost:3000",
-            "http://127.0.0.1:3000",
-        ):
-            if extra not in origins:
-                origins.append(extra)
-    return origins
-
-
 # Environments where developer conveniences (weak JWT secret, demo sign-in) may
-# be switched on. Anything else, including a missing APP_ENV, is treated as a
-# real deployment and fails closed.
+# be switched on. Anything else, including a missing APP_ENV, fails closed.
 _DEV_ENVS = frozenset({"development", "dev", "local", "test"})
 _PRODUCTION_ENVS = frozenset({"production", "prod"})
 _TRUTHY = frozenset({"1", "true", "yes", "on"})
+_DEV_EXTRA_ORIGINS = (
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+)
 
 DEFAULT_JWT_SECRET = "change-me-in-production"
 MIN_JWT_SECRET_LENGTH = 32
+DEFAULT_DATABASE_URL = "postgresql://postgres:postgres@localhost:5432/rallypos"
+DEFAULT_CORS_ORIGIN = "http://localhost:5173"
+DEFAULT_JWT_EXPIRE_MINUTES = 60 * 24 * 7
+
+KYUUCON_SSO_DEFAULTS = {
+    "issuer": "https://kyuucon-api.jagadsaga.group",
+    "discovery_url": "https://kyuucon-api.jagadsaga.group/.well-known/openid-configuration",
+    "jwks_url": "https://kyuucon-api.jagadsaga.group/.well-known/jwks.json",
+    "authorize_url": "https://kyuucon.jagadsaga.group/oauth/authorize",
+    "token_url": "https://kyuucon-api.jagadsaga.group/v1/oauth/token",
+    "userinfo_url": "https://kyuucon-api.jagadsaga.group/v1/oauth/userinfo",
+    "scopes": "openid profile email",
+}
 
 
 class InsecureConfigError(RuntimeError):
     """Raised at startup when a deployment would run with unsafe settings."""
 
 
+def _env_str(name: str, default: str = "") -> str:
+    return os.getenv(name, default).strip()
+
+
 def _env_flag(name: str) -> bool:
-    return os.getenv(name, "").strip().lower() in _TRUTHY
+    return _env_str(name).lower() in _TRUTHY
+
+
+def _parse_int_env(name: str, default: int, *, minimum: int | None = None) -> int:
+    value = int(_env_str(name, str(default)))
+    return max(minimum, value) if minimum is not None else value
+
+
+def _parse_cors_origins(raw: str) -> list[str]:
+    origins = [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
+    if not origins:
+        origins = [DEFAULT_CORS_ORIGIN]
+
+    if DEFAULT_CORS_ORIGIN in origins:
+        for extra in _DEV_EXTRA_ORIGINS:
+            if extra not in origins:
+                origins.append(extra)
+    return origins
 
 
 def _check_jwt_secret(secret: str, app_env: str) -> None:
@@ -58,23 +77,12 @@ def _check_jwt_secret(secret: str, app_env: str) -> None:
         )
 
 
-KYUUCON_SSO_DEFAULTS = {
-    "issuer": "https://kyuucon-api.jagadsaga.group",
-    "discovery_url": "https://kyuucon-api.jagadsaga.group/.well-known/openid-configuration",
-    "jwks_url": "https://kyuucon-api.jagadsaga.group/.well-known/jwks.json",
-    "authorize_url": "https://kyuucon.jagadsaga.group/oauth/authorize",
-    "token_url": "https://kyuucon-api.jagadsaga.group/v1/oauth/token",
-    "userinfo_url": "https://kyuucon-api.jagadsaga.group/v1/oauth/userinfo",
-    "scopes": "openid profile email",
-}
-
-
 @dataclass(frozen=True)
 class KyuuconSsoSettings:
     """Phase 15: "Continue with KYUUCON" (OAuth 2.0 + OIDC, Authorization Code + PKCE).
 
-    `client_secret` is only ever sent server-to-server to the token endpoint.
-    It is excluded from repr so a stray log line can never print it.
+    `client_secret` is only ever sent server-to-server to the token endpoint
+    and is excluded from repr so logs can never leak it.
     """
 
     enabled_flag: bool
@@ -89,13 +97,11 @@ class KyuuconSsoSettings:
     authorize_url: str
     token_url: str
     userinfo_url: str
-    # Where the browser lands after the callback (the SPA origin).
     frontend_url: str
     app_env: str
 
     @property
     def mock_allowed(self) -> bool:
-        # The built-in mock KYUUCON is a development tool only.
         return self.mode == "mock" and self.app_env in _DEV_ENVS
 
     @property
@@ -110,26 +116,29 @@ class KyuuconSsoSettings:
 
 
 def _load_kyuucon_sso(app_env: str, cors_origins: list[str]) -> KyuuconSsoSettings:
-    def env(name: str, default: str = "") -> str:
-        return os.getenv(name, default).strip()
-
-    mode = env("KYUUCON_SSO_MODE", "live").lower()
+    mode = _env_str("KYUUCON_SSO_MODE", "live").lower()
     if mode not in {"live", "mock"}:
         mode = "live"
+
+    default_frontend = cors_origins[0] if cors_origins else DEFAULT_CORS_ORIGIN
     return KyuuconSsoSettings(
         enabled_flag=_env_flag("KYUUCON_SSO_ENABLED"),
         mode=mode,
-        client_id=env("KYUUCON_SSO_CLIENT_ID", "rallypos-mock-client" if mode == "mock" else ""),
-        client_secret=env("KYUUCON_SSO_CLIENT_SECRET", "rallypos-mock-secret" if mode == "mock" else ""),
-        redirect_uri=env("KYUUCON_SSO_REDIRECT_URI", "http://localhost:8000/api/auth/kyuucon/callback"),
-        scopes=env("KYUUCON_SSO_SCOPES") or KYUUCON_SSO_DEFAULTS["scopes"],
-        issuer=env("KYUUCON_SSO_ISSUER") or KYUUCON_SSO_DEFAULTS["issuer"],
-        discovery_url=env("KYUUCON_SSO_DISCOVERY_URL") or KYUUCON_SSO_DEFAULTS["discovery_url"],
-        jwks_url=env("KYUUCON_SSO_JWKS_URL") or KYUUCON_SSO_DEFAULTS["jwks_url"],
-        authorize_url=env("KYUUCON_SSO_AUTHORIZE_URL") or KYUUCON_SSO_DEFAULTS["authorize_url"],
-        token_url=env("KYUUCON_SSO_TOKEN_URL") or KYUUCON_SSO_DEFAULTS["token_url"],
-        userinfo_url=env("KYUUCON_SSO_USERINFO_URL") or KYUUCON_SSO_DEFAULTS["userinfo_url"],
-        frontend_url=(env("FRONTEND_URL") or (cors_origins[0] if cors_origins else "http://localhost:5173")).rstrip("/"),
+        client_id=_env_str("KYUUCON_SSO_CLIENT_ID", "rallypos-mock-client" if mode == "mock" else ""),
+        client_secret=_env_str(
+            "KYUUCON_SSO_CLIENT_SECRET", "rallypos-mock-secret" if mode == "mock" else ""
+        ),
+        redirect_uri=_env_str(
+            "KYUUCON_SSO_REDIRECT_URI", "http://localhost:8000/api/auth/kyuucon/callback"
+        ),
+        scopes=_env_str("KYUUCON_SSO_SCOPES") or KYUUCON_SSO_DEFAULTS["scopes"],
+        issuer=_env_str("KYUUCON_SSO_ISSUER") or KYUUCON_SSO_DEFAULTS["issuer"],
+        discovery_url=_env_str("KYUUCON_SSO_DISCOVERY_URL") or KYUUCON_SSO_DEFAULTS["discovery_url"],
+        jwks_url=_env_str("KYUUCON_SSO_JWKS_URL") or KYUUCON_SSO_DEFAULTS["jwks_url"],
+        authorize_url=_env_str("KYUUCON_SSO_AUTHORIZE_URL") or KYUUCON_SSO_DEFAULTS["authorize_url"],
+        token_url=_env_str("KYUUCON_SSO_TOKEN_URL") or KYUUCON_SSO_DEFAULTS["token_url"],
+        userinfo_url=_env_str("KYUUCON_SSO_USERINFO_URL") or KYUUCON_SSO_DEFAULTS["userinfo_url"],
+        frontend_url=(_env_str("FRONTEND_URL") or default_frontend).rstrip("/"),
         app_env=app_env,
     )
 
@@ -138,13 +147,11 @@ def _load_kyuucon_sso(app_env: str, cors_origins: list[str]) -> KyuuconSsoSettin
 class Settings:
     app_env: str
     database_url: str
-    jwt_secret: str
+    jwt_secret: str = field(repr=False)
     jwt_algorithm: str
     jwt_expire_minutes: int
     cors_origins: list[str]
     pos_cooldown_seconds: int
-    # POST /api/auth/demo and the seeded DEMO_HASH_* / DEMO_PW_* passwords.
-    # Off unless ALLOW_DEMO_LOGIN=1 in a development APP_ENV; never in production.
     demo_login_enabled: bool
     kyuucon_sso: KyuuconSsoSettings
 
@@ -154,28 +161,19 @@ class Settings:
 
 
 def load_settings() -> Settings:
-    database_url = os.getenv(
-        "DATABASE_URL",
-        "postgresql://postgres:postgres@localhost:5432/rallypos",
-    ).strip()
-    app_env = os.getenv("APP_ENV", "").strip().lower() or "unset"
-    jwt_secret = os.getenv("JWT_SECRET", "").strip()
+    app_env = _env_str("APP_ENV").lower() or "unset"
+    jwt_secret = _env_str("JWT_SECRET")
     _check_jwt_secret(jwt_secret, app_env)
-    if not jwt_secret:
-        jwt_secret = DEFAULT_JWT_SECRET
-    cors_raw = os.getenv("CORS_ORIGINS", "http://localhost:5173").strip()
-    cooldown = int(os.getenv("POS_COOLDOWN_SECONDS", "10"))
-    expire_minutes = int(os.getenv("JWT_EXPIRE_MINUTES", str(60 * 24 * 7)))
 
-    cors_origins = _parse_cors_origins(cors_raw)
+    cors_origins = _parse_cors_origins(_env_str("CORS_ORIGINS", DEFAULT_CORS_ORIGIN))
     return Settings(
         app_env=app_env,
-        database_url=database_url,
-        jwt_secret=jwt_secret,
+        database_url=_env_str("DATABASE_URL", DEFAULT_DATABASE_URL),
+        jwt_secret=jwt_secret or DEFAULT_JWT_SECRET,
         jwt_algorithm="HS256",
-        jwt_expire_minutes=expire_minutes,
+        jwt_expire_minutes=_parse_int_env("JWT_EXPIRE_MINUTES", DEFAULT_JWT_EXPIRE_MINUTES),
         cors_origins=cors_origins,
-        pos_cooldown_seconds=max(0, cooldown),
+        pos_cooldown_seconds=_parse_int_env("POS_COOLDOWN_SECONDS", 10, minimum=0),
         demo_login_enabled=app_env in _DEV_ENVS and _env_flag("ALLOW_DEMO_LOGIN"),
         kyuucon_sso=_load_kyuucon_sso(app_env, cors_origins),
     )

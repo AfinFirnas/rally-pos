@@ -75,7 +75,7 @@ __all__ = [
 logger = logging.getLogger("rallypos.kyuucon_sso")
 
 STATE_TTL = timedelta(minutes=5)
-ONBOARDING_TTL = timedelta(minutes=10)
+ONBOARDING_TTL = timedelta(minutes=360)
 LOGIN_TICKET_TTL = timedelta(minutes=2)
 JWKS_CACHE_SECONDS = 600
 HTTP_TIMEOUT_SECONDS = 10.0

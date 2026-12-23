@@ -142,7 +142,7 @@ test('Settings → Sky Theme: no clock times, short subtitle', () => {
 });
 
 test('My Pass button reads "Scan QR"; the modal still names Claim Receipt QRs', () => {
-  const pass = readSrc('components/buyer/BuyerDashboardPanel.tsx');
+  const pass = readSrc('components/buyer/VisitorQrCard.tsx');
   assert.match(pass, /<span>Scan QR<\/span>/);
   assert.doesNotMatch(pass, /Scan Receipt QR/);
   const modal = readSrc('components/buyer/ScanReceiptModal.tsx');

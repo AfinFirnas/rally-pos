@@ -5,86 +5,110 @@ import { CameraOff } from 'lucide-react';
 interface QrCameraScannerProps {
   /**
    * Called for every decoded QR. Return true to accept it (the camera stops),
-   * false to keep scanning, e.g. after showing "wrong kind of QR".
+   * or false to keep scanning (e.g., after showing a validation message).
    */
   onDecode: (text: string) => boolean;
-  /** Sizing for the live camera frame (not applied to the fallback notice). */
+  /** Sizing classes for the live camera frame (not applied to the error notice). */
   className?: string;
+  /** Optional fallback instruction appended to camera error messages. */
+  fallbackActionText?: string;
+}
+
+const DECODE_COOLDOWN_MS = 1500;
+const SCANNER_CONFIG = { fps: 10, qrbox: { width: 220, height: 220 } };
+const DEFAULT_FALLBACK_ACTION = 'Enter the code manually below instead.';
+
+function formatCameraError(err: unknown, fallbackActionText: string): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  const prefix = /permission|notallowed|denied/i.test(raw)
+    ? 'Camera permission was denied.'
+    : 'Camera unavailable on this device.';
+  return `${prefix} ${fallbackActionText}`;
+}
+
+async function startCameraStream(
+  scanner: Html5Qrcode,
+  onDecoded: (text: string) => void
+): Promise<void> {
+  try {
+    await scanner.start({ facingMode: 'environment' }, SCANNER_CONFIG, onDecoded, () => {});
+  } catch {
+    const cameras = await Html5Qrcode.getCameras();
+    if (!cameras || cameras.length === 0) {
+      throw new Error('No camera found on this device.');
+    }
+    await scanner.start(cameras[0].id, SCANNER_CONFIG, onDecoded, () => {});
+  }
 }
 
 /**
- * Live camera QR scanner on html5-qrcode (the library the POS and QRIS setup
- * already use). Starts on mount with the rear camera, falls back to the first
- * camera, and always releases the camera on unmount.
+ * Live camera QR scanner powered by html5-qrcode. Starts with the rear camera,
+ * falls back to the first available camera, and always releases the stream on unmount.
  */
-export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({ onDecode, className = '' }) => {
+export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
+  onDecode,
+  className = '',
+  fallbackActionText = DEFAULT_FALLBACK_ACTION,
+}) => {
   const mountId = `qr-camera-${useId().replace(/[^a-zA-Z0-9_-]/g, '')}`;
   const onDecodeRef = useRef(onDecode);
-  onDecodeRef.current = onDecode;
   const [error, setError] = useState<string | null>(null);
   const [starting, setStarting] = useState(true);
+
+  useEffect(() => {
+    onDecodeRef.current = onDecode;
+  }, [onDecode]);
 
   useEffect(() => {
     let cancelled = false;
     let scanner: Html5Qrcode | null = null;
     let lastText = '';
-    let lastAt = 0;
+    let lastDecodedAt = 0;
 
-    const stop = async () => {
-      const s = scanner;
+    const stopScanner = async () => {
+      const active = scanner;
       scanner = null;
-      if (!s) return;
+      if (!active) return;
       try {
-        if (s.isScanning) await s.stop();
-        s.clear();
+        if (active.isScanning) await active.stop();
+        active.clear();
       } catch {
-        // already stopped
+        // Scanner already stopped or cleared
       }
     };
 
     const handleDecoded = (text: string) => {
-      // The library fires ~10x/s while the same QR stays in frame.
       const now = Date.now();
-      if (text === lastText && now - lastAt < 1500) return;
+      if (text === lastText && now - lastDecodedAt < DECODE_COOLDOWN_MS) return;
       lastText = text;
-      lastAt = now;
-      if (onDecodeRef.current(text)) void stop();
+      lastDecodedAt = now;
+      if (onDecodeRef.current(text)) {
+        void stopScanner();
+      }
     };
 
-    const start = async () => {
+    const initialize = async () => {
       try {
         scanner = new Html5Qrcode(mountId, false);
-        const config = { fps: 10, qrbox: { width: 220, height: 220 } };
-        try {
-          await scanner.start({ facingMode: 'environment' }, config, handleDecoded, () => {});
-        } catch {
-          const cameras = await Html5Qrcode.getCameras();
-          if (!cameras || cameras.length === 0) throw new Error('No camera found on this device.');
-          if (!scanner) return;
-          await scanner.start(cameras[0].id, config, handleDecoded, () => {});
-        }
-        if (cancelled) await stop();
+        await startCameraStream(scanner, handleDecoded);
+        if (cancelled) await stopScanner();
       } catch (err) {
-        await stop();
+        await stopScanner();
         if (!cancelled) {
-          const raw = err instanceof Error ? err.message : String(err);
-          setError(
-            /permission|notallowed|denied/i.test(raw)
-              ? 'Camera permission was denied. Paste the claim link below instead.'
-              : 'Camera unavailable on this device. Paste the claim link below instead.'
-          );
+          setError(formatCameraError(err, fallbackActionText));
         }
       } finally {
         if (!cancelled) setStarting(false);
       }
     };
 
-    void start();
+    void initialize();
+
     return () => {
       cancelled = true;
-      void stop();
+      void stopScanner();
     };
-  }, [mountId]);
+  }, [mountId, fallbackActionText]);
 
   if (error) {
     return (

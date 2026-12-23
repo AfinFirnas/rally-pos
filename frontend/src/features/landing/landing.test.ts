@@ -1,5 +1,5 @@
 // Phase 16: public landing homepage — routes, /auth?mode=register pre-selection,
-// public events (no private leakage), theme switcher wiring and Sky Hours CSS.
+// public events (no private leakage), Dark/Light toggle wiring and Sky Hours CSS.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -60,9 +60,15 @@ test('/auth?mode=register pre-selects Create Account; anything else is Sign In',
   assert.ok(AUTH_REGISTER_PATH.startsWith(`${AUTH_PATH}?`));
 });
 
-test('navbar CTA: LOGIN / REGISTER for visitors, Open Event Hub when signed in', () => {
+test('navbar CTA: auth destination for visitors, Open Event Hub when signed in', () => {
   assert.deepEqual(landingNavCta(false), { label: 'LOGIN / REGISTER', shortLabel: 'Login', to: AUTH_PATH });
   assert.deepEqual(landingNavCta(true), { label: 'Open Event Hub', shortLabel: 'Event Hub', to: EVENT_HUB_PATH });
+});
+
+test('signed-out navbar splits into a Sign in link and a Sign up button', () => {
+  const nav = read('features/landing/components/LandingNavbar.tsx');
+  assert.match(nav, /to=\{AUTH_PATH\}\s+className="landing-nav-link hidden [^"]*sm:inline-flex"\s*>\s*Sign in\s*</);
+  assert.match(nav, /to=\{AUTH_REGISTER_PATH\}\s+className="group [^"]*bg-brand [^"]*"\s*>\s*Sign up\s*<ArrowRight/);
 });
 
 test('event cards open the Event Hub when signed in, else /auth and back to the event', () => {
@@ -167,10 +173,10 @@ test('events sort soonest first and split into live / upcoming / still open', ()
 });
 
 // ---------------------------------------------------------------------------
-// Theme switcher
+// Theme toggle
 // ---------------------------------------------------------------------------
 
-test('theme switcher lists the four Sky Hours themes and persists like Settings', () => {
+test('the four Sky Hours themes persist; Settings keeps the full picker', () => {
   assert.deepEqual(
     THEMES.map((t) => t.label),
     ['Astronomical Dawn', 'Midnight', 'Sunset Fire', 'Morning Haze']
@@ -182,9 +188,29 @@ test('theme switcher lists the four Sky Hours themes and persists like Settings'
     assert.equal(data.get(THEME_STORAGE_KEY), t.id);
     assert.equal(getStoredTheme(storage), t.id);
   }
-  const picker = read('features/landing/components/ThemePicker.tsx');
-  assert.match(picker, /useTheme\(\)/, 'picker uses the shared app-wide theme hook');
-  assert.match(picker, /role="listbox"/);
+  const settings = read('features/identity/components/SettingsModal.tsx');
+  assert.match(settings, /useTheme\(\)/, 'Settings uses the shared app-wide theme hook');
+  assert.match(settings, /THEMES\.map/);
+  assert.match(settings, /setTheme\(t\.id\)/);
+});
+
+test('landing navbar offers a Dark/Light toggle, not the four-theme dropdown', () => {
+  const nav = read('features/landing/components/LandingNavbar.tsx');
+  assert.match(nav, /<ThemeToggle \/>/);
+  assert.doesNotMatch(nav, /ThemePicker/);
+  const toggle = read('features/landing/components/ThemeToggle.tsx');
+  assert.match(toggle, /useDarkLightTheme\(\)/);
+  assert.equal(toggle.match(/<button/g)?.length, 1, 'one control for the whole pill');
+  assert.ok(toggle.indexOf('<Sun') < toggle.indexOf('<Moon'), 'Sun left, Moon right');
+  assert.match(toggle, /isDark \? 'translate-x-full' : ''/);
+  assert.match(toggle, /motion-reduce:transition-none/);
+  assert.match(toggle, /aria-label=\{label\}/);
+  assert.match(toggle, /title=\{label\}/);
+  assert.match(toggle, /role="switch"/);
+  assert.match(toggle, /aria-checked=\{isDark\}/);
+  assert.match(toggle, /Switch to light theme/);
+  assert.match(toggle, /Switch to dark theme/);
+  assert.doesNotMatch(toggle, /listbox|THEMES/);
 });
 
 // ---------------------------------------------------------------------------
@@ -237,18 +263,18 @@ test('demo role buttons never truncate and stack below 380px', () => {
 // Polish pass: navbar stability, /auth focus, scroll, grid, PWA icons
 // ---------------------------------------------------------------------------
 
-test('navbar is a centered 3-column grid and the theme trigger has a fixed width', () => {
+test('the signed-out app header (/auth) offers the same toggle', () => {
+  const shell = read('components/layout/AppShell.tsx');
+  assert.match(shell, /\{!currentUser && <ThemeToggle \/>\}/);
+});
+
+test('navbar is a centered 3-column grid and the theme toggle has a fixed size', () => {
   const nav = read('features/landing/components/LandingNavbar.tsx');
   assert.match(nav, /md:grid-cols-\[1fr_auto_1fr\]/);
   assert.match(nav, /justify-self-start/);
   assert.match(nav, /justify-self-end/);
-  const picker = read('features/landing/components/ThemePicker.tsx');
-  assert.match(picker, /w-\[196px\] items-center justify-between/);
-  assert.match(picker, /min-w-\[260px\]/);
-  assert.match(picker, /justify-between gap-2 whitespace-nowrap/);
-  // Every option uses full-strength ink (slate-900 on white in Morning Haze).
-  assert.match(picker, /landing-theme-option[^`]*text-ink /);
-  assert.doesNotMatch(picker, /\(Default\)/, 'Default is a pill, not trailing text');
+  const toggle = read('features/landing/components/ThemeToggle.tsx');
+  assert.match(toggle, /h-8 shrink-0/);
 });
 
 test('Morning Haze darkens the landing nav links and controls', () => {
@@ -268,7 +294,7 @@ test('/auth is the focused card only: no duplicate marketing hero', () => {
 
 test('route changes scroll to top (except #hash links); router v7 future flags on', () => {
   const app = read('App.tsx');
-  assert.match(app, /if \(!hash\) window\.scrollTo\(0, 0\)/);
+  assert.match(read('components/layout/RouteGuards.tsx'), /if \(!hash\) window\.scrollTo\(0, 0\)/);
   assert.match(app, /<ScrollToTop \/>/);
   assert.match(app, /future=\{\{ v7_startTransition: true, v7_relativeSplatPath: true \}\}/);
 });

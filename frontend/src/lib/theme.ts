@@ -24,6 +24,8 @@ export interface ThemeMeta {
 
 export const THEME_STORAGE_KEY = 'rallypos_theme';
 export const DEFAULT_THEME: ThemeId = 'dawn';
+/** The dark sky to return to when toggling back from a light one. */
+export const LAST_DARK_THEME_KEY = 'rallypos_last_dark_theme';
 /** Fired on window after a theme is applied; detail is the ThemeId. */
 export const THEME_CHANGE_EVENT = 'rallypos:themechange';
 
@@ -149,7 +151,41 @@ export function setTheme(
   } catch {
     // Quota / privacy mode: the theme still applies for this session.
   }
+  rememberDarkTheme(theme, storage);
   return theme;
+}
+
+function rememberDarkTheme(theme: ThemeId, storage: StorageLike | null): void {
+  if (getThemeMeta(theme).colorScheme !== 'dark') return;
+  try {
+    storage?.setItem(LAST_DARK_THEME_KEY, theme);
+  } catch {
+    // Best-effort, like the theme itself.
+  }
+}
+
+function getLastDarkTheme(storage: StorageLike | null): ThemeId {
+  try {
+    const raw = storage?.getItem(LAST_DARK_THEME_KEY);
+    return isThemeId(raw) && getThemeMeta(raw).colorScheme === 'dark' ? raw : DEFAULT_THEME;
+  } catch {
+    return DEFAULT_THEME;
+  }
+}
+
+/** Public-page switch: any dark sky <-> Morning Haze, returning to the last dark sky used. */
+export function toggleDarkLightTheme(
+  options: { storage?: StorageLike | null; root?: HTMLElement | null } = {}
+): ThemeId {
+  const root = options.root === undefined ? defaultRoot() : options.root;
+  const storage = options.storage === undefined ? defaultStorage() : options.storage;
+  const active = getActiveTheme(root);
+  if (getThemeMeta(active).colorScheme === 'light') {
+    return setTheme(getLastDarkTheme(storage), { storage, root });
+  }
+  // The active sky may have been painted on load without going through setTheme().
+  rememberDarkTheme(active, storage);
+  return setTheme('morning', { storage, root });
 }
 
 /** Re-apply the stored theme (the inline script in index.html normally did this already). */

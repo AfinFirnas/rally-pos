@@ -2,23 +2,25 @@ import type {
   DemoSeedDataset,
   Event,
   EventChatMessage,
-  EventParticipant,
-  Stamp,
   Tenant,
-  TenantEvent,
   TenantItem,
   TicketUid,
-  Transaction,
-  TransactionItem,
   UserRecord,
-  UserRoleAssignment,
-  UserTypeCode,
 } from '../types/types';
-import { CUSTOM_AMOUNT_ITEM_NAME, withTotalBuyers } from '../features/sales/ledgerEngine';
-import { buildSystemUserTypes } from '../features/identity/roles';
+import {
+  buildDemoSeedDataset,
+  makePrefixedUuid,
+  makeSeedTx,
+  makeStampSvgDataUri,
+  type ParticipantBlueprint,
+  type SeedProfile,
+  type SeedTxBlueprint,
+  type TenantBlueprint,
+} from './seedBuilders';
+import { verifySeedDatasetIntegrity } from './seedIntegrity';
 
 // ============================================================================
-// DETERMINISTIC UUIDs (RFC-4122 UUIDv4 formatted for PostgreSQL UUID columns)
+// DETERMINISTIC TIMESTAMPS & UUIDs (kept 1:1 in sync with backend/sql/seed.sql)
 // ============================================================================
 
 const BASE_TIME_MS = new Date('2025-05-17T10:00:00.000Z').getTime();
@@ -29,19 +31,11 @@ const ARCHIVED_BASE_MS = new Date('2024-11-16T09:00:00.000Z').getTime();
 const archivedIsoAtMinutes = (minutesOffset: number): string =>
   new Date(ARCHIVED_BASE_MS + minutesOffset * 60_000).toISOString();
 
-// Inline crisp 1:1 SVG mascot/logo badges (zero broken external asset links)
-function makeStampSvgDataUri(label: string, bgHex: string, accentHex: string, emoji: string): string {
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" rx="22" fill="${bgHex}"/><circle cx="60" cy="54" r="34" fill="${accentHex}" opacity="0.22"/><circle cx="60" cy="54" r="28" fill="none" stroke="${accentHex}" stroke-width="4" stroke-dasharray="6 4"/><text x="60" y="64" font-size="34" text-anchor="middle" dominant-baseline="middle">${emoji}</text><text x="60" y="103" font-family="system-ui,sans-serif" font-weight="800" font-size="11" fill="#ffffff" text-anchor="middle">${label}</text></svg>`;
-  return `data:image/svg+xml;utf8,${encodeURIComponent(svg)}`;
-}
-
-// Event IDs
 export const EVENT_IDS = {
   ARCHIVED_CSF: '10000000-0000-4000-8000-000000000001',
   ACTIVE_COMIFURO: '10000000-0000-4000-8000-000000000002',
 } as const;
 
-// User IDs (1 Organizer + 8 Merchants + 15 Buyers)
 export const USER_IDS = {
   ADMIN: '20000000-0000-4000-8000-000000000001',
   MERCHANT_01: '20000000-0000-4000-8000-000000000101',
@@ -69,8 +63,6 @@ export const USER_IDS = {
   BUYER_15: '20000000-0000-4000-8000-000000000215',
 } as const;
 
-// Booth IDs = tenant_events.id (2 archived + 8 active Comifuro Demo booths).
-// These are the pre-Phase-1 per-event tenant ids; migration 001 keeps them.
 const ARCHIVED_TENANT_IDS = {
   AT01: '30000000-0000-4000-8000-000000000001',
   AT02: '30000000-0000-4000-8000-000000000002',
@@ -87,7 +79,6 @@ export const TENANT_EVENT_IDS = {
   T08: '30000000-0000-4000-8000-000000000108',
 } as const;
 
-// Participant IDs (3 archived + 15 active attendees)
 const ARCHIVED_PARTICIPANT_IDS = {
   AP01: '40000000-0000-4000-8000-000000000001',
   AP02: '40000000-0000-4000-8000-000000000002',
@@ -112,9 +103,21 @@ export const PARTICIPANT_IDS = {
   P15: '40000000-0000-4000-8000-000000000215',
 } as const;
 
-// ----------------------------------------------------------------------------
-// 1. EVENTS (1 Archived + 1 Active Comifuro Demo)
-// ----------------------------------------------------------------------------
+export const BRAND_IDS = {
+  KITSUNE: makePrefixedUuid('31000000', 1),
+  PIXEL_NEKO: makePrefixedUuid('31000000', 2),
+  MECHA_FORGE: makePrefixedUuid('31000000', 3),
+  STARLIGHT: makePrefixedUuid('31000000', 4),
+  MATCHA_MANGA: makePrefixedUuid('31000000', 5),
+  SHIBUYA_VINYL: makePrefixedUuid('31000000', 6),
+  CHIBI_CHARM: makePrefixedUuid('31000000', 7),
+  RETRO_ARCADE: makePrefixedUuid('31000000', 8),
+  EVENT_HQ: makePrefixedUuid('31000000', 99),
+} as const;
+
+/** Synthetic static EMVCo QRIS (valid CRC-16) for Kitsune Ink Studio Demo Mode. */
+export const DEMO_STATIC_QRIS_PAYLOAD =
+  '00020101021126620016ID.RALLYPOS.DEMO01189360000000000000010209RPDEMOA010303UMI51440014ID.CO.QRIS.WWW0215ID10250000000010303UMI5204594553033605802ID5918KITSUNE INK STUDIO6007JAKARTA61051011062070703A0163047A2D';
 
 const SEED_EVENTS: Event[] = [
   {
@@ -130,7 +133,6 @@ const SEED_EVENTS: Event[] = [
     venue_zones: ['Main Stage', 'Creator Alley', 'Cosplay Zone'],
     meetup_locations: ['Main Stage', 'Photo Zone A', 'Cosplay Lounge', 'Food Court'],
     event_date: archivedIsoAtMinutes(0),
-    // Same schedule & venue as backend/sql/seed.sql and migration 008.
     start_date: '2024-11-16',
     end_date: '2024-11-17',
     event_time: '10:00 – 20:00 WIB',
@@ -166,358 +168,42 @@ const SEED_EVENTS: Event[] = [
   },
 ];
 
-// ----------------------------------------------------------------------------
-// 2. BASE PARTICIPANTS & TENANTS (Totals computed deterministically from txns)
-// ----------------------------------------------------------------------------
-
-interface ParticipantBlueprint {
-  id: string;
-  event_id: string;
-  user_id: string;
-  qr_code: string;
-  streak_expires_at: string | null;
-  created_at: string;
-}
+const futureIsoMinutes = (minutes: number): string =>
+  new Date(Date.now() + minutes * 60_000).toISOString();
 
 const PARTICIPANT_BLUEPRINTS: ParticipantBlueprint[] = [
-  // Archived Event Participants (Top 3)
-  {
-    id: ARCHIVED_PARTICIPANT_IDS.AP01,
-    event_id: EVENT_IDS.ARCHIVED_CSF,
-    user_id: USER_IDS.BUYER_01,
-    qr_code: 'EV-CSF91K',
-    streak_expires_at: null,
-    created_at: archivedIsoAtMinutes(5),
-  },
-  {
-    id: ARCHIVED_PARTICIPANT_IDS.AP02,
-    event_id: EVENT_IDS.ARCHIVED_CSF,
-    user_id: USER_IDS.BUYER_02,
-    qr_code: 'EV-CSF48M',
-    streak_expires_at: null,
-    created_at: archivedIsoAtMinutes(10),
-  },
-  {
-    id: ARCHIVED_PARTICIPANT_IDS.AP03,
-    event_id: EVENT_IDS.ARCHIVED_CSF,
-    user_id: USER_IDS.BUYER_04,
-    qr_code: 'EV-CSF27P',
-    streak_expires_at: null,
-    created_at: archivedIsoAtMinutes(15),
-  },
-  // Active Event: Comifuro Demo (15 Attendees)
-  {
-    id: PARTICIPANT_IDS.P01,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_01,
-    qr_code: 'EV-9X4K2M',
-    streak_expires_at: new Date(Date.now() + 45 * 60_000).toISOString(),
-    created_at: isoAtOffsetMinutes(5),
-  },
-  {
-    id: PARTICIPANT_IDS.P02,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_02,
-    qr_code: 'EV-7P3W8N',
-    streak_expires_at: new Date(Date.now() + 38 * 60_000).toISOString(),
-    created_at: isoAtOffsetMinutes(7),
-  },
-  {
-    id: PARTICIPANT_IDS.P03,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_03,
-    qr_code: 'EV-5H8Q4R',
-    streak_expires_at: new Date(Date.now() + 25 * 60_000).toISOString(),
-    created_at: isoAtOffsetMinutes(9),
-  },
-  {
-    id: PARTICIPANT_IDS.P04,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_04,
-    qr_code: 'EV-3M6V9T',
-    streak_expires_at: new Date(Date.now() + 50 * 60_000).toISOString(),
-    created_at: isoAtOffsetMinutes(12),
-  },
-  {
-    id: PARTICIPANT_IDS.P05,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_05,
-    qr_code: 'EV-8K2J7C',
-    streak_expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
-    created_at: isoAtOffsetMinutes(14),
-  },
-  {
-    id: PARTICIPANT_IDS.P06,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_06,
-    qr_code: 'EV-4D9F5B',
-    streak_expires_at: new Date(Date.now() + 42 * 60_000).toISOString(),
-    created_at: isoAtOffsetMinutes(18),
-  },
-  {
-    id: PARTICIPANT_IDS.P07,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_07,
-    qr_code: 'EV-6Z2X9Y',
-    streak_expires_at: null,
-    created_at: isoAtOffsetMinutes(20),
-  },
-  {
-    id: PARTICIPANT_IDS.P08,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_08,
-    qr_code: 'EV-2L7N4G',
-    streak_expires_at: null,
-    created_at: isoAtOffsetMinutes(24),
-  },
-  {
-    id: PARTICIPANT_IDS.P09,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_09,
-    qr_code: 'EV-9W5S3E',
-    streak_expires_at: null,
-    created_at: isoAtOffsetMinutes(28),
-  },
-  {
-    id: PARTICIPANT_IDS.P10,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_10,
-    qr_code: 'EV-4R8T6U',
-    streak_expires_at: null,
-    created_at: isoAtOffsetMinutes(32),
-  },
-  {
-    id: PARTICIPANT_IDS.P11,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_11,
-    qr_code: 'EV-7B3C5V',
-    streak_expires_at: null,
-    created_at: isoAtOffsetMinutes(36),
-  },
-  {
-    id: PARTICIPANT_IDS.P12,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_12,
-    qr_code: 'EV-5G9H2J',
-    streak_expires_at: null,
-    created_at: isoAtOffsetMinutes(40),
-  },
-  {
-    id: PARTICIPANT_IDS.P13,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_13,
-    qr_code: 'EV-8P4M6K',
-    streak_expires_at: null,
-    created_at: isoAtOffsetMinutes(45),
-  },
-  {
-    id: PARTICIPANT_IDS.P14,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_14,
-    qr_code: 'EV-3N7Y5Q',
-    streak_expires_at: null,
-    created_at: isoAtOffsetMinutes(50),
-  },
-  {
-    id: PARTICIPANT_IDS.P15,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.BUYER_15,
-    qr_code: 'EV-6T2W8D',
-    streak_expires_at: null,
-    created_at: isoAtOffsetMinutes(55),
-  },
+  { id: ARCHIVED_PARTICIPANT_IDS.AP01, event_id: EVENT_IDS.ARCHIVED_CSF, user_id: USER_IDS.BUYER_01, qr_code: 'EV-CSF91K', streak_expires_at: null, created_at: archivedIsoAtMinutes(5) },
+  { id: ARCHIVED_PARTICIPANT_IDS.AP02, event_id: EVENT_IDS.ARCHIVED_CSF, user_id: USER_IDS.BUYER_02, qr_code: 'EV-CSF48M', streak_expires_at: null, created_at: archivedIsoAtMinutes(10) },
+  { id: ARCHIVED_PARTICIPANT_IDS.AP03, event_id: EVENT_IDS.ARCHIVED_CSF, user_id: USER_IDS.BUYER_04, qr_code: 'EV-CSF27P', streak_expires_at: null, created_at: archivedIsoAtMinutes(15) },
+  { id: PARTICIPANT_IDS.P01, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_01, qr_code: 'EV-9X4K2M', streak_expires_at: futureIsoMinutes(45), created_at: isoAtOffsetMinutes(5) },
+  { id: PARTICIPANT_IDS.P02, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_02, qr_code: 'EV-7P3W8N', streak_expires_at: futureIsoMinutes(38), created_at: isoAtOffsetMinutes(7) },
+  { id: PARTICIPANT_IDS.P03, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_03, qr_code: 'EV-5H8Q4R', streak_expires_at: futureIsoMinutes(25), created_at: isoAtOffsetMinutes(9) },
+  { id: PARTICIPANT_IDS.P04, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_04, qr_code: 'EV-3M6V9T', streak_expires_at: futureIsoMinutes(50), created_at: isoAtOffsetMinutes(12) },
+  { id: PARTICIPANT_IDS.P05, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_05, qr_code: 'EV-8K2J7C', streak_expires_at: futureIsoMinutes(30), created_at: isoAtOffsetMinutes(14) },
+  { id: PARTICIPANT_IDS.P06, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_06, qr_code: 'EV-4D9F5B', streak_expires_at: futureIsoMinutes(42), created_at: isoAtOffsetMinutes(18) },
+  { id: PARTICIPANT_IDS.P07, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_07, qr_code: 'EV-6Z2X9Y', streak_expires_at: null, created_at: isoAtOffsetMinutes(20) },
+  { id: PARTICIPANT_IDS.P08, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_08, qr_code: 'EV-2L7N4G', streak_expires_at: null, created_at: isoAtOffsetMinutes(24) },
+  { id: PARTICIPANT_IDS.P09, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_09, qr_code: 'EV-9W5S3E', streak_expires_at: null, created_at: isoAtOffsetMinutes(28) },
+  { id: PARTICIPANT_IDS.P10, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_10, qr_code: 'EV-4R8T6U', streak_expires_at: null, created_at: isoAtOffsetMinutes(32) },
+  { id: PARTICIPANT_IDS.P11, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_11, qr_code: 'EV-7B3C5V', streak_expires_at: null, created_at: isoAtOffsetMinutes(36) },
+  { id: PARTICIPANT_IDS.P12, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_12, qr_code: 'EV-5G9H2J', streak_expires_at: null, created_at: isoAtOffsetMinutes(40) },
+  { id: PARTICIPANT_IDS.P13, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_13, qr_code: 'EV-8P4M6K', streak_expires_at: null, created_at: isoAtOffsetMinutes(45) },
+  { id: PARTICIPANT_IDS.P14, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_14, qr_code: 'EV-3N7Y5Q', streak_expires_at: null, created_at: isoAtOffsetMinutes(50) },
+  { id: PARTICIPANT_IDS.P15, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.BUYER_15, qr_code: 'EV-6T2W8D', streak_expires_at: null, created_at: isoAtOffsetMinutes(55) },
 ];
-
-interface TenantBlueprint {
-  id: string;
-  event_id: string;
-  user_id: string;
-  booth_number: string;
-  booth_name: string;
-  description: string;
-  stamp_image_url: string;
-  is_cold_bounty: boolean;
-  cold_bounty_expires_at: string | null;
-  cold_bounty_multiplier: number;
-  is_hidden_bounty: boolean;
-  hidden_bounty_bonus_idr: number;
-  created_at: string;
-}
 
 const TENANT_BLUEPRINTS: TenantBlueprint[] = [
-  // Archived Event Booths
-  {
-    id: ARCHIVED_TENANT_IDS.AT01,
-    event_id: EVENT_IDS.ARCHIVED_CSF,
-    user_id: USER_IDS.MERCHANT_01,
-    booth_number: 'AA-01',
-    booth_name: 'Kitsune Ink Studio',
-    description: 'Original fox-spirit artbooks, holo prints & enamel pins.',
-    stamp_image_url: makeStampSvgDataUri('KITSUNE', '#7C3AED', '#FDE047', '🦊'),
-    is_cold_bounty: false,
-    cold_bounty_expires_at: null,
-    cold_bounty_multiplier: 1.25,
-    is_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 25000,
-    created_at: archivedIsoAtMinutes(-60),
-  },
-  {
-    id: ARCHIVED_TENANT_IDS.AT02,
-    event_id: EVENT_IDS.ARCHIVED_CSF,
-    user_id: USER_IDS.MERCHANT_02,
-    booth_number: 'AA-08',
-    booth_name: 'Pixel Neko Merch',
-    description: 'Retro pixel keychains, deskmats & apparel.',
-    stamp_image_url: makeStampSvgDataUri('PIXEL NEKO', '#0F766E', '#5EEAD4', '🐱'),
-    is_cold_bounty: false,
-    cold_bounty_expires_at: null,
-    cold_bounty_multiplier: 1.25,
-    is_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 25000,
-    created_at: archivedIsoAtMinutes(-60),
-  },
-  // Active Event: Comifuro Demo (8 Booths)
-  {
-    id: TENANT_EVENT_IDS.T01,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.MERCHANT_01,
-    booth_number: 'A-01',
-    booth_name: 'Kitsune Ink Studio',
-    description: 'Hand-foiled artbooks, shikishi boards & limited holo sticker packs.',
-    stamp_image_url: makeStampSvgDataUri('KITSUNE', '#7C3AED', '#FDE047', '🦊'),
-    is_cold_bounty: false,
-    cold_bounty_expires_at: null,
-    cold_bounty_multiplier: 1.25,
-    is_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 25000,
-    created_at: isoAtOffsetMinutes(-60),
-  },
-  {
-    id: TENANT_EVENT_IDS.T02,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.MERCHANT_02,
-    booth_number: 'A-04',
-    booth_name: 'Pixel Neko Merch',
-    description: 'Pixel-art acrylic standees, XL mousepads & oversized cotton tees.',
-    stamp_image_url: makeStampSvgDataUri('PIXEL NEKO', '#0F766E', '#5EEAD4', '🐱'),
-    is_cold_bounty: false,
-    cold_bounty_expires_at: null,
-    cold_bounty_multiplier: 1.25,
-    is_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 25000,
-    created_at: isoAtOffsetMinutes(-60),
-  },
-  {
-    id: TENANT_EVENT_IDS.T03,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.MERCHANT_03,
-    booth_number: 'B-07',
-    booth_name: 'Mecha Forge Workshop',
-    description: '3D-printed mecha busts, resin model kits & metallic decals.',
-    stamp_image_url: makeStampSvgDataUri('MECHA', '#1E3A8A', '#60A5FA', '🤖'),
-    is_cold_bounty: false,
-    cold_bounty_expires_at: null,
-    cold_bounty_multiplier: 1.25,
-    is_hidden_bounty: true,
-    hidden_bounty_bonus_idr: 25000,
-    created_at: isoAtOffsetMinutes(-60),
-  },
-  {
-    id: TENANT_EVENT_IDS.T04,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.MERCHANT_04,
-    booth_number: 'B-12',
-    booth_name: 'Starlight Cosplay Props',
-    description: 'EVA-foam cosplay swords, LED hairpins & wig styling kits.',
-    stamp_image_url: makeStampSvgDataUri('STARLIGHT', '#BE185D', '#F9A8D4', '⚔️'),
-    is_cold_bounty: false,
-    cold_bounty_expires_at: null,
-    cold_bounty_multiplier: 1.25,
-    is_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 25000,
-    created_at: isoAtOffsetMinutes(-60),
-  },
-  {
-    id: TENANT_EVENT_IDS.T05,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.MERCHANT_05,
-    booth_number: 'C-03',
-    booth_name: 'Matcha & Manga Cafe',
-    description: 'Cold-whisked Uji matcha, dorayaki & cozy manga zines.',
-    stamp_image_url: makeStampSvgDataUri('MATCHA', '#15803D', '#BEF264', '🍵'),
-    is_cold_bounty: false,
-    cold_bounty_expires_at: null,
-    cold_bounty_multiplier: 1.25,
-    is_hidden_bounty: true,
-    hidden_bounty_bonus_idr: 25000,
-    created_at: isoAtOffsetMinutes(-60),
-  },
-  {
-    id: TENANT_EVENT_IDS.T06,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.MERCHANT_06,
-    booth_number: 'C-09',
-    booth_name: 'Shibuya Vinyl & Pins',
-    description: 'City-pop cassette tapes, anisong vinyls & hard-enamel badges.',
-    stamp_image_url: makeStampSvgDataUri('SHIBUYA', '#B45309', '#FDE68A', '💿'),
-    is_cold_bounty: true,
-    cold_bounty_expires_at: new Date(Date.now() + 28 * 60_000).toISOString(),
-    cold_bounty_multiplier: 1.25,
-    is_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 25000,
-    created_at: isoAtOffsetMinutes(-60),
-  },
-  {
-    id: TENANT_EVENT_IDS.T07,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.MERCHANT_07,
-    booth_number: 'D-02',
-    booth_name: 'Chibi Charm Atelier',
-    description: 'Shaker keychains, holographic photocard holders & washi tapes.',
-    stamp_image_url: makeStampSvgDataUri('CHIBI', '#9333EA', '#F5D0FE', '🎀'),
-    is_cold_bounty: true,
-    cold_bounty_expires_at: new Date(Date.now() + 28 * 60_000).toISOString(),
-    cold_bounty_multiplier: 1.25,
-    is_hidden_bounty: true,
-    hidden_bounty_bonus_idr: 25000,
-    created_at: isoAtOffsetMinutes(-60),
-  },
-  {
-    id: TENANT_EVENT_IDS.T08,
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    user_id: USER_IDS.MERCHANT_08,
-    booth_number: 'D-15',
-    booth_name: 'Retro Arcade Prints',
-    description: 'Riso-printed game posters, CRT pixel zines & cartridge pins.',
-    stamp_image_url: makeStampSvgDataUri('ARCADE', '#334155', '#38BDF8', '🕹️'),
-    is_cold_bounty: false,
-    cold_bounty_expires_at: null,
-    cold_bounty_multiplier: 1.25,
-    is_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 25000,
-    created_at: isoAtOffsetMinutes(-60),
-  },
+  { id: ARCHIVED_TENANT_IDS.AT01, event_id: EVENT_IDS.ARCHIVED_CSF, user_id: USER_IDS.MERCHANT_01, booth_number: 'AA-01', booth_name: 'Kitsune Ink Studio', description: 'Original fox-spirit artbooks, holo prints & enamel pins.', stamp_image_url: makeStampSvgDataUri('KITSUNE', '#7C3AED', '#FDE047', '🦊'), is_cold_bounty: false, cold_bounty_expires_at: null, cold_bounty_multiplier: 1.25, is_hidden_bounty: false, hidden_bounty_bonus_idr: 25000, created_at: archivedIsoAtMinutes(-60) },
+  { id: ARCHIVED_TENANT_IDS.AT02, event_id: EVENT_IDS.ARCHIVED_CSF, user_id: USER_IDS.MERCHANT_02, booth_number: 'AA-08', booth_name: 'Pixel Neko Merch', description: 'Retro pixel keychains, deskmats & apparel.', stamp_image_url: makeStampSvgDataUri('PIXEL NEKO', '#0F766E', '#5EEAD4', '🐱'), is_cold_bounty: false, cold_bounty_expires_at: null, cold_bounty_multiplier: 1.25, is_hidden_bounty: false, hidden_bounty_bonus_idr: 25000, created_at: archivedIsoAtMinutes(-60) },
+  { id: TENANT_EVENT_IDS.T01, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.MERCHANT_01, booth_number: 'A-01', booth_name: 'Kitsune Ink Studio', description: 'Hand-foiled artbooks, shikishi boards & limited holo sticker packs.', stamp_image_url: makeStampSvgDataUri('KITSUNE', '#7C3AED', '#FDE047', '🦊'), is_cold_bounty: false, cold_bounty_expires_at: null, cold_bounty_multiplier: 1.25, is_hidden_bounty: false, hidden_bounty_bonus_idr: 25000, created_at: isoAtOffsetMinutes(-60) },
+  { id: TENANT_EVENT_IDS.T02, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.MERCHANT_02, booth_number: 'A-04', booth_name: 'Pixel Neko Merch', description: 'Pixel-art acrylic standees, XL mousepads & oversized cotton tees.', stamp_image_url: makeStampSvgDataUri('PIXEL NEKO', '#0F766E', '#5EEAD4', '🐱'), is_cold_bounty: false, cold_bounty_expires_at: null, cold_bounty_multiplier: 1.25, is_hidden_bounty: false, hidden_bounty_bonus_idr: 25000, created_at: isoAtOffsetMinutes(-60) },
+  { id: TENANT_EVENT_IDS.T03, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.MERCHANT_03, booth_number: 'B-07', booth_name: 'Mecha Forge Workshop', description: '3D-printed mecha busts, resin model kits & metallic decals.', stamp_image_url: makeStampSvgDataUri('MECHA', '#1E3A8A', '#60A5FA', '🤖'), is_cold_bounty: false, cold_bounty_expires_at: null, cold_bounty_multiplier: 1.25, is_hidden_bounty: true, hidden_bounty_bonus_idr: 25000, created_at: isoAtOffsetMinutes(-60) },
+  { id: TENANT_EVENT_IDS.T04, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.MERCHANT_04, booth_number: 'B-12', booth_name: 'Starlight Cosplay Props', description: 'EVA-foam cosplay swords, LED hairpins & wig styling kits.', stamp_image_url: makeStampSvgDataUri('STARLIGHT', '#BE185D', '#F9A8D4', '⚔️'), is_cold_bounty: false, cold_bounty_expires_at: null, cold_bounty_multiplier: 1.25, is_hidden_bounty: false, hidden_bounty_bonus_idr: 25000, created_at: isoAtOffsetMinutes(-60) },
+  { id: TENANT_EVENT_IDS.T05, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.MERCHANT_05, booth_number: 'C-03', booth_name: 'Matcha & Manga Cafe', description: 'Cold-whisked Uji matcha, dorayaki & cozy manga zines.', stamp_image_url: makeStampSvgDataUri('MATCHA', '#15803D', '#BEF264', '🍵'), is_cold_bounty: false, cold_bounty_expires_at: null, cold_bounty_multiplier: 1.25, is_hidden_bounty: true, hidden_bounty_bonus_idr: 25000, created_at: isoAtOffsetMinutes(-60) },
+  { id: TENANT_EVENT_IDS.T06, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.MERCHANT_06, booth_number: 'C-09', booth_name: 'Shibuya Vinyl & Pins', description: 'City-pop cassette tapes, anisong vinyls & hard-enamel badges.', stamp_image_url: makeStampSvgDataUri('SHIBUYA', '#B45309', '#FDE68A', '💿'), is_cold_bounty: true, cold_bounty_expires_at: futureIsoMinutes(28), cold_bounty_multiplier: 1.25, is_hidden_bounty: false, hidden_bounty_bonus_idr: 25000, created_at: isoAtOffsetMinutes(-60) },
+  { id: TENANT_EVENT_IDS.T07, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.MERCHANT_07, booth_number: 'D-02', booth_name: 'Chibi Charm Atelier', description: 'Shaker keychains, holographic photocard holders & washi tapes.', stamp_image_url: makeStampSvgDataUri('CHIBI', '#9333EA', '#F5D0FE', '🎀'), is_cold_bounty: true, cold_bounty_expires_at: futureIsoMinutes(28), cold_bounty_multiplier: 1.25, is_hidden_bounty: true, hidden_bounty_bonus_idr: 25000, created_at: isoAtOffsetMinutes(-60) },
+  { id: TENANT_EVENT_IDS.T08, event_id: EVENT_IDS.ACTIVE_COMIFURO, user_id: USER_IDS.MERCHANT_08, booth_number: 'D-15', booth_name: 'Retro Arcade Prints', description: 'Riso-printed game posters, CRT pixel zines & cartridge pins.', stamp_image_url: makeStampSvgDataUri('ARCADE', '#334155', '#38BDF8', '🕹️'), is_cold_bounty: false, cold_bounty_expires_at: null, cold_bounty_multiplier: 1.25, is_hidden_bounty: false, hidden_bounty_bonus_idr: 25000, created_at: isoAtOffsetMinutes(-60) },
 ];
-
-// ----------------------------------------------------------------------------
-// 2b. GLOBAL BRANDS (tenants): one persistent brand per merchant, reused by
-//     every event booth they run (e.g. Kitsune Ink Studio: AA-01 + A-01).
-// ----------------------------------------------------------------------------
-
-const brandId = (index: number): string =>
-  `31000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
-
-export const BRAND_IDS = {
-  KITSUNE: brandId(1),
-  PIXEL_NEKO: brandId(2),
-  MECHA_FORGE: brandId(3),
-  STARLIGHT: brandId(4),
-  MATCHA_MANGA: brandId(5),
-  SHIBUYA_VINYL: brandId(6),
-  CHIBI_CHARM: brandId(7),
-  RETRO_ARCADE: brandId(8),
-  EVENT_HQ: brandId(99),
-} as const;
 
 const BRAND_ID_BY_OWNER = new Map<string, string>([
   [USER_IDS.MERCHANT_01, BRAND_IDS.KITSUNE],
@@ -530,1198 +216,116 @@ const BRAND_ID_BY_OWNER = new Map<string, string>([
   [USER_IDS.MERCHANT_08, BRAND_IDS.RETRO_ARCADE],
 ]);
 
-/**
- * Synthetic static EMVCo QRIS (valid CRC-16/CCITT-FALSE) for Kitsune Ink
- * Studio, so Demo Mode booth A-01 shows a dynamic Tag-54 QRIS. Not a real
- * merchant account. Same value as backend/sql/seed.sql and migration 006.
- */
-export const DEMO_STATIC_QRIS_PAYLOAD =
-  '00020101021126620016ID.RALLYPOS.DEMO01189360000000000000010209RPDEMOA010303UMI51440014ID.CO.QRIS.WWW0215ID10250000000010303UMI5204594553033605802ID5918KITSUNE INK STUDIO6007JAKARTA61051011062070703A0163047A2D';
+const QRIS_PAYLOAD_BY_BRAND = new Map<string, string>([
+  [BRAND_IDS.KITSUNE, DEMO_STATIC_QRIS_PAYLOAD],
+]);
 
-const QRIS_PAYLOAD_BY_BRAND = new Map<string, string>([[BRAND_IDS.KITSUNE, DEMO_STATIC_QRIS_PAYLOAD]]);
-
-const BRAND_ID_BY_BOOTH = new Map<string, string>(
-  TENANT_BLUEPRINTS.map((tb) => {
-    const id = BRAND_ID_BY_OWNER.get(tb.user_id);
-    if (!id) throw new Error(`Seed booth ${tb.id} has no brand for owner ${tb.user_id}`);
-    return [tb.id, id];
-  })
-);
-
-const brandIdForBooth = (boothId: string): string => {
-  const id = BRAND_ID_BY_BOOTH.get(boothId);
-  if (!id) throw new Error(`Unknown seed booth ${boothId}`);
-  return id;
+const ORGANIZER_BRAND: Tenant = {
+  id: BRAND_IDS.EVENT_HQ,
+  owner_user_id: USER_IDS.ADMIN,
+  brand_name: 'Event HQ Organizer',
+  description: 'Official organizer command account.',
+  default_stamp_image_url: null,
+  created_at: archivedIsoAtMinutes(-2880),
+  updated_at: archivedIsoAtMinutes(-2880),
 };
 
-const SEED_TENANTS: Tenant[] = [
-  ...[...BRAND_ID_BY_OWNER.entries()].map(([ownerId, id]): Tenant => {
-    // Latest booth supplies the brand profile (description + default stamp art).
-    const booths = TENANT_BLUEPRINTS.filter((tb) => tb.user_id === ownerId).sort(
-      (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
-    );
-    const latest = booths[booths.length - 1];
-    return {
-      id,
-      owner_user_id: ownerId,
-      brand_name: latest.booth_name,
-      description: latest.description,
-      default_stamp_image_url: latest.stamp_image_url || null,
-      qris_payload: QRIS_PAYLOAD_BY_BRAND.get(id) ?? null,
-      created_at: booths[0].created_at,
-      updated_at: latest.created_at,
-    };
-  }),
-  {
-    // Organizer test brand (no booths yet): can claim TKT-DEMO-SLR for POS testing.
-    id: BRAND_IDS.EVENT_HQ,
-    owner_user_id: USER_IDS.ADMIN,
-    brand_name: 'Event HQ Organizer',
-    description: 'Official organizer command account.',
-    default_stamp_image_url: null,
-    created_at: archivedIsoAtMinutes(-2880),
-    updated_at: archivedIsoAtMinutes(-2880),
-  },
-];
+const itemId = (index: number): string => makePrefixedUuid('50000000', index);
+const ACTIVE_ITEM_TIME = isoAtOffsetMinutes(-30);
+const ARCHIVED_ITEM_TIME = archivedIsoAtMinutes(-30);
 
-// ----------------------------------------------------------------------------
-// 3. TENANT ITEMS (Global per-brand menus; reused across every event booth)
-// ----------------------------------------------------------------------------
-
-const itemId = (index: number): string =>
-  `50000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
-
-/** Items are authored per booth for readability, then attached to the booth's brand. */
 const SEED_ITEM_BLUEPRINTS: TenantItem[] = [
-  // Archived booth items
-  {
-    id: itemId(1),
-    tenant_id: ARCHIVED_TENANT_IDS.AT01,
-    item_name: 'Shikishi Print',
-    price_idr: 75000,
-    sort_order: 1,
-    is_active: true,
-    created_at: archivedIsoAtMinutes(-30),
-  },
-  {
-    id: itemId(2),
-    tenant_id: ARCHIVED_TENANT_IDS.AT02,
-    item_name: 'Pixel Deskmat',
-    price_idr: 165000,
-    sort_order: 1,
-    is_active: true,
-    created_at: archivedIsoAtMinutes(-30),
-  },
-
-  // T01: Kitsune Ink Studio
-  { id: itemId(101), tenant_id: TENANT_EVENT_IDS.T01, item_name: 'Holo Sticker Pack', price_idr: 25000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(102), tenant_id: TENANT_EVENT_IDS.T01, item_name: 'Fox Spirit Artbook', price_idr: 150000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(103), tenant_id: TENANT_EVENT_IDS.T01, item_name: 'Foil A3 Poster', price_idr: 65000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-
-  // T02: Pixel Neko Merch
-  { id: itemId(201), tenant_id: TENANT_EVENT_IDS.T02, item_name: 'Pixel Keychain', price_idr: 30000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(202), tenant_id: TENANT_EVENT_IDS.T02, item_name: 'Acrylic Standee', price_idr: 85000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(203), tenant_id: TENANT_EVENT_IDS.T02, item_name: 'Neko Oversized Tee', price_idr: 180000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-
-  // T03: Mecha Forge Workshop
-  { id: itemId(301), tenant_id: TENANT_EVENT_IDS.T03, item_name: 'Metallic Decal Sheet', price_idr: 35000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(302), tenant_id: TENANT_EVENT_IDS.T03, item_name: 'Chibi Mecha Bust', price_idr: 150000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(303), tenant_id: TENANT_EVENT_IDS.T03, item_name: 'Collector Resin Kit', price_idr: 300000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-
-  // T04: Starlight Cosplay Props
-  { id: itemId(401), tenant_id: TENANT_EVENT_IDS.T04, item_name: 'LED Star Hairpin', price_idr: 45000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(402), tenant_id: TENANT_EVENT_IDS.T04, item_name: 'Wig Care Kit', price_idr: 95000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(403), tenant_id: TENANT_EVENT_IDS.T04, item_name: 'EVA Foam Sword', price_idr: 240000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-
-  // T05: Matcha & Manga Cafe
-  { id: itemId(501), tenant_id: TENANT_EVENT_IDS.T05, item_name: 'Iced Uji Matcha', price_idr: 40000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(502), tenant_id: TENANT_EVENT_IDS.T05, item_name: 'Dorayaki Box (3pcs)', price_idr: 55000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(503), tenant_id: TENANT_EVENT_IDS.T05, item_name: 'Indie Manga Anthology', price_idr: 120000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-
-  // T06: Shibuya Vinyl & Pins
-  { id: itemId(601), tenant_id: TENANT_EVENT_IDS.T06, item_name: 'Enamel Badge', price_idr: 50000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(602), tenant_id: TENANT_EVENT_IDS.T06, item_name: 'City-Pop Cassette', price_idr: 110000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(603), tenant_id: TENANT_EVENT_IDS.T06, item_name: 'Anisong LP Bundle', price_idr: 200000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-
-  // T07: Chibi Charm Atelier
-  { id: itemId(701), tenant_id: TENANT_EVENT_IDS.T07, item_name: 'Holo Washi Tape', price_idr: 25000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(702), tenant_id: TENANT_EVENT_IDS.T07, item_name: 'Shaker Keychain', price_idr: 60000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(703), tenant_id: TENANT_EVENT_IDS.T07, item_name: 'Full Charm Set', price_idr: 120000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-
-  // T08: Retro Arcade Prints
-  { id: itemId(801), tenant_id: TENANT_EVENT_IDS.T08, item_name: 'Cartridge Pin', price_idr: 35000, sort_order: 1, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(802), tenant_id: TENANT_EVENT_IDS.T08, item_name: 'CRT Pixel Zine', price_idr: 80000, sort_order: 2, is_active: true, created_at: isoAtOffsetMinutes(-30) },
-  { id: itemId(803), tenant_id: TENANT_EVENT_IDS.T08, item_name: 'Riso Arcade Bundle', price_idr: 200000, sort_order: 3, is_active: true, created_at: isoAtOffsetMinutes(-30) },
+  { id: itemId(1), tenant_id: ARCHIVED_TENANT_IDS.AT01, item_name: 'Shikishi Print', price_idr: 75000, sort_order: 1, is_active: true, created_at: ARCHIVED_ITEM_TIME },
+  { id: itemId(2), tenant_id: ARCHIVED_TENANT_IDS.AT02, item_name: 'Pixel Deskmat', price_idr: 165000, sort_order: 1, is_active: true, created_at: ARCHIVED_ITEM_TIME },
+  { id: itemId(101), tenant_id: TENANT_EVENT_IDS.T01, item_name: 'Holo Sticker Pack', price_idr: 25000, sort_order: 1, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(102), tenant_id: TENANT_EVENT_IDS.T01, item_name: 'Fox Spirit Artbook', price_idr: 150000, sort_order: 2, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(103), tenant_id: TENANT_EVENT_IDS.T01, item_name: 'Foil A3 Poster', price_idr: 65000, sort_order: 3, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(201), tenant_id: TENANT_EVENT_IDS.T02, item_name: 'Pixel Keychain', price_idr: 30000, sort_order: 1, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(202), tenant_id: TENANT_EVENT_IDS.T02, item_name: 'Acrylic Standee', price_idr: 85000, sort_order: 2, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(203), tenant_id: TENANT_EVENT_IDS.T02, item_name: 'Neko Oversized Tee', price_idr: 180000, sort_order: 3, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(301), tenant_id: TENANT_EVENT_IDS.T03, item_name: 'Metallic Decal Sheet', price_idr: 35000, sort_order: 1, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(302), tenant_id: TENANT_EVENT_IDS.T03, item_name: 'Chibi Mecha Bust', price_idr: 150000, sort_order: 2, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(303), tenant_id: TENANT_EVENT_IDS.T03, item_name: 'Collector Resin Kit', price_idr: 300000, sort_order: 3, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(401), tenant_id: TENANT_EVENT_IDS.T04, item_name: 'LED Star Hairpin', price_idr: 45000, sort_order: 1, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(402), tenant_id: TENANT_EVENT_IDS.T04, item_name: 'Wig Care Kit', price_idr: 95000, sort_order: 2, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(403), tenant_id: TENANT_EVENT_IDS.T04, item_name: 'EVA Foam Sword', price_idr: 240000, sort_order: 3, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(501), tenant_id: TENANT_EVENT_IDS.T05, item_name: 'Iced Uji Matcha', price_idr: 40000, sort_order: 1, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(502), tenant_id: TENANT_EVENT_IDS.T05, item_name: 'Dorayaki Box (3pcs)', price_idr: 55000, sort_order: 2, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(503), tenant_id: TENANT_EVENT_IDS.T05, item_name: 'Indie Manga Anthology', price_idr: 120000, sort_order: 3, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(601), tenant_id: TENANT_EVENT_IDS.T06, item_name: 'Enamel Badge', price_idr: 50000, sort_order: 1, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(602), tenant_id: TENANT_EVENT_IDS.T06, item_name: 'City-Pop Cassette', price_idr: 110000, sort_order: 2, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(603), tenant_id: TENANT_EVENT_IDS.T06, item_name: 'Anisong LP Bundle', price_idr: 200000, sort_order: 3, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(701), tenant_id: TENANT_EVENT_IDS.T07, item_name: 'Holo Washi Tape', price_idr: 25000, sort_order: 1, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(702), tenant_id: TENANT_EVENT_IDS.T07, item_name: 'Shaker Keychain', price_idr: 60000, sort_order: 2, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(703), tenant_id: TENANT_EVENT_IDS.T07, item_name: 'Full Charm Set', price_idr: 120000, sort_order: 3, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(801), tenant_id: TENANT_EVENT_IDS.T08, item_name: 'Cartridge Pin', price_idr: 35000, sort_order: 1, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(802), tenant_id: TENANT_EVENT_IDS.T08, item_name: 'CRT Pixel Zine', price_idr: 80000, sort_order: 2, is_active: true, created_at: ACTIVE_ITEM_TIME },
+  { id: itemId(803), tenant_id: TENANT_EVENT_IDS.T08, item_name: 'Riso Arcade Bundle', price_idr: 200000, sort_order: 3, is_active: true, created_at: ACTIVE_ITEM_TIME },
 ];
-
-const SEED_TENANT_ITEMS: TenantItem[] = SEED_ITEM_BLUEPRINTS.map((item) => ({
-  ...item,
-  tenant_id: brandIdForBooth(item.tenant_id),
-}));
-
-// ----------------------------------------------------------------------------
-// 4. TRANSACTIONS (Exact Dual-IDR Ledger across Archived & Active Events)
-// ----------------------------------------------------------------------------
-
-const txId = (index: number): string =>
-  `60000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
-
-/** Authoring shape: booth id + simple keranjang lines; mapped to Transaction below. */
-interface SeedTxBlueprint extends Omit<Transaction, 'tenant_event_id' | 'items'> {
-  tenant_id: string;
-  item_summary: Array<{ item_name: string; quantity: number; unit_price_idr: number }> | null;
-}
 
 const SEED_TX_BLUEPRINTS: SeedTxBlueprint[] = [
-  // --- Archived Event (Creators Super Fest 2024) ---
-  {
-    id: txId(1),
-    client_tx_id: 'SEED-CSF-001',
-    event_id: EVENT_IDS.ARCHIVED_CSF,
-    participant_id: ARCHIVED_PARTICIPANT_IDS.AP01,
-    tenant_id: ARCHIVED_TENANT_IDS.AT01,
-    actual_amount_idr: 225000,
-    leaderboard_amount_idr: 225000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: [{ item_name: 'Shikishi Print', quantity: 3, unit_price_idr: 75000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: archivedIsoAtMinutes(60),
-  },
-  {
-    id: txId(2),
-    client_tx_id: 'SEED-CSF-002',
-    event_id: EVENT_IDS.ARCHIVED_CSF,
-    participant_id: ARCHIVED_PARTICIPANT_IDS.AP02,
-    tenant_id: ARCHIVED_TENANT_IDS.AT02,
-    actual_amount_idr: 165000,
-    leaderboard_amount_idr: 165000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: [{ item_name: 'Pixel Deskmat', quantity: 1, unit_price_idr: 165000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: archivedIsoAtMinutes(90),
-  },
-  {
-    id: txId(3),
-    client_tx_id: 'SEED-CSF-003',
-    event_id: EVENT_IDS.ARCHIVED_CSF,
-    participant_id: ARCHIVED_PARTICIPANT_IDS.AP03,
-    tenant_id: ARCHIVED_TENANT_IDS.AT01,
-    actual_amount_idr: 150000,
-    leaderboard_amount_idr: 187500,
-    multiplier_applied: 1.25,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: [{ item_name: 'Shikishi Print', quantity: 2, unit_price_idr: 75000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: archivedIsoAtMinutes(115),
-  },
+  // Archived Event (Creators Super Fest 2024)
+  makeSeedTx({ seq: 1, clientTxId: 'SEED-CSF-001', eventId: EVENT_IDS.ARCHIVED_CSF, participantId: ARCHIVED_PARTICIPANT_IDS.AP01, tenantId: ARCHIVED_TENANT_IDS.AT01, actual: 225000, items: [{ item_name: 'Shikishi Print', quantity: 3, unit_price_idr: 75000 }], createdAt: archivedIsoAtMinutes(60) }),
+  makeSeedTx({ seq: 2, clientTxId: 'SEED-CSF-002', eventId: EVENT_IDS.ARCHIVED_CSF, participantId: ARCHIVED_PARTICIPANT_IDS.AP02, tenantId: ARCHIVED_TENANT_IDS.AT02, actual: 165000, items: [{ item_name: 'Pixel Deskmat', quantity: 1, unit_price_idr: 165000 }], createdAt: archivedIsoAtMinutes(90) }),
+  makeSeedTx({ seq: 3, clientTxId: 'SEED-CSF-003', eventId: EVENT_IDS.ARCHIVED_CSF, participantId: ARCHIVED_PARTICIPANT_IDS.AP03, tenantId: ARCHIVED_TENANT_IDS.AT01, actual: 150000, leaderboard: 187500, multiplier: 1.25, items: [{ item_name: 'Shikishi Print', quantity: 2, unit_price_idr: 75000 }], createdAt: archivedIsoAtMinutes(115) }),
 
-  // --- Active Event: Comifuro Demo ---
-  // P01 (RizkyPratama): 7 booths -> actual 1,310,000 | leaderboard 1,620,000
-  {
-    id: txId(101),
-    client_tx_id: 'SEED-CF-101',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_EVENT_IDS.T01,
-    actual_amount_idr: 250000,
-    leaderboard_amount_idr: 250000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(20),
-  },
-  {
-    id: txId(102),
-    client_tx_id: 'SEED-CF-102',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_EVENT_IDS.T02,
-    actual_amount_idr: 180000,
-    leaderboard_amount_idr: 180000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: [{ item_name: 'Neko Oversized Tee', quantity: 1, unit_price_idr: 180000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(34),
-  },
-  {
-    id: txId(103),
-    client_tx_id: 'SEED-CF-103',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_EVENT_IDS.T03,
-    actual_amount_idr: 300000,
-    leaderboard_amount_idr: 400000, // 300,000 * 1.25 (3-booth streak) + 25,000 Hidden Bounty
-    multiplier_applied: 1.25,
-    hit_hidden_bounty: true,
-    hidden_bounty_bonus_idr: 25000,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: [{ item_name: 'Collector Resin Kit', quantity: 1, unit_price_idr: 300000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(48),
-  },
-  {
-    id: txId(104),
-    client_tx_id: 'SEED-CF-104',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_EVENT_IDS.T04,
-    actual_amount_idr: 200000,
-    leaderboard_amount_idr: 250000, // 1.25x streak
-    multiplier_applied: 1.25,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(62),
-  },
-  {
-    id: txId(105),
-    client_tx_id: 'SEED-CF-105',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_EVENT_IDS.T05,
-    actual_amount_idr: 120000,
-    leaderboard_amount_idr: 150000, // 1.25x streak
-    multiplier_applied: 1.25,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: [{ item_name: 'Indie Manga Anthology', quantity: 1, unit_price_idr: 120000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(75),
-  },
-  {
-    id: txId(106),
-    client_tx_id: 'SEED-CF-106',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_EVENT_IDS.T06,
-    actual_amount_idr: 160000,
-    leaderboard_amount_idr: 240000, // 1.50x (1.25x streak + 1.25x Cold Booth)
-    multiplier_applied: 1.5,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(88),
-  },
-  {
-    id: txId(107),
-    client_tx_id: 'SEED-CF-107',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P01,
-    tenant_id: TENANT_EVENT_IDS.T07,
-    actual_amount_idr: 100000,
-    leaderboard_amount_idr: 150000, // 1.50x (1.25x streak + 1.25x Cold Booth)
-    multiplier_applied: 1.5,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(102),
-  },
+  // Active Event: Comifuro Demo (P01..P14)
+  makeSeedTx({ seq: 101, clientTxId: 'SEED-CF-101', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P01, tenantId: TENANT_EVENT_IDS.T01, actual: 250000, createdAt: isoAtOffsetMinutes(20) }),
+  makeSeedTx({ seq: 102, clientTxId: 'SEED-CF-102', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P01, tenantId: TENANT_EVENT_IDS.T02, actual: 180000, items: [{ item_name: 'Neko Oversized Tee', quantity: 1, unit_price_idr: 180000 }], createdAt: isoAtOffsetMinutes(34) }),
+  makeSeedTx({ seq: 103, clientTxId: 'SEED-CF-103', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P01, tenantId: TENANT_EVENT_IDS.T03, actual: 300000, leaderboard: 400000, multiplier: 1.25, hiddenBounty: true, hiddenBountyBonus: 25000, items: [{ item_name: 'Collector Resin Kit', quantity: 1, unit_price_idr: 300000 }], createdAt: isoAtOffsetMinutes(48) }),
+  makeSeedTx({ seq: 104, clientTxId: 'SEED-CF-104', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P01, tenantId: TENANT_EVENT_IDS.T04, actual: 200000, leaderboard: 250000, multiplier: 1.25, createdAt: isoAtOffsetMinutes(62) }),
+  makeSeedTx({ seq: 105, clientTxId: 'SEED-CF-105', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P01, tenantId: TENANT_EVENT_IDS.T05, actual: 120000, leaderboard: 150000, multiplier: 1.25, items: [{ item_name: 'Indie Manga Anthology', quantity: 1, unit_price_idr: 120000 }], createdAt: isoAtOffsetMinutes(75) }),
+  makeSeedTx({ seq: 106, clientTxId: 'SEED-CF-106', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P01, tenantId: TENANT_EVENT_IDS.T06, actual: 160000, leaderboard: 240000, multiplier: 1.5, createdAt: isoAtOffsetMinutes(88) }),
+  makeSeedTx({ seq: 107, clientTxId: 'SEED-CF-107', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P01, tenantId: TENANT_EVENT_IDS.T07, actual: 100000, leaderboard: 150000, multiplier: 1.5, createdAt: isoAtOffsetMinutes(102) }),
 
-  // P02 (SoraAoi): 5 booths -> actual 1,200,000 | leaderboard 1,360,000
-  {
-    id: txId(201),
-    client_tx_id: 'SEED-CF-201',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P02,
-    tenant_id: TENANT_EVENT_IDS.T01,
-    actual_amount_idr: 320000,
-    leaderboard_amount_idr: 320000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(22),
-  },
-  {
-    id: txId(202),
-    client_tx_id: 'SEED-CF-202',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P02,
-    tenant_id: TENANT_EVENT_IDS.T02,
-    actual_amount_idr: 240000,
-    leaderboard_amount_idr: 240000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(40),
-  },
-  {
-    id: txId(203),
-    client_tx_id: 'SEED-CF-203',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P02,
-    tenant_id: TENANT_EVENT_IDS.T04,
-    actual_amount_idr: 280000,
-    leaderboard_amount_idr: 350000, // 1.25x streak activated
-    multiplier_applied: 1.25,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(55),
-  },
-  {
-    id: txId(204),
-    client_tx_id: 'SEED-CF-204',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P02,
-    tenant_id: TENANT_EVENT_IDS.T05,
-    actual_amount_idr: 160000,
-    leaderboard_amount_idr: 200000, // 1.25x streak
-    multiplier_applied: 1.25,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(82),
-  },
-  {
-    id: txId(205),
-    client_tx_id: 'SEED-CF-205',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P02,
-    tenant_id: TENANT_EVENT_IDS.T08,
-    actual_amount_idr: 200000,
-    leaderboard_amount_idr: 250000, // 1.25x streak
-    multiplier_applied: 1.25,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: [{ item_name: 'Riso Arcade Bundle', quantity: 1, unit_price_idr: 200000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(108),
-  },
+  makeSeedTx({ seq: 201, clientTxId: 'SEED-CF-201', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P02, tenantId: TENANT_EVENT_IDS.T01, actual: 320000, createdAt: isoAtOffsetMinutes(22) }),
+  makeSeedTx({ seq: 202, clientTxId: 'SEED-CF-202', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P02, tenantId: TENANT_EVENT_IDS.T02, actual: 240000, createdAt: isoAtOffsetMinutes(40) }),
+  makeSeedTx({ seq: 203, clientTxId: 'SEED-CF-203', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P02, tenantId: TENANT_EVENT_IDS.T04, actual: 280000, leaderboard: 350000, multiplier: 1.25, createdAt: isoAtOffsetMinutes(55) }),
+  makeSeedTx({ seq: 204, clientTxId: 'SEED-CF-204', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P02, tenantId: TENANT_EVENT_IDS.T05, actual: 160000, leaderboard: 200000, multiplier: 1.25, createdAt: isoAtOffsetMinutes(82) }),
+  makeSeedTx({ seq: 205, clientTxId: 'SEED-CF-205', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P02, tenantId: TENANT_EVENT_IDS.T08, actual: 200000, leaderboard: 250000, multiplier: 1.25, items: [{ item_name: 'Riso Arcade Bundle', quantity: 1, unit_price_idr: 200000 }], createdAt: isoAtOffsetMinutes(108) }),
 
-  // P03 (KenjiWatanabe): 4 booths -> actual 1,010,000 | leaderboard 1,170,000
-  {
-    id: txId(301),
-    client_tx_id: 'SEED-CF-301',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P03,
-    tenant_id: TENANT_EVENT_IDS.T01,
-    actual_amount_idr: 150000,
-    leaderboard_amount_idr: 150000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: [{ item_name: 'Fox Spirit Artbook', quantity: 1, unit_price_idr: 150000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(25),
-  },
-  {
-    id: txId(302),
-    client_tx_id: 'SEED-CF-302',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P03,
-    tenant_id: TENANT_EVENT_IDS.T02,
-    actual_amount_idr: 220000,
-    leaderboard_amount_idr: 220000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(42),
-  },
-  {
-    id: txId(303),
-    client_tx_id: 'SEED-CF-303',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P03,
-    tenant_id: TENANT_EVENT_IDS.T03,
-    actual_amount_idr: 400000,
-    leaderboard_amount_idr: 500000, // 1.25x streak
-    multiplier_applied: 1.25,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(64),
-  },
-  {
-    id: txId(304),
-    client_tx_id: 'SEED-CF-304',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P03,
-    tenant_id: TENANT_EVENT_IDS.T04,
-    actual_amount_idr: 240000,
-    leaderboard_amount_idr: 300000, // 1.25x streak
-    multiplier_applied: 1.25,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: [{ item_name: 'EVA Foam Sword', quantity: 1, unit_price_idr: 240000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(92),
-  },
+  makeSeedTx({ seq: 301, clientTxId: 'SEED-CF-301', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P03, tenantId: TENANT_EVENT_IDS.T01, actual: 150000, items: [{ item_name: 'Fox Spirit Artbook', quantity: 1, unit_price_idr: 150000 }], createdAt: isoAtOffsetMinutes(25) }),
+  makeSeedTx({ seq: 302, clientTxId: 'SEED-CF-302', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P03, tenantId: TENANT_EVENT_IDS.T02, actual: 220000, createdAt: isoAtOffsetMinutes(42) }),
+  makeSeedTx({ seq: 303, clientTxId: 'SEED-CF-303', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P03, tenantId: TENANT_EVENT_IDS.T03, actual: 400000, leaderboard: 500000, multiplier: 1.25, createdAt: isoAtOffsetMinutes(64) }),
+  makeSeedTx({ seq: 304, clientTxId: 'SEED-CF-304', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P03, tenantId: TENANT_EVENT_IDS.T04, actual: 240000, leaderboard: 300000, multiplier: 1.25, items: [{ item_name: 'EVA Foam Sword', quantity: 1, unit_price_idr: 240000 }], createdAt: isoAtOffsetMinutes(92) }),
 
-  // P04 (NadiaPutri): 3 booths -> actual 800,000 | leaderboard 900,000
-  {
-    id: txId(401),
-    client_tx_id: 'SEED-CF-401',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P04,
-    tenant_id: TENANT_EVENT_IDS.T02,
-    actual_amount_idr: 350000,
-    leaderboard_amount_idr: 350000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(30),
-  },
-  {
-    id: txId(402),
-    client_tx_id: 'SEED-CF-402',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P04,
-    tenant_id: TENANT_EVENT_IDS.T03,
-    actual_amount_idr: 250000,
-    leaderboard_amount_idr: 250000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(50),
-  },
-  {
-    id: txId(403),
-    client_tx_id: 'SEED-CF-403',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P04,
-    tenant_id: TENANT_EVENT_IDS.T06,
-    actual_amount_idr: 200000,
-    leaderboard_amount_idr: 300000, // 1.50x (streak + cold booth)
-    multiplier_applied: 1.5,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: [{ item_name: 'Anisong LP Bundle', quantity: 1, unit_price_idr: 200000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(72),
-  },
+  makeSeedTx({ seq: 401, clientTxId: 'SEED-CF-401', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P04, tenantId: TENANT_EVENT_IDS.T02, actual: 350000, createdAt: isoAtOffsetMinutes(30) }),
+  makeSeedTx({ seq: 402, clientTxId: 'SEED-CF-402', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P04, tenantId: TENANT_EVENT_IDS.T03, actual: 250000, createdAt: isoAtOffsetMinutes(50) }),
+  makeSeedTx({ seq: 403, clientTxId: 'SEED-CF-403', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P04, tenantId: TENANT_EVENT_IDS.T06, actual: 200000, leaderboard: 300000, multiplier: 1.5, items: [{ item_name: 'Anisong LP Bundle', quantity: 1, unit_price_idr: 200000 }], createdAt: isoAtOffsetMinutes(72) }),
 
-  // P05 (BimaSakura): 3 booths -> actual 720,000 | leaderboard 770,000
-  {
-    id: txId(501),
-    client_tx_id: 'SEED-CF-501',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P05,
-    tenant_id: TENANT_EVENT_IDS.T01,
-    actual_amount_idr: 280000,
-    leaderboard_amount_idr: 280000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(45),
-  },
-  {
-    id: txId(502),
-    client_tx_id: 'SEED-CF-502',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P05,
-    tenant_id: TENANT_EVENT_IDS.T04,
-    actual_amount_idr: 240000,
-    leaderboard_amount_idr: 240000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(68),
-  },
-  {
-    id: txId(503),
-    client_tx_id: 'SEED-CF-503',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P05,
-    tenant_id: TENANT_EVENT_IDS.T05,
-    actual_amount_idr: 200000,
-    leaderboard_amount_idr: 250000, // 1.25x streak
-    multiplier_applied: 1.25,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(90),
-  },
+  makeSeedTx({ seq: 501, clientTxId: 'SEED-CF-501', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P05, tenantId: TENANT_EVENT_IDS.T01, actual: 280000, createdAt: isoAtOffsetMinutes(45) }),
+  makeSeedTx({ seq: 502, clientTxId: 'SEED-CF-502', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P05, tenantId: TENANT_EVENT_IDS.T04, actual: 240000, createdAt: isoAtOffsetMinutes(68) }),
+  makeSeedTx({ seq: 503, clientTxId: 'SEED-CF-503', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P05, tenantId: TENANT_EVENT_IDS.T05, actual: 200000, leaderboard: 250000, multiplier: 1.25, createdAt: isoAtOffsetMinutes(90) }),
 
-  // P06 (YukiTanaka): 3 booths -> actual 600,000 | leaderboard 685,000
-  {
-    id: txId(601),
-    client_tx_id: 'SEED-CF-601',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P06,
-    tenant_id: TENANT_EVENT_IDS.T01,
-    actual_amount_idr: 300000,
-    leaderboard_amount_idr: 300000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(60),
-  },
-  {
-    id: txId(602),
-    client_tx_id: 'SEED-CF-602',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P06,
-    tenant_id: TENANT_EVENT_IDS.T02,
-    actual_amount_idr: 180000,
-    leaderboard_amount_idr: 180000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(85),
-  },
-  {
-    id: txId(603),
-    client_tx_id: 'SEED-CF-603',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P06,
-    tenant_id: TENANT_EVENT_IDS.T07,
-    actual_amount_idr: 120000,
-    leaderboard_amount_idr: 205000, // 120,000 * 1.50 (streak + cold) + 25,000 Hidden Bounty
-    multiplier_applied: 1.5,
-    hit_hidden_bounty: true,
-    hidden_bounty_bonus_idr: 25000,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: [{ item_name: 'Full Charm Set', quantity: 1, unit_price_idr: 120000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(112),
-  },
+  makeSeedTx({ seq: 601, clientTxId: 'SEED-CF-601', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P06, tenantId: TENANT_EVENT_IDS.T01, actual: 300000, createdAt: isoAtOffsetMinutes(60) }),
+  makeSeedTx({ seq: 602, clientTxId: 'SEED-CF-602', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P06, tenantId: TENANT_EVENT_IDS.T02, actual: 180000, createdAt: isoAtOffsetMinutes(85) }),
+  makeSeedTx({ seq: 603, clientTxId: 'SEED-CF-603', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P06, tenantId: TENANT_EVENT_IDS.T07, actual: 120000, leaderboard: 205000, multiplier: 1.5, hiddenBounty: true, hiddenBountyBonus: 25000, items: [{ item_name: 'Full Charm Set', quantity: 1, unit_price_idr: 120000 }], createdAt: isoAtOffsetMinutes(112) }),
 
-  // P07 (DaffaAlfarizi): 2 booths -> actual 550,000 | leaderboard 550,000
-  {
-    id: txId(701),
-    client_tx_id: 'SEED-CF-701',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P07,
-    tenant_id: TENANT_EVENT_IDS.T01,
-    actual_amount_idr: 250000,
-    leaderboard_amount_idr: 250000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(70),
-  },
-  {
-    id: txId(702),
-    client_tx_id: 'SEED-CF-702',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P07,
-    tenant_id: TENANT_EVENT_IDS.T03,
-    actual_amount_idr: 300000,
-    leaderboard_amount_idr: 300000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(135),
-  },
+  makeSeedTx({ seq: 701, clientTxId: 'SEED-CF-701', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P07, tenantId: TENANT_EVENT_IDS.T01, actual: 250000, createdAt: isoAtOffsetMinutes(70) }),
+  makeSeedTx({ seq: 702, clientTxId: 'SEED-CF-702', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P07, tenantId: TENANT_EVENT_IDS.T03, actual: 300000, createdAt: isoAtOffsetMinutes(135) }),
 
-  // P08 (ClarissaV): 2 booths -> actual 470,000 | leaderboard 470,000
-  {
-    id: txId(801),
-    client_tx_id: 'SEED-CF-801',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P08,
-    tenant_id: TENANT_EVENT_IDS.T02,
-    actual_amount_idr: 260000,
-    leaderboard_amount_idr: 260000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(78),
-  },
-  {
-    id: txId(802),
-    client_tx_id: 'SEED-CF-802',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P08,
-    tenant_id: TENANT_EVENT_IDS.T04,
-    actual_amount_idr: 210000,
-    leaderboard_amount_idr: 210000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(142),
-  },
+  makeSeedTx({ seq: 801, clientTxId: 'SEED-CF-801', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P08, tenantId: TENANT_EVENT_IDS.T02, actual: 260000, createdAt: isoAtOffsetMinutes(78) }),
+  makeSeedTx({ seq: 802, clientTxId: 'SEED-CF-802', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P08, tenantId: TENANT_EVENT_IDS.T04, actual: 210000, createdAt: isoAtOffsetMinutes(142) }),
 
-  // P09 (FajarKurosaki): 2 booths -> actual 410,000 | leaderboard 410,000
-  {
-    id: txId(901),
-    client_tx_id: 'SEED-CF-901',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P09,
-    tenant_id: TENANT_EVENT_IDS.T01,
-    actual_amount_idr: 190000,
-    leaderboard_amount_idr: 190000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(80),
-  },
-  {
-    id: txId(902),
-    client_tx_id: 'SEED-CF-902',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P09,
-    tenant_id: TENANT_EVENT_IDS.T05,
-    actual_amount_idr: 220000,
-    leaderboard_amount_idr: 220000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(145),
-  },
+  makeSeedTx({ seq: 901, clientTxId: 'SEED-CF-901', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P09, tenantId: TENANT_EVENT_IDS.T01, actual: 190000, createdAt: isoAtOffsetMinutes(80) }),
+  makeSeedTx({ seq: 902, clientTxId: 'SEED-CF-902', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P09, tenantId: TENANT_EVENT_IDS.T05, actual: 220000, createdAt: isoAtOffsetMinutes(145) }),
 
-  // P10 (HanaMizuki): 2 completed booths + 1 voided typo tx -> actual 330,000 | leaderboard 330,000
-  {
-    id: txId(1001),
-    client_tx_id: 'SEED-CF-1001',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P10,
-    tenant_id: TENANT_EVENT_IDS.T02,
-    actual_amount_idr: 160000,
-    leaderboard_amount_idr: 160000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(95),
-  },
-  {
-    id: txId(1002),
-    client_tx_id: 'SEED-CF-1002',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P10,
-    tenant_id: TENANT_EVENT_IDS.T03,
-    actual_amount_idr: 170000,
-    leaderboard_amount_idr: 170000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(158),
-  },
-  {
-    id: txId(1003),
-    client_tx_id: 'SEED-CF-1003-VOID',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P10,
-    tenant_id: TENANT_EVENT_IDS.T03,
-    actual_amount_idr: 1700000,
-    leaderboard_amount_idr: 1700000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'voided',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: isoAtOffsetMinutes(157),
-    voided_by_user_id: USER_IDS.ADMIN,
-    created_at: isoAtOffsetMinutes(156),
-  },
+  makeSeedTx({ seq: 1001, clientTxId: 'SEED-CF-1001', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P10, tenantId: TENANT_EVENT_IDS.T02, actual: 160000, createdAt: isoAtOffsetMinutes(95) }),
+  makeSeedTx({ seq: 1002, clientTxId: 'SEED-CF-1002', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P10, tenantId: TENANT_EVENT_IDS.T03, actual: 170000, createdAt: isoAtOffsetMinutes(158) }),
+  makeSeedTx({ seq: 1003, clientTxId: 'SEED-CF-1003-VOID', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P10, tenantId: TENANT_EVENT_IDS.T03, actual: 1700000, status: 'voided', voidedAt: isoAtOffsetMinutes(157), voidedByUserId: USER_IDS.ADMIN, createdAt: isoAtOffsetMinutes(156) }),
 
-  // P11 (GavinLim): 1 booth -> actual 240,000 | leaderboard 240,000
-  {
-    id: txId(1101),
-    client_tx_id: 'SEED-CF-1101',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P11,
-    tenant_id: TENANT_EVENT_IDS.T01,
-    actual_amount_idr: 240000,
-    leaderboard_amount_idr: 240000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(118),
-  },
+  makeSeedTx({ seq: 1101, clientTxId: 'SEED-CF-1101', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P11, tenantId: TENANT_EVENT_IDS.T01, actual: 240000, createdAt: isoAtOffsetMinutes(118) }),
 
-  // P12 (MikaelaS): 1 stamped booth + 1 sub-threshold Rp 15.000 purchase -> actual 200,000 | leaderboard 200,000
-  {
-    id: txId(1201),
-    client_tx_id: 'SEED-CF-1201',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P12,
-    tenant_id: TENANT_EVENT_IDS.T02,
-    actual_amount_idr: 185000,
-    leaderboard_amount_idr: 185000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(120),
-  },
-  {
-    id: txId(1202),
-    client_tx_id: 'SEED-CF-1202',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P12,
-    tenant_id: TENANT_EVENT_IDS.T04,
-    actual_amount_idr: 15000, // Valid sale, below min_stamp_spend_idr (Rp 20.000) -> no T04 stamp
-    leaderboard_amount_idr: 15000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(132),
-  },
+  makeSeedTx({ seq: 1201, clientTxId: 'SEED-CF-1201', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P12, tenantId: TENANT_EVENT_IDS.T02, actual: 185000, createdAt: isoAtOffsetMinutes(120) }),
+  makeSeedTx({ seq: 1202, clientTxId: 'SEED-CF-1202', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P12, tenantId: TENANT_EVENT_IDS.T04, actual: 15000, createdAt: isoAtOffsetMinutes(132) }),
 
-  // P13 (ArifNugroho): 1 booth -> actual 140,000 | leaderboard 140,000
-  {
-    id: txId(1301),
-    client_tx_id: 'SEED-CF-1301',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P13,
-    tenant_id: TENANT_EVENT_IDS.T01,
-    actual_amount_idr: 140000,
-    leaderboard_amount_idr: 140000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(140),
-  },
+  makeSeedTx({ seq: 1301, clientTxId: 'SEED-CF-1301', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P13, tenantId: TENANT_EVENT_IDS.T01, actual: 140000, createdAt: isoAtOffsetMinutes(140) }),
 
-  // P14 (TaniaChandra): 2 rapid cross-booth scans (10s apart -> flagged anomaly for Admin queue)
-  {
-    id: txId(1401),
-    client_tx_id: 'SEED-CF-1401',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P14,
-    tenant_id: TENANT_EVENT_IDS.T03,
-    actual_amount_idr: 65000,
-    leaderboard_amount_idr: 65000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: false,
-    flag_reason: null,
-    item_summary: null,
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: isoAtOffsetMinutes(150),
-  },
-  {
-    id: txId(1402),
-    client_tx_id: 'SEED-CF-1402',
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    participant_id: PARTICIPANT_IDS.P14,
-    tenant_id: TENANT_EVENT_IDS.T04,
-    actual_amount_idr: 45000,
-    leaderboard_amount_idr: 45000,
-    multiplier_applied: 1.0,
-    hit_hidden_bounty: false,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    is_flagged: true,
-    flag_reason: 'RAPID_CROSS_BOOTH_SCAN (<20s)',
-    item_summary: [{ item_name: 'LED Star Hairpin', quantity: 1, unit_price_idr: 45000 }],
-    voided_at: null,
-    voided_by_user_id: null,
-    created_at: new Date(BASE_TIME_MS + 150 * 60_000 + 10_000).toISOString(),
-  },
-  // P15 (ZakiHidayat): Rp 0 spent yet, starts with Check-In Stamp #1 (1/9)
+  makeSeedTx({ seq: 1401, clientTxId: 'SEED-CF-1401', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P14, tenantId: TENANT_EVENT_IDS.T03, actual: 65000, createdAt: isoAtOffsetMinutes(150) }),
+  makeSeedTx({ seq: 1402, clientTxId: 'SEED-CF-1402', eventId: EVENT_IDS.ACTIVE_COMIFURO, participantId: PARTICIPANT_IDS.P14, tenantId: TENANT_EVENT_IDS.T04, actual: 45000, isFlagged: true, flagReason: 'RAPID_CROSS_BOOTH_SCAN (<20s)', items: [{ item_name: 'LED Star Hairpin', quantity: 1, unit_price_idr: 45000 }], createdAt: new Date(BASE_TIME_MS + 150 * 60_000 + 10_000).toISOString() }),
 ];
 
-const txItemId = (txIndex: number, line: number): string =>
-  `61000000-0000-4000-8000-${String(txIndex).padStart(8, '0')}${String(line).padStart(4, '0')}`;
-
-/**
- * Receipt lines exactly as the POS would persist them: catalog lines linked to
- * the brand menu by name, plus one "Custom Amount" line for any keypad remainder
- * so every receipt adds up to actual_amount_idr.
- */
-function toSeedItems(tx: SeedTxBlueprint, txIndex: number): TransactionItem[] {
-  const brand = brandIdForBooth(tx.tenant_id);
-  const lines = (tx.item_summary ?? []).map((line) => ({
-    tenant_item_id:
-      SEED_TENANT_ITEMS.find(
-        (item) =>
-          item.tenant_id === brand &&
-          item.item_name.toLowerCase() === line.item_name.toLowerCase()
-      )?.id ?? null,
-    item_name: line.item_name,
-    unit_price_idr: line.unit_price_idr,
-    quantity: line.quantity,
-  }));
-  const remainder =
-    tx.actual_amount_idr - lines.reduce((sum, l) => sum + l.unit_price_idr * l.quantity, 0);
-  if (remainder > 0) {
-    lines.push({
-      tenant_item_id: null,
-      item_name: CUSTOM_AMOUNT_ITEM_NAME,
-      unit_price_idr: remainder,
-      quantity: 1,
-    });
-  }
-  return lines.map((line, i) => ({
-    id: txItemId(txIndex + 1, i + 1),
-    transaction_id: tx.id,
-    tenant_item_id: line.tenant_item_id,
-    item_name_snapshot: line.item_name,
-    unit_price_idr: line.unit_price_idr,
-    quantity: line.quantity,
-    subtotal_idr: line.unit_price_idr * line.quantity,
-    created_at: tx.created_at,
-  }));
-}
-
-const SEED_TRANSACTIONS: Transaction[] = SEED_TX_BLUEPRINTS.map((blueprint, index) => {
-  const { tenant_id, item_summary: _itemSummary, ...tx } = blueprint;
-  return { ...tx, tenant_event_id: tenant_id, items: toSeedItems(blueprint, index) };
-});
-
-// ----------------------------------------------------------------------------
-// 5. DERIVE EXACT STAMPS, PARTICIPANT TOTALS, BOOTH TOTALS & USER TOTALS
-// ----------------------------------------------------------------------------
-
-const stampId = (index: number): string =>
-  `70000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
-
-const eventMinSpendMap = new Map<string, number>(
-  SEED_EVENTS.map((evt) => [evt.id, evt.min_stamp_spend_idr])
-);
-
-const SEED_STAMPS: Stamp[] = [];
-let stampSeq = 1;
-
-// Stamp #1 (Check-In) for every participant
-for (const bp of PARTICIPANT_BLUEPRINTS) {
-  SEED_STAMPS.push({
-    id: stampId(stampSeq++),
-    event_id: bp.event_id,
-    participant_id: bp.id,
-    tenant_event_id: null,
-    stamp_type: 'checkin',
-    unlocked_at: bp.created_at,
-  });
-}
-
-// Booth stamps for every qualifying completed transaction (>= event.min_stamp_spend_idr)
-const seenBoothStamps = new Set<string>();
-for (const tx of SEED_TRANSACTIONS) {
-  if (tx.status !== 'completed') continue;
-  const minSpend = eventMinSpendMap.get(tx.event_id) ?? 20000;
-  if (tx.actual_amount_idr < minSpend) continue;
-  if (tx.participant_id === null) continue; // unclaimed walk-up: no visitor, no stamp
-
-  const key = `${tx.participant_id}::${tx.tenant_event_id}`;
-  if (seenBoothStamps.has(key)) continue;
-  seenBoothStamps.add(key);
-
-  SEED_STAMPS.push({
-    id: stampId(stampSeq++),
-    event_id: tx.event_id,
-    participant_id: tx.participant_id,
-    tenant_event_id: tx.tenant_event_id,
-    stamp_type: 'booth',
-    unlocked_at: tx.created_at,
-  });
-}
-
-// Aggregate Dual-IDR sums per participant & booth from completed transactions
-const participantActualMap = new Map<string, number>();
-const participantLeaderboardMap = new Map<string, number>();
-const tenantSalesMap = new Map<string, number>();
-const tenantStampCountMap = new Map<string, number>();
-
-for (const tx of SEED_TRANSACTIONS) {
-  if (tx.status !== 'completed') continue;
-  if (tx.participant_id !== null) {
-    participantActualMap.set(
-      tx.participant_id,
-      (participantActualMap.get(tx.participant_id) ?? 0) + tx.actual_amount_idr
-    );
-    participantLeaderboardMap.set(
-      tx.participant_id,
-      (participantLeaderboardMap.get(tx.participant_id) ?? 0) + tx.leaderboard_amount_idr
-    );
-  }
-  tenantSalesMap.set(
-    tx.tenant_event_id,
-    (tenantSalesMap.get(tx.tenant_event_id) ?? 0) + tx.actual_amount_idr
-  );
-}
-
-for (const s of SEED_STAMPS) {
-  if (s.stamp_type === 'booth' && s.tenant_event_id) {
-    tenantStampCountMap.set(
-      s.tenant_event_id,
-      (tenantStampCountMap.get(s.tenant_event_id) ?? 0) + 1
-    );
-  }
-}
-
-const SEED_PARTICIPANTS: EventParticipant[] = PARTICIPANT_BLUEPRINTS.map((bp) => ({
-  id: bp.id,
-  event_id: bp.event_id,
-  user_id: bp.user_id,
-  qr_code: bp.qr_code,
-  actual_spent_idr: participantActualMap.get(bp.id) ?? 0,
-  leaderboard_idr: participantLeaderboardMap.get(bp.id) ?? 0,
-  streak_expires_at: bp.streak_expires_at,
-  created_at: bp.created_at,
-  updated_at: bp.created_at,
-}));
-
-const SEED_TENANT_EVENTS: TenantEvent[] = withTotalBuyers(
-  TENANT_BLUEPRINTS.map((tb) => ({
-    id: tb.id,
-    tenant_id: brandIdForBooth(tb.id),
-    event_id: tb.event_id,
-    booth_number: tb.booth_number,
-    // Artwork lives on the brand; booths only override it when it differs.
-    stamp_image_url: null,
-    event_sales_idr: tenantSalesMap.get(tb.id) ?? 0,
-    unique_stamps_count: tenantStampCountMap.get(tb.id) ?? 0,
-    is_cold_bounty: tb.is_cold_bounty,
-    cold_bounty_expires_at: tb.cold_bounty_expires_at,
-    cold_bounty_multiplier: tb.cold_bounty_multiplier,
-    is_hidden_bounty: tb.is_hidden_bounty,
-    hidden_bounty_bonus_idr: tb.hidden_bounty_bonus_idr,
-    created_at: tb.created_at,
-    updated_at: tb.created_at,
-  })),
-  SEED_TRANSACTIONS
-);
-
-// Roll up exact global user totals across archived + active events
-const userLifetimeActualMap = new Map<string, number>();
-const userLifetimeSalesMap = new Map<string, number>();
-const userEventsSetMap = new Map<string, Set<string>>();
-
-for (const p of SEED_PARTICIPANTS) {
-  userLifetimeActualMap.set(
-    p.user_id,
-    (userLifetimeActualMap.get(p.user_id) ?? 0) + p.actual_spent_idr
-  );
-  const evtSet = userEventsSetMap.get(p.user_id) ?? new Set<string>();
-  evtSet.add(p.event_id);
-  userEventsSetMap.set(p.user_id, evtSet);
-}
-
-const brandOwnerById = new Map(SEED_TENANTS.map((t) => [t.id, t.owner_user_id]));
-for (const te of SEED_TENANT_EVENTS) {
-  const ownerId = brandOwnerById.get(te.tenant_id) ?? '';
-  userLifetimeSalesMap.set(
-    ownerId,
-    (userLifetimeSalesMap.get(ownerId) ?? 0) + te.event_sales_idr
-  );
-  const evtSet = userEventsSetMap.get(ownerId) ?? new Set<string>();
-  evtSet.add(te.event_id);
-  userEventsSetMap.set(ownerId, evtSet);
-}
-
-// ----------------------------------------------------------------------------
-// 6. USERS (1 Organizer, 8 Merchants, 15 Attendees)
-// ----------------------------------------------------------------------------
-
-const BUYER_PROFILES: Array<{
-  id: string;
-  email: string;
-  username: string;
-  badges: string[];
-}> = [
+const BUYER_PROFILES: readonly SeedProfile[] = [
   { id: USER_IDS.BUYER_01, email: 'rizky.pratama@demo.id', username: 'RizkyPratama', badges: ['Speedrunner Streak', 'Bounty Hunter', 'Patron Whale'] },
   { id: USER_IDS.BUYER_02, email: 'sora.aoi@demo.id', username: 'SoraAoi', badges: ['Speedrunner Streak', 'Patron Whale'] },
   { id: USER_IDS.BUYER_03, email: 'kenji.watanabe@demo.id', username: 'KenjiWatanabe', badges: ['Speedrunner Streak', 'Patron Whale'] },
@@ -1739,12 +343,7 @@ const BUYER_PROFILES: Array<{
   { id: USER_IDS.BUYER_15, email: 'zaki.hidayat@demo.id', username: 'ZakiHidayat', badges: [] },
 ];
 
-const MERCHANT_PROFILES: Array<{
-  id: string;
-  email: string;
-  username: string;
-  badges: string[];
-}> = [
+const MERCHANT_PROFILES: readonly SeedProfile[] = [
   { id: USER_IDS.MERCHANT_01, email: 'kitsune@demo.id', username: 'KitsuneInk', badges: ['Top Booth Seller'] },
   { id: USER_IDS.MERCHANT_02, email: 'pixelneko@demo.id', username: 'PixelNeko', badges: ['Top Booth Seller'] },
   { id: USER_IDS.MERCHANT_03, email: 'mechaforge@demo.id', username: 'MechaForge', badges: [] },
@@ -1755,106 +354,26 @@ const MERCHANT_PROFILES: Array<{
   { id: USER_IDS.MERCHANT_08, email: 'retroarcade@demo.id', username: 'RetroArcade', badges: [] },
 ];
 
-const SEED_USERS: UserRecord[] = [
-  {
-    id: USER_IDS.ADMIN,
-    email: 'organizer@comifuro-demo.id',
-    username: 'ComifuroAdmin',
-    password_hash: 'DEMO_HASH_ADMIN',
-    active_view_mode: 'buyer',
-    lifetime_actual_spent_idr: 0,
-    lifetime_sales_idr: 0,
-    events_count: 2,
-    earned_badges: ['Event Organizer'],
-    created_at: archivedIsoAtMinutes(-2880),
-    updated_at: isoAtOffsetMinutes(0),
-  },
-  ...MERCHANT_PROFILES.map((m): UserRecord => ({
-    id: m.id,
-    email: m.email,
-    username: m.username,
-    password_hash: 'DEMO_HASH_MERCHANT',
-    active_view_mode: 'merchant',
-    lifetime_actual_spent_idr: userLifetimeActualMap.get(m.id) ?? 0,
-    lifetime_sales_idr: userLifetimeSalesMap.get(m.id) ?? 0,
-    events_count: userEventsSetMap.get(m.id)?.size ?? 1,
-    earned_badges: m.badges,
-    created_at: archivedIsoAtMinutes(-2000),
-    updated_at: isoAtOffsetMinutes(10),
-  })),
-  ...BUYER_PROFILES.map((b): UserRecord => ({
-    id: b.id,
-    email: b.email,
-    username: b.username,
-    password_hash: 'DEMO_HASH_BUYER',
-    active_view_mode: 'buyer',
-    lifetime_actual_spent_idr: userLifetimeActualMap.get(b.id) ?? 0,
-    lifetime_sales_idr: 0,
-    events_count: userEventsSetMap.get(b.id)?.size ?? 1,
-    earned_badges: b.badges,
-    created_at: archivedIsoAtMinutes(-1500),
-    updated_at: isoAtOffsetMinutes(10),
-  })),
-];
+const ADMIN_USER: UserRecord = {
+  id: USER_IDS.ADMIN,
+  email: 'organizer@comifuro-demo.id',
+  username: 'ComifuroAdmin',
+  password_hash: 'DEMO_HASH_ADMIN',
+  active_view_mode: 'buyer',
+  lifetime_actual_spent_idr: 0,
+  lifetime_sales_idr: 0,
+  events_count: 2,
+  earned_badges: ['Event Organizer'],
+  created_at: archivedIsoAtMinutes(-2880),
+  updated_at: isoAtOffsetMinutes(0),
+};
 
-// ----------------------------------------------------------------------------
-// 6b. ROLES (user_types + user_role_assignments; mirrors seed.sql section 1b)
-// Every user is a buyer; the 8 merchants are merchants; the organizer holds
-// buyer + merchant + organizer (its Event HQ brand can run a test booth).
-// ----------------------------------------------------------------------------
-
-const ROLES_GRANTED_AT = archivedIsoAtMinutes(-2880);
-
-const SEED_USER_TYPES = buildSystemUserTypes(ROLES_GRANTED_AT);
-
-const roleAssignmentId = (index: number): string =>
-  `a0000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
-
-const SEED_ROLE_CODES_BY_USER = new Map<string, UserTypeCode[]>([
-  [USER_IDS.ADMIN, ['buyer', 'merchant', 'organizer']],
-  ...MERCHANT_PROFILES.map((m): [string, UserTypeCode[]] => [m.id, ['buyer', 'merchant']]),
-  ...BUYER_PROFILES.map((b): [string, UserTypeCode[]] => [b.id, ['buyer']]),
-]);
-
-const SEED_USER_ROLE_ASSIGNMENTS: UserRoleAssignment[] = SEED_USERS.flatMap((u) =>
-  (SEED_ROLE_CODES_BY_USER.get(u.id) ?? []).map((code) => ({ userId: u.id, code }))
-).map(({ userId, code }, index) => ({
-  id: roleAssignmentId(index + 1),
-  user_id: userId,
-  user_type_code: code,
-  event_id: null,
-  granted_by_user_id: null,
-  created_at: ROLES_GRANTED_AT,
-}));
-
-// ----------------------------------------------------------------------------
-// 7. TICKET UIDS (Including Ready-to-Claim TKT-DEMO-BYR & TKT-DEMO-SLR)
-// ----------------------------------------------------------------------------
-
-const ticketId = (index: number): string =>
-  `80000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+const ticketId = (index: number): string => makePrefixedUuid('80000000', index);
+const TICKET_CREATED_AT = isoAtOffsetMinutes(-1440);
 
 const SEED_TICKET_UIDS: TicketUid[] = [
-  // Unclaimed quick-test demo Ticket UIDs for the Event Join Gate & Become-a-Merchant flow
-  {
-    id: ticketId(1),
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    uid_code: 'TKT-DEMO-BYR',
-    role_type: 'buyer',
-    claimed_by_user_id: null,
-    claimed_at: null,
-    created_at: isoAtOffsetMinutes(-1440),
-  },
-  {
-    id: ticketId(2),
-    event_id: EVENT_IDS.ACTIVE_COMIFURO,
-    uid_code: 'TKT-DEMO-SLR',
-    role_type: 'merchant',
-    claimed_by_user_id: null,
-    claimed_at: null,
-    created_at: isoAtOffsetMinutes(-1440),
-  },
-  // Claimed Ticket UIDs for the 8 pre-seeded Comifuro Demo Merchants
+  { id: ticketId(1), event_id: EVENT_IDS.ACTIVE_COMIFURO, uid_code: 'TKT-DEMO-BYR', role_type: 'buyer', claimed_by_user_id: null, claimed_at: null, created_at: TICKET_CREATED_AT },
+  { id: ticketId(2), event_id: EVENT_IDS.ACTIVE_COMIFURO, uid_code: 'TKT-DEMO-SLR', role_type: 'merchant', claimed_by_user_id: null, claimed_at: null, created_at: TICKET_CREATED_AT },
   ...MERCHANT_PROFILES.map((m, idx): TicketUid => ({
     id: ticketId(100 + idx),
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
@@ -1862,9 +381,8 @@ const SEED_TICKET_UIDS: TicketUid[] = [
     role_type: 'merchant',
     claimed_by_user_id: m.id,
     claimed_at: isoAtOffsetMinutes(-60),
-    created_at: isoAtOffsetMinutes(-1440),
+    created_at: TICKET_CREATED_AT,
   })),
-  // Claimed Ticket UIDs for the 15 pre-seeded Comifuro Demo Buyers
   ...BUYER_PROFILES.map((b, idx): TicketUid => ({
     id: ticketId(200 + idx),
     event_id: EVENT_IDS.ACTIVE_COMIFURO,
@@ -1872,16 +390,11 @@ const SEED_TICKET_UIDS: TicketUid[] = [
     role_type: 'buyer',
     claimed_by_user_id: b.id,
     claimed_at: isoAtOffsetMinutes(idx + 1),
-    created_at: isoAtOffsetMinutes(-1440),
+    created_at: TICKET_CREATED_AT,
   })),
 ];
 
-// ----------------------------------------------------------------------------
-// 8. STRUCTURED EVENT CHAT MESSAGES (Announcements + Looking For Board)
-// ----------------------------------------------------------------------------
-
-const chatId = (index: number): string =>
-  `90000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+const chatId = (index: number): string => makePrefixedUuid('90000000', index);
 
 const SEED_CHAT_MESSAGES: EventChatMessage[] = [
   {
@@ -1993,146 +506,29 @@ const SEED_CHAT_MESSAGES: EventChatMessage[] = [
   },
 ];
 
-// ----------------------------------------------------------------------------
-// EXPORTED COMPLETE SEED DATASET
-// ----------------------------------------------------------------------------
-
-export const DEMO_SEED_DATA: DemoSeedDataset = {
-  users: SEED_USERS,
-  user_types: SEED_USER_TYPES,
-  user_role_assignments: SEED_USER_ROLE_ASSIGNMENTS,
+export const DEMO_SEED_DATA: DemoSeedDataset = buildDemoSeedDataset({
   events: SEED_EVENTS,
-  ticket_uids: SEED_TICKET_UIDS,
-  event_participants: SEED_PARTICIPANTS,
-  tenants: SEED_TENANTS,
-  tenant_events: SEED_TENANT_EVENTS,
-  tenant_items: SEED_TENANT_ITEMS,
-  stamps: SEED_STAMPS,
-  transactions: SEED_TRANSACTIONS,
-  event_chat_messages: SEED_CHAT_MESSAGES,
-};
+  participantBlueprints: PARTICIPANT_BLUEPRINTS,
+  tenantBlueprints: TENANT_BLUEPRINTS,
+  brandIdByOwner: BRAND_ID_BY_OWNER,
+  qrisByBrand: QRIS_PAYLOAD_BY_BRAND,
+  organizerBrand: ORGANIZER_BRAND,
+  itemBlueprints: SEED_ITEM_BLUEPRINTS,
+  txBlueprints: SEED_TX_BLUEPRINTS,
+  adminUser: ADMIN_USER,
+  merchantProfiles: MERCHANT_PROFILES,
+  buyerProfiles: BUYER_PROFILES,
+  merchantCreatedAt: archivedIsoAtMinutes(-2000),
+  buyerCreatedAt: archivedIsoAtMinutes(-1500),
+  profileUpdatedAt: isoAtOffsetMinutes(10),
+  rolesGrantedAt: archivedIsoAtMinutes(-2880),
+  ticketUids: SEED_TICKET_UIDS,
+  chatMessages: SEED_CHAT_MESSAGES,
+});
 
-// ----------------------------------------------------------------------------
-// SEED INTEGRITY VERIFIER
-// ----------------------------------------------------------------------------
-
-/**
- * Verifies mathematical consistency across Dual-IDR ledgers, stamps, and rollups.
- */
 export function verifySeedIntegrity(dataset: DemoSeedDataset = DEMO_SEED_DATA): {
   valid: boolean;
   issues: string[];
 } {
-  const issues: string[] = [];
-
-  const participantById = new Map(dataset.event_participants.map((p) => [p.id, p]));
-  const boothById = new Map(dataset.tenant_events.map((te) => [te.id, te]));
-  const brandById = new Map(dataset.tenants.map((t) => [t.id, t]));
-
-  const actualByParticipant = new Map<string, number>();
-  const lbByParticipant = new Map<string, number>();
-  const salesByBooth = new Map<string, number>();
-
-  for (const te of dataset.tenant_events) {
-    if (!brandById.has(te.tenant_id)) {
-      issues.push(`Booth ${te.id} references missing brand ${te.tenant_id}`);
-    }
-  }
-  for (const item of dataset.tenant_items) {
-    if (!brandById.has(item.tenant_id)) {
-      issues.push(`Menu item ${item.id} references missing brand ${item.tenant_id}`);
-    }
-  }
-
-  // Phase 2 roles: same guarantees as the FKs, partial unique indexes and the
-  // merchant view-mode trigger in schema.sql.
-  const userTypeCodes = new Set(dataset.user_types.map((t) => t.code));
-  const userIds = new Set(dataset.users.map((u) => u.id));
-  const seenAssignments = new Set<string>();
-  for (const a of dataset.user_role_assignments) {
-    if (!userIds.has(a.user_id)) issues.push(`Role assignment ${a.id} references missing user`);
-    if (!userTypeCodes.has(a.user_type_code)) {
-      issues.push(`Role assignment ${a.id} references unknown user type ${a.user_type_code}`);
-    }
-    const key = `${a.user_id}|${a.user_type_code}|${a.event_id ?? ''}`;
-    if (seenAssignments.has(key)) issues.push(`Duplicate role assignment ${key}`);
-    seenAssignments.add(key);
-  }
-  for (const u of dataset.users) {
-    const globalRoles = dataset.user_role_assignments.filter(
-      (a) => a.user_id === u.id && a.event_id === null
-    );
-    if (!globalRoles.some((a) => a.user_type_code === 'buyer')) {
-      issues.push(`User ${u.username} has no buyer role`);
-    }
-    if (
-      u.active_view_mode === 'merchant' &&
-      !globalRoles.some((a) => a.user_type_code === 'merchant')
-    ) {
-      issues.push(`User ${u.username} is in merchant view mode without the merchant role`);
-    }
-  }
-  for (const t of dataset.ticket_uids) {
-    if (!userTypeCodes.has(t.role_type)) {
-      issues.push(`Ticket ${t.uid_code} has unknown role_type ${t.role_type}`);
-    }
-  }
-
-  for (const tx of dataset.transactions) {
-    if (tx.participant_id === null) {
-      // Walk-up sale: valid only while it carries a claim window.
-      if (!tx.claim_expires_at) issues.push(`Walk-up transaction ${tx.id} has no claim window`);
-    } else if (!participantById.has(tx.participant_id)) {
-      issues.push(`Orphan transaction participant_id: ${tx.participant_id}`);
-    }
-    if (!boothById.has(tx.tenant_event_id)) {
-      issues.push(`Orphan transaction tenant_event_id: ${tx.tenant_event_id}`);
-    }
-    const itemsTotal = tx.items.reduce((sum, line) => sum + line.subtotal_idr, 0);
-    if (tx.items.length === 0 || itemsTotal !== tx.actual_amount_idr) {
-      issues.push(`Transaction ${tx.id} line items total ${itemsTotal} !== ${tx.actual_amount_idr}`);
-    }
-    if (tx.status === 'completed') {
-      if (tx.participant_id !== null) {
-        actualByParticipant.set(
-          tx.participant_id,
-          (actualByParticipant.get(tx.participant_id) ?? 0) + tx.actual_amount_idr
-        );
-        lbByParticipant.set(
-          tx.participant_id,
-          (lbByParticipant.get(tx.participant_id) ?? 0) + tx.leaderboard_amount_idr
-        );
-      }
-      salesByBooth.set(
-        tx.tenant_event_id,
-        (salesByBooth.get(tx.tenant_event_id) ?? 0) + tx.actual_amount_idr
-      );
-    }
-  }
-
-  for (const p of dataset.event_participants) {
-    const expectedActual = actualByParticipant.get(p.id) ?? 0;
-    const expectedLb = lbByParticipant.get(p.id) ?? 0;
-    if (p.actual_spent_idr !== expectedActual) {
-      issues.push(`Participant ${p.id} actual_spent_idr mismatch: ${p.actual_spent_idr} !== ${expectedActual}`);
-    }
-    if (p.leaderboard_idr !== expectedLb) {
-      issues.push(`Participant ${p.id} leaderboard_idr mismatch: ${p.leaderboard_idr} !== ${expectedLb}`);
-    }
-  }
-
-  for (const te of dataset.tenant_events) {
-    const expectedSales = salesByBooth.get(te.id) ?? 0;
-    const boothStamps = dataset.stamps.filter(
-      (s) => s.stamp_type === 'booth' && s.tenant_event_id === te.id
-    ).length;
-    if (te.event_sales_idr !== expectedSales) {
-      issues.push(`Booth ${te.id} event_sales_idr mismatch: ${te.event_sales_idr} !== ${expectedSales}`);
-    }
-    if (te.unique_stamps_count !== boothStamps) {
-      issues.push(`Booth ${te.id} unique_stamps_count mismatch: ${te.unique_stamps_count} !== ${boothStamps}`);
-    }
-  }
-
-  return { valid: issues.length === 0, issues };
+  return verifySeedDatasetIntegrity(dataset);
 }

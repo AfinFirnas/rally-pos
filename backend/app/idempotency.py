@@ -1,16 +1,13 @@
 """Idempotency-Key support for POST /api/pos/checkout (migration 005).
 
 A key is claimed inside the SAME database transaction that creates the order:
+- claim_idempotency_key(): INSERT ... ON CONFLICT DO NOTHING. Concurrent
+  requests with the same (user, key) wait on the unique index until the first
+  commits or rolls back, then observe the stored row.
+- store_idempotent_response(): saves status + JSON body before COMMIT.
 
-    claim_idempotency_key()   INSERT ... ON CONFLICT DO NOTHING. A concurrent
-                              request with the same (user, key) blocks on the
-                              unique index until the first one commits or
-                              rolls back, then sees its stored row.
-    store_idempotent_response() saves status + JSON body before COMMIT.
-
-So a committed key always carries its response, and a failed checkout (any
-HTTPException, which rolls the transaction back) leaves no key behind: the
-client may retry the same key. Keys expire after 24 hours.
+Failed checkouts roll back the transaction, leaving no key behind so the client
+may safely retry. Keys expire after 24 hours.
 """
 
 from __future__ import annotations
@@ -34,8 +31,7 @@ logger = logging.getLogger("rallypos.idempotency")
 IDEMPOTENCY_HEADER = "Idempotency-Key"
 IDEMPOTENCY_TTL_HOURS = 24
 MAX_KEY_LENGTH = 255
-# Visible ASCII only: keys end up in logs and must never smuggle control chars.
-_KEY_PATTERN = re.compile(r"^[\x21-\x7e]{1,%d}$" % MAX_KEY_LENGTH)
+_KEY_PATTERN = re.compile(rf"^[\x21-\x7e]{{1,{MAX_KEY_LENGTH}}}$")
 
 KEY_INVALID_MESSAGE = (
     f"{IDEMPOTENCY_HEADER} must be 1-{MAX_KEY_LENGTH} visible ASCII characters (a UUID is recommended)."
@@ -47,6 +43,33 @@ KEY_REUSED_MESSAGE = (
 KEY_IN_FLIGHT_MESSAGE = (
     f"A checkout with this {IDEMPOTENCY_HEADER} is still being processed. Retry in a moment."
 )
+
+_DELETE_EXPIRED_KEY_SQL = f"""
+    DELETE FROM public.idempotency_keys
+    WHERE user_id = %s
+      AND idempotency_key = %s
+      AND created_at < NOW() - INTERVAL '{IDEMPOTENCY_TTL_HOURS} hours'
+"""
+_CLAIM_KEY_SQL = """
+    INSERT INTO public.idempotency_keys (user_id, idempotency_key, request_hash)
+    VALUES (%s, %s, %s)
+    ON CONFLICT (user_id, idempotency_key) DO NOTHING
+    RETURNING id
+"""
+_SELECT_KEY_SQL = """
+    SELECT request_hash, status_code, response_body
+    FROM public.idempotency_keys
+    WHERE user_id = %s AND idempotency_key = %s
+"""
+_STORE_RESPONSE_SQL = """
+    UPDATE public.idempotency_keys
+    SET status_code = %s, response_body = %s
+    WHERE user_id = %s AND idempotency_key = %s
+"""
+_PURGE_EXPIRED_ALL_SQL = f"""
+    DELETE FROM public.idempotency_keys
+    WHERE created_at < NOW() - INTERVAL '{IDEMPOTENCY_TTL_HOURS} hours'
+"""
 
 _PURGE_INTERVAL_SECONDS = 600.0
 _purge_lock = threading.Lock()
@@ -64,9 +87,8 @@ class StoredResponse:
 class KeyClaim:
     """Outcome of claim_idempotency_key().
 
-    replay   set -> return this stored response, create nothing.
-    tracked  True -> this transaction owns the key and must store its response;
-             False -> keys are unavailable (pre-migration-005) and are ignored.
+    replay: stored response to return without re-executing the checkout.
+    tracked: True if this transaction owns the key; False if table is missing.
     """
 
     replay: StoredResponse | None = None
@@ -74,7 +96,7 @@ class KeyClaim:
 
 
 def normalize_idempotency_key(raw: str | None) -> str | None:
-    """None/blank -> no key. Anything else must be a sane opaque token (else 400)."""
+    """Return None for missing/blank headers, or validate visible ASCII (else 400)."""
     if raw is None:
         return None
     key = raw.strip()
@@ -86,10 +108,22 @@ def normalize_idempotency_key(raw: str | None) -> str | None:
 
 
 def request_fingerprint(payload: BaseModel | dict[str, Any]) -> str:
-    """SHA-256 of the canonical JSON request body (key order / whitespace insensitive)."""
+    """SHA-256 of canonical JSON body (key-order and whitespace insensitive)."""
     data = payload.model_dump(mode="json") if isinstance(payload, BaseModel) else payload
     canonical = json.dumps(data, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def _warn_missing_table_once() -> None:
+    global _missing_table_warned
+    if _missing_table_warned:
+        return
+    _missing_table_warned = True
+    logger.warning(
+        "public.idempotency_keys is missing; ignoring %s headers until "
+        "sql/migrations/005_phase9_backend_hardening.sql is applied.",
+        IDEMPOTENCY_HEADER,
+    )
 
 
 def claim_idempotency_key(
@@ -100,62 +134,31 @@ def claim_idempotency_key(
     key: str,
     request_hash: str,
 ) -> KeyClaim:
-    """Claim `key` for this transaction, or return the response it already produced.
+    """Claim `key` for this transaction, or return its previously stored response.
 
-    Raises 409 when the key was used for a different request body. Must run
-    inside the checkout transaction. Before migration 005 the table is missing:
-    the key is ignored (tracked=False) and client_tx_id still de-dupes replays.
+    Raises 409 if the key was used with a different request body or is in flight.
     """
-    global _missing_table_warned
     try:
-        with conn.transaction():  # savepoint: a missing table must not abort the checkout
-            cur.execute(
-                f"""
-                DELETE FROM public.idempotency_keys
-                WHERE user_id = %s
-                  AND idempotency_key = %s
-                  AND created_at < NOW() - INTERVAL '{IDEMPOTENCY_TTL_HOURS} hours'
-                """,
-                (user_id, key),
-            )
-            cur.execute(
-                """
-                INSERT INTO public.idempotency_keys (user_id, idempotency_key, request_hash)
-                VALUES (%s, %s, %s)
-                ON CONFLICT (user_id, idempotency_key) DO NOTHING
-                RETURNING id
-                """,
-                (user_id, key, request_hash),
-            )
+        with conn.transaction():
+            cur.execute(_DELETE_EXPIRED_KEY_SQL, (user_id, key))
+            cur.execute(_CLAIM_KEY_SQL, (user_id, key, request_hash))
             claimed = cur.fetchone() is not None
     except pg_errors.UndefinedTable:
-        if not _missing_table_warned:
-            _missing_table_warned = True
-            logger.warning(
-                "public.idempotency_keys is missing; ignoring %s headers until "
-                "sql/migrations/005_phase9_backend_hardening.sql is applied.",
-                IDEMPOTENCY_HEADER,
-            )
+        _warn_missing_table_once()
         return KeyClaim(tracked=False)
 
     if claimed:
         return KeyClaim(tracked=True)
 
-    cur.execute(
-        """
-        SELECT request_hash, status_code, response_body
-        FROM public.idempotency_keys
-        WHERE user_id = %s AND idempotency_key = %s
-        """,
-        (user_id, key),
-    )
+    cur.execute(_SELECT_KEY_SQL, (user_id, key))
     row = cur.fetchone()
     if row is None or row["status_code"] is None:
-        # The other request rolled back between our INSERT and SELECT.
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=KEY_IN_FLIGHT_MESSAGE)
     if row["request_hash"] != request_hash:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=KEY_REUSED_MESSAGE)
-    return KeyClaim(replay=StoredResponse(status_code=int(row["status_code"]), body=row["response_body"]))
+    return KeyClaim(
+        replay=StoredResponse(status_code=int(row["status_code"]), body=row["response_body"])
+    )
 
 
 def store_idempotent_response(
@@ -166,25 +169,13 @@ def store_idempotent_response(
     status_code: int,
     body: Any,
 ) -> None:
-    """Attach the final response to a key claimed earlier in this transaction."""
-    cur.execute(
-        """
-        UPDATE public.idempotency_keys
-        SET status_code = %s, response_body = %s
-        WHERE user_id = %s AND idempotency_key = %s
-        """,
-        (status_code, Jsonb(body), user_id, key),
-    )
+    """Attach the final HTTP status and JSON body to a claimed key."""
+    cur.execute(_STORE_RESPONSE_SQL, (status_code, Jsonb(body), user_id, key))
 
 
 def purge_expired_idempotency_keys(cur: Cursor[dict[str, Any]]) -> int:
-    """Delete every key older than the TTL. Returns the number of rows removed."""
-    cur.execute(
-        f"""
-        DELETE FROM public.idempotency_keys
-        WHERE created_at < NOW() - INTERVAL '{IDEMPOTENCY_TTL_HOURS} hours'
-        """
-    )
+    """Delete every key older than the TTL and return the removed count."""
+    cur.execute(_PURGE_EXPIRED_ALL_SQL)
     return cur.rowcount or 0
 
 
@@ -196,6 +187,7 @@ def maybe_purge_expired_keys(conn: Connection[dict[str, Any]]) -> None:
         if _last_purge_at and now - _last_purge_at < _PURGE_INTERVAL_SECONDS:
             return
         _last_purge_at = now
+
     try:
         with conn.transaction():
             with conn.cursor() as cur:
@@ -204,5 +196,5 @@ def maybe_purge_expired_keys(conn: Connection[dict[str, Any]]) -> None:
             logger.info("Purged %d expired idempotency keys.", removed)
     except pg_errors.UndefinedTable:
         pass
-    except Exception:  # cleanup must never fail a checkout
+    except Exception:
         logger.exception("Idempotency key purge failed.")

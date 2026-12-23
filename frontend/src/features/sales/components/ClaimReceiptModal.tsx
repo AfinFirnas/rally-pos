@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { CheckCircle2, Copy, Link2, ReceiptText, RefreshCw, RotateCcw, TimerOff } from 'lucide-react';
+import { Check, CheckCircle2, Copy, Link2, ReceiptText, RefreshCw, RotateCcw, TimerOff } from 'lucide-react';
 import { ModalShell } from '../../../components/ModalShell';
+import { useCopyFeedback } from '../../../lib/useCopyFeedback';
 import { formatIdr } from '../ledgerEngine';
 import { claimUrl, formatCountdown, secondsUntil } from '../walkUp';
 
@@ -38,8 +39,7 @@ export const ClaimReceiptModal: React.FC<ClaimReceiptModalProps> = ({
   onRevoke,
 }) => {
   const [nowMs, setNowMs] = useState(() => Date.now());
-  const [copied, setCopied] = useState(false);
-  const copiedTimer = useRef<number | undefined>(undefined);
+  const { copiedKey, copy, reset: resetCopied } = useCopyFeedback(2000);
 
   useEffect(() => {
     if (!isOpen) return undefined;
@@ -48,8 +48,7 @@ export const ClaimReceiptModal: React.FC<ClaimReceiptModalProps> = ({
     return () => window.clearInterval(id);
   }, [isOpen, claim?.token]);
 
-  useEffect(() => () => window.clearTimeout(copiedTimer.current), []);
-  useEffect(() => setCopied(false), [claim?.token]);
+  useEffect(() => resetCopied(), [claim?.token, resetCopied]);
 
   if (!claim) return null;
 
@@ -58,16 +57,7 @@ export const ClaimReceiptModal: React.FC<ClaimReceiptModalProps> = ({
   const expired = secondsLeft <= 0 && !claim.claimedBy;
   const claimed = Boolean(claim.claimedBy);
 
-  const copyLink = async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      window.clearTimeout(copiedTimer.current);
-      copiedTimer.current = window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      setCopied(false);
-    }
-  };
+  const copied = copiedKey === url;
 
   return (
     <ModalShell
@@ -159,11 +149,15 @@ export const ClaimReceiptModal: React.FC<ClaimReceiptModalProps> = ({
           </span>
           <button
             type="button"
-            onClick={() => void copyLink()}
+            onClick={() => void copy(url)}
             className="inline-flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-[11px] font-semibold text-brand-highlight hover:bg-raised"
             aria-label="Copy claim link"
           >
-            <Copy className="h-3 w-3" aria-hidden="true" />
+            {copied ? (
+              <Check className="h-3 w-3 text-success-400" aria-hidden="true" />
+            ) : (
+              <Copy className="h-3 w-3" aria-hidden="true" />
+            )}
             {copied ? 'Copied' : 'Copy'}
           </button>
         </div>

@@ -14,11 +14,28 @@ interface ModalShellProps {
   footer?: React.ReactNode;
 }
 
+const FOCUSABLE_SELECTOR =
+  'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
+
+function trapTabFocus(panel: HTMLDivElement, e: KeyboardEvent): void {
+  const focusables = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR));
+  if (focusables.length === 0) return;
+
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
+    e.preventDefault();
+    last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault();
+    first.focus();
+  }
+}
+
 /**
- * Tokyo Midnight dialog: L3 panel over a dimmed backdrop, portaled to <body>.
- * Esc and a backdrop click close it, focus moves in on open and returns to the
- * opener on close. Key presses inside never reach page-level shortcuts (the
- * POS terminal listens on window for digits / Enter / Esc).
+ * Dialog shell portaled to <body>. Escape and backdrop clicks close it, focus
+ * moves inside on open and returns to the opener on close, and key events stay
+ * isolated from page-level shortcuts (e.g. POS keypad listeners).
  */
 export const ModalShell: React.FC<ModalShellProps> = ({
   isOpen,
@@ -31,9 +48,12 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   footer,
 }) => {
   const panelRef = useRef<HTMLDivElement>(null);
-  const titleId = useId();
   const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
+  const titleId = useId();
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -48,32 +68,21 @@ export const ModalShell: React.FC<ModalShellProps> = ({
         onCloseRef.current();
         return;
       }
-      if (e.key !== 'Tab' || !panel) return;
-      // Keep Tab inside the dialog.
-      const focusables = Array.from(
-        panel.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), [href], input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])'
-        )
-      );
-      if (focusables.length === 0) return;
-      const first = focusables[0];
-      const last = focusables[focusables.length - 1];
-      if (e.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
-        e.preventDefault();
-        last.focus();
-      } else if (!e.shiftKey && document.activeElement === last) {
-        e.preventDefault();
-        first.focus();
+      if (e.key === 'Tab' && panel) {
+        trapTabFocus(panel, e);
       }
     };
 
     panel?.addEventListener('keydown', handleKeyDown);
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
+
     return () => {
       panel?.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = prevOverflow;
-      if (opener && opener !== document.body && document.contains(opener)) opener.focus();
+      if (opener && opener !== document.body && document.contains(opener)) {
+        opener.focus();
+      }
     };
   }, [isOpen]);
 
