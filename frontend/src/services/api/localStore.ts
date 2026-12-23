@@ -18,6 +18,7 @@ import {
   type ClientDataset,
   type DemoSeedDataset,
   type Event,
+  type Tenant,
   type Transaction,
   type User,
   type UserRecord,
@@ -27,6 +28,7 @@ export const DEMO_STORE_KEY = 'rallypos_demo_dataset_v1';
 
 const SCHEDULE_KEYS = ['start_date', 'end_date', 'event_time', 'venue_location'] as const;
 const SEED_EVENT_BY_ID = new Map(DEMO_SEED_DATA.events.map((event) => [event.id, event]));
+const SEED_TENANT_BY_ID = new Map(DEMO_SEED_DATA.tenants.map((tenant) => [tenant.id, tenant]));
 
 let memoryDatasetCache: DemoSeedDataset | null = null;
 
@@ -91,7 +93,12 @@ export function loadLocalDataset(): DemoSeedDataset {
       ...parsed,
       events: parsed.events.map((e) => normalizeEventMeetupLocations(backfillDemoEventSchedule(e))),
       transactions,
+      tenants: parsed.tenants.map(backfillDemoSupporterBoard),
+      // Demo points are always recomputed from the sales (scoring.ts); drop any
+      // server total that was saved while the backend was reachable.
+      event_participants: parsed.event_participants.map(({ leaderboard_points: _server, ...p }) => p),
       tenant_events: withTotalBuyers(parsed.tenant_events, transactions),
+      booth_supporter_perks: parsed.booth_supporter_perks ?? cloneSeedDataset().booth_supporter_perks,
     };
 
     if (migrated) saveLocalDataset(normalized);
@@ -114,7 +121,12 @@ export function saveLocalDataset(dataset: DemoSeedDataset): void {
 
 /** The Demo Mode store as the UI sees it: users hydrated with roles, claim secrets stripped. */
 export function toClientDataset(dataset: DemoSeedDataset): ClientDataset {
-  const { user_types: _types, user_role_assignments: assignments, ...rest } = dataset;
+  const {
+    user_types: _types,
+    user_role_assignments: assignments,
+    booth_supporter_perks: _perks,
+    ...rest
+  } = dataset;
   return {
     ...rest,
     transactions: dataset.transactions.map((tx) => (tx.claim_token ? withoutClaimToken(tx) : tx)),
@@ -128,7 +140,7 @@ export function loadClientDataset(): ClientDataset {
 
 /**
  * Persist UI state to the Demo Mode store while preserving server-private
- * claim tokens and role assignment tables.
+ * claim tokens, role assignments and supporter perks.
  */
 export function saveClientDataset(dataset: ClientDataset): void {
   const stored = loadLocalDataset();
@@ -145,6 +157,7 @@ export function saveClientDataset(dataset: ClientDataset): void {
     users: dataset.users.map(toUserRecord),
     user_types: stored.user_types,
     user_role_assignments: stored.user_role_assignments,
+    booth_supporter_perks: stored.booth_supporter_perks,
   });
 }
 
@@ -173,6 +186,14 @@ export function backfillDemoEventSchedule(event: Event): Event {
     if (next[key] === undefined) next[key] = seedEvent[key] ?? null;
   }
   return next;
+}
+
+/** Demo stores saved before Phase 17a get the seed brand's supporter board setting. */
+function backfillDemoSupporterBoard(tenant: Tenant): Tenant {
+  const seeded = SEED_TENANT_BY_ID.get(tenant.id)?.supporter_board_visibility;
+  return tenant.supporter_board_visibility === undefined && seeded
+    ? { ...tenant, supporter_board_visibility: seeded }
+    : tenant;
 }
 
 export function normalizeEventMeetupLocations(event: Event): Event {

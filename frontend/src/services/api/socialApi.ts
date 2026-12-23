@@ -1,6 +1,7 @@
 import { leaderboardAvatar, leaderboardHandle } from '../../features/identity/accountSettings';
 import { isOrganizer } from '../../features/identity/roles';
 import { computeLeaderboardStanding } from '../../features/sales/ledgerEngine';
+import { buildLeaderboardEntries } from '../../features/sales/scoring';
 import { SseParser, toLiveEvent, type LiveEvent } from '../../lib/liveEvents';
 import {
   MEETUP_DURATION_DEFAULT_MINUTES,
@@ -75,34 +76,10 @@ export function purgeFinishedMeetups(
 function buildLocalLeaderboard(eventId: string): LeaderboardResponse {
   const ds = loadLocalDataset();
   const userMap = new Map(ds.users.map((u) => [u.id, u]));
-  const stampCountByParticipant = new Map<string, number>();
-
-  for (const stamp of ds.stamps) {
-    if (stamp.event_id !== eventId) continue;
-    stampCountByParticipant.set(
-      stamp.participant_id,
-      (stampCountByParticipant.get(stamp.participant_id) ?? 0) + 1
-    );
-  }
-
-  const rawEntries: LeaderboardEntry[] = ds.event_participants
-    .filter((p) => p.event_id === eventId)
-    .map((p) => {
-      const user = userMap.get(p.user_id);
-      return {
-        participant_id: p.id,
-        event_id: p.event_id,
-        user_id: p.user_id,
-        username: leaderboardHandle(user),
-        leaderboard_idr: p.leaderboard_idr,
-        streak_expires_at: p.streak_expires_at,
-        stamps_count: stampCountByParticipant.get(p.id) ?? 0,
-        rank_position: 0,
-        avatar_url: leaderboardAvatar(user),
-      };
-    });
-
-  const { ranked } = computeLeaderboardStanding(rawEntries);
+  const entries = buildLeaderboardEntries(ds, eventId, (id) => leaderboardHandle(userMap.get(id))).map(
+    (entry) => ({ ...entry, avatar_url: leaderboardAvatar(userMap.get(entry.user_id)) })
+  );
+  const { ranked } = computeLeaderboardStanding(entries);
   return { event_id: eventId, entries: ranked };
 }
 

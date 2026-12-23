@@ -1,11 +1,13 @@
 import { buildSystemUserTypes } from '../features/identity/roles';
 import { CUSTOM_AMOUNT_ITEM_NAME, withTotalBuyers } from '../features/sales/ledgerEngine';
 import type {
+  BoothSupporterPerk,
   DemoSeedDataset,
   Event,
   EventChatMessage,
   EventParticipant,
   Stamp,
+  SupporterBoardVisibility,
   Tenant,
   TenantEvent,
   TenantItem,
@@ -122,6 +124,7 @@ function buildSeedTenants(
   brandIdByOwner: ReadonlyMap<string, string>,
   tenantBlueprints: readonly TenantBlueprint[],
   qrisByBrand: ReadonlyMap<string, string>,
+  supporterBoardByBrand: ReadonlyMap<string, SupporterBoardVisibility>,
   organizerBrand: Tenant
 ): Tenant[] {
   const boothsByOwner = new Map<string, TenantBlueprint[]>();
@@ -143,6 +146,7 @@ function buildSeedTenants(
       description: latest.description,
       default_stamp_image_url: latest.stamp_image_url || null,
       qris_payload: qrisByBrand.get(id) ?? null,
+      supporter_board_visibility: supporterBoardByBrand.get(id) ?? 'private',
       created_at: booths[0].created_at,
       updated_at: latest.created_at,
     };
@@ -248,6 +252,8 @@ export interface SeedAssemblyInput {
   tenantBlueprints: readonly TenantBlueprint[];
   brandIdByOwner: ReadonlyMap<string, string>;
   qrisByBrand: ReadonlyMap<string, string>;
+  supporterBoardByBrand: ReadonlyMap<string, SupporterBoardVisibility>;
+  supporterPerks: BoothSupporterPerk[];
   organizerBrand: Tenant;
   itemBlueprints: readonly TenantItem[];
   txBlueprints: readonly SeedTxBlueprint[];
@@ -275,6 +281,7 @@ export function buildDemoSeedDataset(input: SeedAssemblyInput): DemoSeedDataset 
     input.brandIdByOwner,
     input.tenantBlueprints,
     input.qrisByBrand,
+    input.supporterBoardByBrand,
     input.organizerBrand
   );
 
@@ -425,6 +432,7 @@ export function buildDemoSeedDataset(input: SeedAssemblyInput): DemoSeedDataset 
     user_types: buildSystemUserTypes(input.rolesGrantedAt),
     user_role_assignments: roleAssignments,
     events: input.events,
+    booth_supporter_perks: input.supporterPerks,
     ticket_uids: input.ticketUids,
     event_participants: participants,
     tenants,

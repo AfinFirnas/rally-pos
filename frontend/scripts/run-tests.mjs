@@ -31,6 +31,10 @@ await build({
   format: 'esm',
   outExtension: { '.js': '.mjs' },
   logLevel: 'warning',
+  // react-dom/server (component tests) is CommonJS and require()s Node built-ins.
+  banner: {
+    js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+  },
   // import.meta.env is Vite-only; tests always run in standalone Demo Mode.
   define: { 'import.meta.env': '{}' },
 });

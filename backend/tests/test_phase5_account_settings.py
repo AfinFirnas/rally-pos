@@ -366,6 +366,7 @@ def lb_row(user_id: str, username: str, idr: int, stamps: int, **extra: Any) -> 
         "event_id": EVENT_ID,
         "user_id": user_id,
         "username": username,
+        "points": idr,
         "leaderboard_idr": idr,
         "streak_expires_at": None,
         "stamps_count": stamps,
@@ -396,8 +397,15 @@ def test_leaderboard_endpoint_masks_opted_out_handles() -> None:
     ]
 
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
-        if sql.startswith("SELECT id FROM public.events"):
-            return [{"id": EVENT_ID}]
+        if sql.startswith("SELECT * FROM public.events"):
+            return [{"id": EVENT_ID, "min_stamp_spend_idr": 20_000}]
+        if "FROM public.transactions" in sql:
+            return [
+                {"id": f"tx-{i}", "participant_id": pid, "tenant_event_id": "b1", "actual_amount_idr": amount,
+                 "multiplier_applied": 1, "hidden_bounty_bonus_idr": 0, "status": "completed",
+                 "created_at": f"2026-12-05T0{i}:00:00Z"}
+                for i, (pid, amount) in enumerate([("p-u1", 100_000), ("p-u2", 20_000)])
+            ]
         if "FROM public.event_participants" in sql:
             assert "to_jsonb(u) ->> 'anonymous_leaderboard'" in sql
             assert "actual_spent_idr" not in sql
@@ -409,6 +417,7 @@ def test_leaderboard_endpoint_masks_opted_out_handles() -> None:
         (ANONYMOUS_HANDLE, 1),
         ("OpenFan", 2),
     ]
+    assert [e.points for e in res.entries] == [150, 110]
     assert "SecretFan" not in res.model_dump_json()
 
 

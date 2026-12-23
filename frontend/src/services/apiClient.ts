@@ -6,6 +6,7 @@ import { identityApi } from '../features/identity/identityApi';
 import { claimsApi } from '../features/sales/claimsApi';
 import { ledgerApi } from '../features/sales/ledgerApi';
 import { posApi } from '../features/sales/posApi';
+import { supportersApi } from '../features/sales/supportersApi';
 import { tenantApi } from '../features/sales/tenantApi';
 import { clearSession } from './api/authStorage';
 import { isFallbackActive, isRemoteApiConfigured } from './api/http';
@@ -75,6 +76,7 @@ export const apiClient = {
   ...posApi,
   ...claimsApi,
   ...ledgerApi,
+  ...supportersApi,
   ...socialApi,
 
   isRemoteConfigured(): boolean {

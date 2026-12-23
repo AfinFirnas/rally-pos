@@ -1,6 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { eventsApi } from '../features/events/eventsApi';
 import { organizerApi } from '../features/events/organizerApi';
+import type { EventScoringInput } from '../features/events/scoringDraft';
 import { normalizeDisplayName } from '../features/identity/accountSettings';
 import {
   identityApi,
@@ -371,7 +372,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const createEvent = useCallback(
     async (payload: CreateEventPayload): Promise<Event> => {
-      const { event } = await organizerApi.createEvent(payload, currentUser?.id);
+      const { scoring, ...fields } = payload;
+      const { event } = await organizerApi.createEvent({ ...fields, ...scoring }, currentUser?.id);
       setIsFallbackMode(apiClient.isFallbackActive());
       updateDataset((prev) => ({ ...prev, events: [event, ...prev.events] }));
       return event;
@@ -390,6 +392,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return event;
     },
     [updateDataset]
+  );
+
+  const updateEventScoring = useCallback(
+    async (eventId: string, scoring: EventScoringInput): Promise<Event> => {
+      const { event } = await organizerApi.updateEventScoring(eventId, scoring);
+      // Every visitor's points change with the rules: reload them from the server.
+      if (apiClient.isFallbackActive()) {
+        setIsFallbackMode(true);
+        updateDataset((prev) => ({
+          ...prev,
+          events: prev.events.map((item) => (item.id === eventId ? event : item)),
+        }));
+      } else {
+        setIsFallbackMode(false);
+        await refreshDataset();
+      }
+      return event;
+    },
+    [updateDataset, refreshDataset]
   );
 
   const syncAfterMutation = useCallback(async () => {
@@ -564,6 +585,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changePassword,
       createEvent,
       updateEventMeetupLocations,
+      updateEventScoring,
       createTenantProfile,
       joinEventAsBooth,
       setActiveEventId,
@@ -603,6 +625,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changePassword,
       createEvent,
       updateEventMeetupLocations,
+      updateEventScoring,
       createTenantProfile,
       joinEventAsBooth,
       setActiveEventId,

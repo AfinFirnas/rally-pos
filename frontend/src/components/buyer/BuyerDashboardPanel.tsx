@@ -179,7 +179,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         onSelectBooth={setSelectedBooth}
       />
 
-      <PurchaseHistorySection transactions={participantTxs} boothById={boothById} />
+      <PurchaseHistorySection event={event} transactions={participantTxs} boothById={boothById} />
 
       <EnlargedQrModal
         isOpen={enlargedQrOpen}

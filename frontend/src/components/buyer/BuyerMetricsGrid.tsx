@@ -1,6 +1,7 @@
 import React from 'react';
 import { Award, Clock, Flame, Lock, TrendingUp, Trophy } from 'lucide-react';
 import { formatIdr } from '../../features/sales/ledgerEngine';
+import { formatPoints } from '../../features/sales/scoring';
 import type { EventParticipant } from '../../types/types';
 import { formatCountdownMmSs, type LeaderboardStanding, type StreakInfo } from './buyerUtils';
 
@@ -17,7 +18,6 @@ export const BuyerMetricsGrid: React.FC<BuyerMetricsGridProps> = ({
   stampsCount,
   totalStampSlots,
 }) => {
-  const boostDeltaIdr = Math.max(0, participant.leaderboard_idr - participant.actual_spent_idr);
   const stampProgressPct = Math.min(
     100,
     Math.round((stampsCount / Math.max(1, totalStampSlots)) * 100)
@@ -47,15 +47,13 @@ export const BuyerMetricsGrid: React.FC<BuyerMetricsGridProps> = ({
 
         <div className="rounded-2xl border border-warning-500/30 bg-surface bg-gradient-to-br from-surface to-warning-950/20 p-3.5 sm:p-4">
           <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-warning-300">
-            <span className="truncate">Leaderboard Score (IDR)</span>
+            <span className="truncate">Leaderboard Points</span>
             <TrendingUp className="h-3.5 w-3.5 shrink-0 text-warning-400" />
           </div>
           <p className="mt-1.5 truncate font-mono text-lg font-extrabold text-warning-300 tabular-nums sm:text-xl">
-            {formatIdr(participant.leaderboard_idr)}
+            {formatPoints(standing.targetEntry?.points ?? 0)}
           </p>
-          <p className="mt-1 truncate text-[11px] text-ink-soft tabular-nums">
-            {boostDeltaIdr > 0 ? `+${formatIdr(boostDeltaIdr)} boost bonus` : 'Public rally ranking'}
-          </p>
+          <p className="mt-1 truncate text-[11px] text-ink-soft">Public rally ranking</p>
         </div>
 
         <div className="rounded-2xl border border-line bg-surface/95 p-3.5 sm:p-4">
@@ -71,7 +69,7 @@ export const BuyerMetricsGrid: React.FC<BuyerMetricsGridProps> = ({
           </p>
           <p className="mt-1 truncate text-[11px] text-ink-soft tabular-nums">
             {standing.leaderAhead
-              ? `${formatIdr(standing.gapToOvertakeIdr)} to pass #${standing.leaderAhead.rank_position}`
+              ? `${formatPoints(standing.gapToOvertakePoints)} to pass #${standing.leaderAhead.rank_position}`
               : 'Leading the rally'}
           </p>
         </div>
@@ -127,7 +125,7 @@ export const StreakBanner: React.FC<StreakBannerProps> = ({ streakInfo }) => (
           </p>
           <p className="text-xs text-ink-soft">
             {streakInfo.isActive
-              ? 'Purchases earn 1.25x Leaderboard Score (stacks with Gold Boosts).'
+              ? 'Purchases earn 1.25x leaderboard points (stacks with Gold Boosts).'
               : `Shop at 3 distinct booths within 60 min (${Math.min(3, streakInfo.distinctLast60m)}/3 so far).`}
           </p>
         </div>

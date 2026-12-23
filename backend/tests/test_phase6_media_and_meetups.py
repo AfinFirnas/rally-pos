@@ -225,11 +225,11 @@ def test_user_out_avatar_defaults_to_none_before_migration() -> None:
 def test_leaderboard_keeps_avatar_but_hides_it_for_anonymous_users() -> None:
     rows = [
         {"participant_id": "p1", "event_id": EVENT_ID, "user_id": "u1", "username": "Shy",
-         "leaderboard_idr": 300, "stamps_count": 1, "avatar_url": PNG},
+         "points": 300, "leaderboard_idr": 300, "stamps_count": 1, "avatar_url": PNG},
         {"participant_id": "p2", "event_id": EVENT_ID, "user_id": "u2", "username": "Open",
-         "leaderboard_idr": 200, "stamps_count": 1, "avatar_url": WEBP},
+         "points": 200, "leaderboard_idr": 200, "stamps_count": 1, "avatar_url": WEBP},
         {"participant_id": "p3", "event_id": EVENT_ID, "user_id": "u3", "username": "NoPhoto",
-         "leaderboard_idr": 100, "stamps_count": 1},
+         "points": 100, "leaderboard_idr": 100, "stamps_count": 1},
     ]
     ranked = anonymize_leaderboard_entries(compute_leaderboard_standing(rows), {"u1"})
     assert [(e["username"], e["avatar_url"]) for e in ranked] == [

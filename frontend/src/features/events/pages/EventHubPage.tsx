@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   CreditCard,
   Gift,
+  HeartHandshake,
   MessageSquare,
   QrCode,
   Settings2,
@@ -27,6 +28,7 @@ import { BuyerDashboardPanel } from '../../../components/buyer/BuyerDashboardPan
 import { BoothSetupPanel } from '../../sales/components/BoothSetupPanel';
 import { MerchantPosTerminal } from '../../sales/components/MerchantPosTerminal';
 import { BoothAnalyticsPanel } from '../../sales/components/BoothAnalyticsPanel';
+import { BoothSupportersPanel } from '../../sales/components/BoothSupportersPanel';
 import { EventLeaderboardPanel } from '../../../components/event/EventLeaderboardPanel';
 import { EventGroupChatPanel } from '../../../components/event/EventGroupChatPanel';
 import { isOrganizer } from '../../identity/roles';
@@ -47,6 +49,7 @@ type HubTab =
   | 'buyer_dashboard'
   | 'merchant_pos'
   | 'merchant_analytics'
+  | 'merchant_supporters'
   | 'merchant_setup'
   | 'leaderboard'
   | 'chat';
@@ -174,6 +177,7 @@ export const EventHubPage: React.FC = () => {
       if (
         prev === 'merchant_pos' ||
         prev === 'merchant_analytics' ||
+        prev === 'merchant_supporters' ||
         prev === 'merchant_setup'
       ) {
         return 'buyer_dashboard';
@@ -294,6 +298,7 @@ export const EventHubPage: React.FC = () => {
     ? [
         { id: 'merchant_pos', label: 'POS', shortLabel: 'POS', Icon: CreditCard },
         { id: 'merchant_analytics', label: 'Analytics', shortLabel: 'Analytics', Icon: BarChart3 },
+        { id: 'merchant_supporters', label: 'Supporters', shortLabel: 'Fans', Icon: HeartHandshake },
         { id: 'merchant_setup', label: 'Booth Setup', shortLabel: 'Setup', Icon: Settings2 },
         { id: 'leaderboard', label: 'Leaderboard', shortLabel: 'Ranks', Icon: Trophy },
         { id: 'chat', label: meetupsLabel, shortLabel: 'Meetups', Icon: MessageSquare },
@@ -445,6 +450,23 @@ export const EventHubPage: React.FC = () => {
           )
         )}
 
+        {activeTab === 'merchant_supporters' && activeViewMode === 'merchant' && (
+          booth ? (
+            <BoothSupportersPanel
+              booth={booth}
+              onDatasetChange={updateLiveDataset}
+              refreshToken={leaderboardRefreshToken}
+            />
+          ) : (
+            <MissingEventBoothNotice
+              eventName={event.name}
+              eventId={event.id}
+              existingBrand={reusableBrand}
+              onJoinBooth={joinEventWithTicketUid}
+            />
+          )
+        )}
+
         {activeTab === 'merchant_setup' && activeViewMode === 'merchant' && (
           booth ? (
             <BoothSetupPanel
@@ -498,7 +520,7 @@ export const EventHubPage: React.FC = () => {
                 type="button"
                 aria-current={active ? 'page' : undefined}
                 onClick={() => setActiveTab(tab.id)}
-                className={`relative flex min-w-0 flex-col items-center justify-center gap-1 px-1 text-[11px] font-semibold transition ${
+                className={`relative flex min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-[11px] font-semibold transition ${
                   active ? 'text-ink' : 'text-ink-dim hover:text-ink-muted'
                 }`}
               >

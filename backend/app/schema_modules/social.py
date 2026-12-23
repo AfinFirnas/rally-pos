@@ -24,6 +24,8 @@ class LeaderboardEntryOut(ApiBaseModel):
     event_id: StrUUID
     user_id: StrUUID
     username: str
+    # What the board ranks by: stamp and capped spend points (sales/scoring.py).
+    points: int
     leaderboard_idr: int
     streak_expires_at: OptionalIsoDatetime = None
     stamps_count: int

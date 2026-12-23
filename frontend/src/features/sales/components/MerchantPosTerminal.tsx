@@ -37,6 +37,8 @@ import {
   formatIdr,
   validateAntiFraudAndCooldown,
 } from '../ledgerEngine';
+import { pointsForSale } from '../demoCheckout';
+import { formatPoints, scoringRules } from '../scoring';
 import {
   addCatalogItem,
   addCustomAmount,
@@ -1089,7 +1091,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       setLastReceiptBanner({
         type: 'success',
         title: `Sale Completed: ${formatIdr(checkoutRes.transaction.actual_amount_idr)}`,
-        detail: `${buyerName} (+${formatIdr(checkoutRes.transaction.leaderboard_amount_idr)} Leaderboard IDR${
+        detail: `${buyerName} (+${formatPoints(checkoutRes.points_awarded ?? 0)}${
           checkoutRes.transaction.multiplier_applied > 1
             ? ` @ ${checkoutRes.transaction.multiplier_applied}x`
             : ''
@@ -1167,6 +1169,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 ...p,
                 actual_spent_idr: calc.newParticipantActualSpentIdr,
                 leaderboard_idr: calc.newParticipantLeaderboardIdr,
+                // Provisional like the receipt: the server re-scores on sync.
+                leaderboard_points:
+                  typeof p.leaderboard_points === 'number'
+                    ? p.leaderboard_points + pointsForSale(event, [newTx, ...prev.transactions], newTx)
+                    : p.leaderboard_points,
                 streak_expires_at: calc.newStreakExpiresAt,
                 updated_at: txTimestamp,
               }
@@ -2481,8 +2488,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 Award a surprise physical prize at the counter!{' '}
                 {hiddenBountyAlert.bonusIdr > 0 && (
                   <>
-                    A flat <strong>+{formatIdr(hiddenBountyAlert.bonusIdr)}</strong> bonus was
-                    also added to their Leaderboard IDR.
+                    A flat{' '}
+                    <strong>
+                      +{formatPoints(Math.floor(hiddenBountyAlert.bonusIdr / scoringRules(event).spendPointStep))}
+                    </strong>{' '}
+                    bonus was also added to their leaderboard score.
                   </>
                 )}
               </p>

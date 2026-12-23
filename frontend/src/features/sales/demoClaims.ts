@@ -21,6 +21,7 @@ import { isOrganizer } from '../identity/roles';
 import { demoVerifyPass } from '../events/demoTicketing';
 import { ApiHttpError } from '../../services/api/http';
 import { hydrateUser, withoutClaimToken } from '../../services/api/localStore';
+import { pointsForSale } from './demoCheckout';
 import {
   adjustLifetimeTotals,
   createClaimToken,
@@ -90,7 +91,7 @@ export function demoClaimOrder(
     if (owner && owner.user_id === me) {
       // Re-opening a receipt you already claimed shows it again.
       const stamp = findBoothStamp(prev, { participantId: owner.id, boothId: booth.id }) ?? null;
-      return { next: prev, result: { response: receipt(tx, owner, stamp, false, false), notice: null } };
+      return { next: prev, result: { response: receipt(tx, owner, prev.transactions, stamp, false, false), notice: null } };
     }
     throw new ApiHttpError(CLAIM_TAKEN_MESSAGE, 409);
   }
@@ -159,7 +160,7 @@ export function demoClaimOrder(
     },
     result: {
       response: {
-        ...receipt(claimed, updatedParticipant, unlocked, existingStamp, true),
+        ...receipt(claimed, updatedParticipant, nextTransactions, unlocked, existingStamp, true),
         ticket_verification: ticketCheck?.verification ?? null,
       },
       notice: {
@@ -181,12 +182,14 @@ function receiptFor(event: Event, booth: TenantEvent, brand: Tenant | undefined)
   return (
     claimed: Transaction,
     participant: EventParticipant,
+    transactions: readonly Transaction[],
     unlocked: Stamp | null,
     alreadyHad: boolean,
     newly: boolean
   ): ClaimOrderResponse => ({
     transaction: withoutClaimToken(claimed),
     participant,
+    points_awarded: pointsForSale(event, transactions, claimed),
     event_id: event.id,
     event_name: event.name,
     tenant_event_id: booth.id,

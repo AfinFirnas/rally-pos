@@ -19,6 +19,7 @@ DEFAULT_STREAK_MULTIPLIER = 1.25
 DEFAULT_STREAK_DISTINCT_BOOTHS = 3
 DEFAULT_COLD_BOOTH_MULTIPLIER = 1.50
 DEFAULT_HIDDEN_BOUNTY_BONUS_IDR = 25_000
+DEFAULT_MIN_STAMP_SPEND_IDR = 20_000
 
 DEFAULT_CROSS_BOOTH_TELEPORT_SECONDS = 20
 DEFAULT_RAPID_FIRE_WINDOW_SECONDS = 120
@@ -44,6 +45,12 @@ def format_idr(amount: int) -> str:
     formatted = f"{abs(round(amount)):,}".replace(",", ".")
     sign = "-" if amount < 0 else ""
     return f"{sign}Rp {formatted}"
+
+
+def min_stamp_spend(event: dict[str, Any]) -> int:
+    """Rupiah one purchase needs for the booth stamp. 0 = any purchase."""
+    value = event.get("min_stamp_spend_idr")
+    return DEFAULT_MIN_STAMP_SPEND_IDR if value is None else int(value)
 
 
 def _round_multiplier(value: float) -> float:
@@ -323,8 +330,7 @@ def calculate_dual_idr_checkout(
             new_streak_expires_at=participant.get("streak_expires_at"),
         )
 
-    min_stamp_spend = int(event.get("min_stamp_spend_idr") or 20_000)
-    should_unlock_stamp = (not existing_booth_stamp) and (actual_amount_idr >= min_stamp_spend)
+    should_unlock_stamp = (not existing_booth_stamp) and (actual_amount_idr >= min_stamp_spend(event))
 
     return DualIdrCheckoutEvaluation(
         allowed=True,
@@ -379,10 +385,11 @@ def evaluate_void_reversal(
 
 
 def compute_leaderboard_standing(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Rank by points (scoring.py), then stamps, then name."""
     ordered = sorted(
         entries,
         key=lambda e: (
-            -int(e["leaderboard_idr"]),
+            -int(e["points"]),
             -int(e["stamps_count"]),
             str(e["username"]).lower(),
         ),
@@ -396,6 +403,7 @@ def compute_leaderboard_standing(entries: list[dict[str, Any]]) -> list[dict[str
                 "event_id": str(entry["event_id"]),
                 "user_id": str(entry["user_id"]),
                 "username": str(entry["username"]),
+                "points": int(entry["points"]),
                 "leaderboard_idr": int(entry["leaderboard_idr"]),
                 "streak_expires_at": entry.get("streak_expires_at"),
                 "stamps_count": int(entry["stamps_count"]),

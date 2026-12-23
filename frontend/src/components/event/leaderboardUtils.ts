@@ -1,5 +1,5 @@
 import { isAnonymousHandle } from '../../features/identity/accountSettings';
-import type { ClientDataset, LeaderboardEntry } from '../../types/types';
+import type { LeaderboardEntry } from '../../types/types';
 
 export interface PodiumStyle {
   card: string;
@@ -60,32 +60,4 @@ export function formatMaskedDisplayName(username: string): string {
 
   if (trimmed.length <= 3) return `${trimmed[0]}***`;
   return `${trimmed.slice(0, Math.min(5, trimmed.length - 1))}***`;
-}
-
-export function buildLocalLeaderboardEntries(
-  dataset: ClientDataset,
-  eventId: string,
-  userMap: ReadonlyMap<string, string>
-): LeaderboardEntry[] {
-  const stampCountByParticipant = new Map<string, number>();
-  for (const stamp of dataset.stamps) {
-    if (stamp.event_id !== eventId) continue;
-    stampCountByParticipant.set(
-      stamp.participant_id,
-      (stampCountByParticipant.get(stamp.participant_id) ?? 0) + 1
-    );
-  }
-
-  return dataset.event_participants
-    .filter((p) => p.event_id === eventId)
-    .map((p) => ({
-      participant_id: p.id,
-      event_id: p.event_id,
-      user_id: p.user_id,
-      username: userMap.get(p.user_id) ?? 'Visitor',
-      leaderboard_idr: p.leaderboard_idr,
-      streak_expires_at: p.streak_expires_at,
-      stamps_count: stampCountByParticipant.get(p.id) ?? 0,
-      rank_position: 0,
-    }));
 }

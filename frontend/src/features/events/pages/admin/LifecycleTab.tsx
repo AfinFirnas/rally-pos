@@ -1,8 +1,9 @@
 import React, { useMemo } from 'react';
-import { Archive, ArrowRight, ChevronDown, Eye, EyeOff, Info, KeyRound, MapPin, Play, Plus, ShieldCheck, Ticket, X } from 'lucide-react';
+import { Archive, ArrowRight, ChevronDown, Eye, EyeOff, Info, KeyRound, MapPin, Play, Plus, ShieldCheck, Ticket, Trophy, X } from 'lucide-react';
 import { useApp } from '../../../../context/AppContext';
 import { EventScheduleMeta } from '../../../../components/EventScheduleMeta';
 import { CreateEventTicketingSection } from '../../components/CreateEventTicketingSection';
+import { ScoringFields } from '../../components/ScoringFields';
 import { TICKETING_BADGE_LABELS } from '../../../../lib/createEventTicketing';
 import { eventTicketCta, eventTicketSummary, externalTicketingProviderName } from '../../../../lib/externalTicketingUi';
 import { formatIdr, parseIdrInput } from '../../../sales/ledgerEngine';
@@ -18,6 +19,8 @@ export const LifecycleTab: React.FC<{
   const {
     newEventName, setNewEventName, newEventDesc, setNewEventDesc,
     newEventMinSpend, setNewEventMinSpend, newEventPin, setNewEventPin,
+    newEventScoring, setNewEventScoring, scoringEdit, setScoringEdit, savingScoring,
+    toggleScoringEditor, handleSaveScoring,
     newEventStartDate, setNewEventStartDate, newEventEndDate, setNewEventEndDate,
     newEventTime, setNewEventTime, newEventVenue, setNewEventVenue,
     newEventTicketing, setNewEventTicketing,
@@ -204,12 +207,16 @@ export const LifecycleTab: React.FC<{
             ))}
           </div>
         </section>
-        <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid items-end gap-3 sm:grid-cols-2">
           <div>
-            <label className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-soft">
+            <label
+              htmlFor="new-event-min-spend"
+              className="mb-1 block text-xs font-semibold uppercase tracking-wider text-ink-soft"
+            >
               Min Spend / Stamp
             </label>
             <input
+              id="new-event-min-spend"
               type="text"
               inputMode="numeric"
               value={formatIdr(parseIdrInput(newEventMinSpend))}
@@ -217,6 +224,11 @@ export const LifecycleTab: React.FC<{
               className="w-full rounded-xl border border-line-strong bg-recess px-3 py-2 font-mono text-xs text-ink"
             />
           </div>
+          <ScoringFields
+            draft={newEventScoring}
+            onChange={setNewEventScoring}
+            disabled={creatingEvent}
+          />
           <div>
             <label className="mb-1 flex items-center gap-1 text-xs font-semibold uppercase tracking-wider text-ink-soft">
               <KeyRound className="h-3.5 w-3.5 text-warning-400" />
@@ -264,6 +276,7 @@ export const LifecycleTab: React.FC<{
             justCreated: ticketCtaEventId === ev.id,
           });
           const editingMeetups = editingMeetupEventId === ev.id;
+          const scoringDraft = scoringEdit?.eventId === ev.id ? scoringEdit.draft : null;
           return (
             <div
               key={ev.id}
@@ -335,6 +348,18 @@ export const LifecycleTab: React.FC<{
                       className={`h-3.5 w-3.5 transition ${editingMeetups ? 'rotate-180' : ''}`}
                     />
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => toggleScoringEditor(ev)}
+                    aria-expanded={scoringDraft !== null}
+                    className="inline-flex items-center gap-1 rounded-xl border border-line-strong px-3 py-2 text-xs font-semibold text-ink-soft hover:bg-raised"
+                  >
+                    <Trophy className="h-3.5 w-3.5 text-gold-ink" />
+                    Scoring
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition ${scoringDraft ? 'rotate-180' : ''}`}
+                    />
+                  </button>
                   {ev.status === 'draft' && (
                     <button
                       type="button"
@@ -391,6 +416,39 @@ export const LifecycleTab: React.FC<{
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
                 </div>
+              )}
+
+              {scoringDraft && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void handleSaveScoring();
+                  }}
+                  className="mt-3 space-y-3 rounded-lg border border-line-strong bg-surface/95 p-3"
+                >
+                  <p className="text-[11px] font-semibold uppercase tracking-wider text-ink">
+                    Leaderboard scoring &mdash; {ev.name}
+                  </p>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <ScoringFields
+                      draft={scoringDraft}
+                      onChange={(draft) => setScoringEdit({ eventId: ev.id, draft })}
+                      disabled={savingScoring}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-[11px] text-ink-muted">
+                      Applies to every sale so far, so ranks can change.
+                    </p>
+                    <button
+                      type="submit"
+                      disabled={savingScoring}
+                      className="tm-btn-primary tm-disabled min-h-[40px] px-4 text-xs"
+                    >
+                      {savingScoring ? 'Saving...' : 'Save Scoring'}
+                    </button>
+                  </div>
+                </form>
               )}
 
               {editingMeetups && (

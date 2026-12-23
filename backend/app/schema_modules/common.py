@@ -14,6 +14,8 @@ StampType = Literal["checkin", "booth"]
 TransactionStatus = Literal["completed", "voided"]
 ChatSenderRole = Literal["organizer", "buyer", "merchant"]
 ChatMessageType = Literal["admin_announcement", "looking_for"]
+SupporterBoardVisibility = Literal["private", "top3", "top10"]
+SupporterScope = Literal["event", "all_time"]
 DemoPresetRole = Literal["fresh_buyer", "active_buyer", "merchant", "admin"]
 
 DEFAULT_MEETUP_LOCATIONS: tuple[str, ...] = (
@@ -26,6 +28,10 @@ SOCIAL_HANDLE_MAX_LENGTH = 120
 EVENT_TIME_MAX_LENGTH = 60
 VENUE_LOCATION_MAX_LENGTH = 160
 MAX_STOCK_QTY = 1_000_000
+# Scoring settings (PostgreSQL INTEGER columns, well below its limit).
+MAX_STAMP_BONUS_POINTS = 1_000_000
+MAX_SCORING_IDR = 1_000_000_000
+PERK_NOTE_MAX_LENGTH = 140
 
 
 def _to_iso(value: Any) -> Any:

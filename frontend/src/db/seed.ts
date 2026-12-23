@@ -1,7 +1,9 @@
 import type {
+  BoothSupporterPerk,
   DemoSeedDataset,
   Event,
   EventChatMessage,
+  SupporterBoardVisibility,
   Tenant,
   TenantItem,
   TicketUid,
@@ -127,6 +129,9 @@ const SEED_EVENTS: Event[] = [
       'Jakarta flagship creator exhibition & cosplay rally (Archived historical standings).',
     status: 'archived',
     min_stamp_spend_idr: 25000,
+    stamp_bonus_points: 100,
+    spend_point_step: 2000,
+    max_pointable_spend_per_booth: 100000,
     admin_void_pin: '882024',
     cold_bounty_multiplier: 1.25,
     hidden_bounty_bonus_idr: 25000,
@@ -150,6 +155,9 @@ const SEED_EVENTS: Event[] = [
       'Live doujin, illustration, cosplay & indie merch rally powered by Dual-IDR POS tracking.',
     status: 'active',
     min_stamp_spend_idr: 20000,
+    stamp_bonus_points: 100,
+    spend_point_step: 2000,
+    max_pointable_spend_per_booth: 100000,
     admin_void_pin: '123456',
     cold_bounty_multiplier: 1.25,
     hidden_bounty_bonus_idr: 25000,
@@ -506,12 +514,38 @@ const SEED_CHAT_MESSAGES: EventChatMessage[] = [
   },
 ];
 
+/** KitsuneInk shows its Top 3 and has already thanked a few fans. */
+const SUPPORTER_BOARD_BY_BRAND = new Map<string, SupporterBoardVisibility>([[BRAND_IDS.KITSUNE, 'top3']]);
+
+const SEED_SUPPORTER_PERKS: BoothSupporterPerk[] = [
+  {
+    id: makePrefixedUuid('80000000', 1),
+    tenant_id: BRAND_IDS.KITSUNE,
+    event_id: EVENT_IDS.ACTIVE_COMIFURO,
+    buyer_user_id: USER_IDS.BUYER_06,
+    perk_claimed: true,
+    perk_note: 'Signed cheki',
+    claimed_at: isoAtOffsetMinutes(150),
+  },
+  {
+    id: makePrefixedUuid('80000000', 2),
+    tenant_id: BRAND_IDS.KITSUNE,
+    event_id: null,
+    buyer_user_id: USER_IDS.BUYER_01,
+    perk_claimed: true,
+    perk_note: 'Shoutout + free sticker',
+    claimed_at: isoAtOffsetMinutes(150),
+  },
+];
+
 export const DEMO_SEED_DATA: DemoSeedDataset = buildDemoSeedDataset({
   events: SEED_EVENTS,
   participantBlueprints: PARTICIPANT_BLUEPRINTS,
   tenantBlueprints: TENANT_BLUEPRINTS,
   brandIdByOwner: BRAND_ID_BY_OWNER,
   qrisByBrand: QRIS_PAYLOAD_BY_BRAND,
+  supporterBoardByBrand: SUPPORTER_BOARD_BY_BRAND,
+  supporterPerks: SEED_SUPPORTER_PERKS,
   organizerBrand: ORGANIZER_BRAND,
   itemBlueprints: SEED_ITEM_BLUEPRINTS,
   txBlueprints: SEED_TX_BLUEPRINTS,

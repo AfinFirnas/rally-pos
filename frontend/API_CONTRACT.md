@@ -241,6 +241,19 @@ Each `Event` includes `meetup_locations`; each `TenantEvent` includes server-com
 ### `GET /api/events/:eventId/leaderboard`
 Fetch ranked public leaderboard standings for an event (privacy-safe: omits `actual_spent_idr`). Users with `anonymous_leaderboard = true` appear with `"username": "Anonymous"`; ranking is computed before masking.
 
+Ranked by `points` (then stamps, then name). `leaderboard_idr` is still returned but no longer decides the rank.
+
+**Points (Phase 17a, migration 014).** Computed from the completed sales on every read, never stored, so voids and edited rules apply at once. Per visitor and booth:
+
+1. `stamp_bonus_points` (default 100) once, on the first sale of at least `min_stamp_spend_idr` (`0` = any purchase).
+2. +1 per `spend_point_step` Rupiah (default 2000), counting at most `max_pointable_spend_per_booth` (default 100000, `null` = no cap) across all their sales at that booth.
+3. Each sale's points are multiplied by its `multiplier_applied` (1.25x streak, Gold Boost).
+4. A hidden bounty adds `floor(hidden_bounty_bonus_idr / spend_point_step)` outside the cap and multiplier.
+
+Example: Rp 15.000.000 at one booth = 150 points; three booths at Rp 40.000 each, the third with the streak = 390.
+
+`EventParticipant` payloads carry the same total as `leaderboard_points` (`null` when the endpoint does not compute it).
+
 **Response (`200 OK`):**
 ```json
 {
@@ -251,6 +264,7 @@ Fetch ranked public leaderboard standings for an event (privacy-safe: omits `act
       "event_id": "event-uuid",
       "user_id": "user-uuid",
       "username": "RizkyPatron",
+      "points": 515,
       "leaderboard_idr": 625000,
       "streak_expires_at": "2025-05-01T12:30:00.000Z",
       "stamps_count": 4,
@@ -404,6 +418,54 @@ Returns `409 Conflict` if `booth_number` is already used by another booth in the
 }
 ```
 
+### Top Supporters (Phase 17a)
+Visitors ranked by plain Rupiah spent at a booth: completed sales only, no multipliers, ties to the earliest first purchase. `scope` is `event` (this booth, default) or `all_time` (every booth of the same brand, at any event). Visitors with `anonymous_leaderboard = true` appear as `"Anonymous Supporter #<rank>"` without an avatar on both boards. Endpoints return `503` naming migration 014 until it is applied.
+
+#### `GET /api/booths/:tenantEventId/supporters?scope=event|all_time`
+Booth owner or organizer.
+
+```json
+{
+  "booth_id": "booth-uuid",
+  "event_id": "event-uuid",
+  "scope": "event",
+  "visibility": "top3",
+  "supporters": [
+    {
+      "rank": 1,
+      "user_id": "user-uuid",
+      "display_name": "SoraAoi",
+      "avatar_url": null,
+      "is_anonymous": false,
+      "total_spend_idr": 320000,
+      "transaction_count": 1,
+      "items_count": 3,
+      "last_visit_at": "2025-05-17T11:00:00.000Z",
+      "perk_claimed": false,
+      "perk_note": null
+    }
+  ]
+}
+```
+
+#### `PATCH /api/booths/:tenantEventId/supporters/settings`
+Booth owner or organizer. Body and response: `{ "supporter_board_visibility": "private" | "top3" | "top10" }`. Stored on the brand, so it applies to all its events. Default `private`.
+
+#### `PATCH /api/booths/:tenantEventId/supporters/:buyerUserId/perk?scope=event|all_time`
+Booth owner or organizer. Body: `{ "perk_claimed": true, "perk_note": "Signed cheki" }`; at least one field, omitted fields stay unchanged, `null` / `""` clears the note (max 140 characters). Each scope keeps its own perk. Returns `{ user_id, scope, perk_claimed, perk_note, claimed_at }`, or `404` when the visitor is not on that board.
+
+#### `GET /api/booths/:tenantEventId/supporters/public`
+Visitors checked in to the event (`403` otherwise). This event's top 3 / top 10, or an empty list when `private`. Never contains user ids, items or menu data.
+
+```json
+{
+  "visibility": "top3",
+  "supporters": [
+    { "rank": 1, "display_name": "SoraAoi", "avatar_url": null, "total_spend_idr": 320000, "is_current_user": false }
+  ]
+}
+```
+
 ### `GET /api/booths/:tenantEventId/analytics`
 Booth analytics (booth owner or organizer).
 
@@ -540,9 +602,11 @@ Rules:
   "tenant_event": { "...TenantEvent (updated sales & stamp count, recomputed total_buyers)" },
   "unlocked_stamp": { "...Stamp (tenant_event_id set) | null" },
   "hidden_bounty_triggered": false,
-  "hidden_bounty_bonus_idr": 0
+  "hidden_bounty_bonus_idr": 0,
+  "points_awarded": 34
 }
 ```
+`points_awarded` is what this sale added to the visitor's leaderboard points (`0` for an unclaimed walk-up).
 
 ### `POST /api/pos/reverse`
 Void a transaction (Organizer PIN required for booth owners). Only `transactions.status` changes; the receipt `items` are kept unchanged for the audit trail.
@@ -656,6 +720,8 @@ Create a new draft convention event.
 
 **Schedule & venue (migration 008), all optional:** `start_date` / `end_date` are ISO dates (`YYYY-MM-DD`); `end_date` is only for multi-day events, needs a `start_date` on or before it, and is stored as `null` when equal to it. `event_time` (max 60 chars) and `venue_location` (max 160 chars) are free text, whitespace-collapsed; blank means "not set". Violations return `422`. Every `Event` response carries the four fields (`null` when unset). Sending them before migration 008 is applied returns `503`.
 
+**Leaderboard scoring (migration 014), all optional:** `stamp_bonus_points` (0 to 1,000,000, default 100), `spend_point_step` (1 to 1,000,000,000, default 2000) and `max_pointable_spend_per_booth` (0 to 1,000,000,000, default 100000, `null` = no cap). See the leaderboard endpoint for how they are used.
+
 **Response (`201 Created` / `200 OK`):**
 ```json
 {
@@ -664,7 +730,7 @@ Create a new draft convention event.
 ```
 
 ### `PATCH /api/organizer/events/:eventId`
-Partially update an event's configuration. Organizer only. Supports `meetup_locations` and the schedule fields `start_date`, `end_date`, `event_time`, `venue_location` (written only when sent; `null` / `""` clears; the date range is checked against the stored values).
+Partially update an event's configuration. Organizer only. Supports `meetup_locations`, the scoring fields above (`"max_pointable_spend_per_booth": null` removes the cap; every sale so far is re-scored) and the schedule fields `start_date`, `end_date`, `event_time`, `venue_location` (written only when sent; `null` / `""` clears; the date range is checked against the stored values).
 
 **Request Body:**
 ```json

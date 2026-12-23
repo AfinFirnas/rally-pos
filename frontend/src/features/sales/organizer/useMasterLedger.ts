@@ -1,18 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../../context/AppContext';
 import { buildBoothMap } from '../../../lib/booths';
+import { downloadCsv, toCsv } from '../../../lib/csv';
 import type { AdminFeedback } from '../../events/pages/admin/adminFeedback';
 import { ledgerApi } from '../ledgerApi';
 import { LEDGER_DEFAULT_LIMIT, type LedgerEntry } from '../salesContracts';
 import { UNCLAIMED_LABEL, WALK_UP_LABEL } from '../walkUp';
-
-function csvEscape(value: string | number | boolean | null | undefined): string {
-  const str = value === null || value === undefined ? '' : String(value);
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
-}
 
 /**
  * Master Dual-IDR Ledger: server-paginated rows (GET /api/organizer/ledger,
@@ -201,41 +194,25 @@ export function useMasterLedger({ feedback }: { feedback: AdminFeedback }) {
       'items',
     ];
 
-    const csvLines = [
-      headers.join(','),
-      ...masterLedgerRows.map((row) =>
-        [
-          row.tx.id,
-          row.eventName,
-          row.tx.created_at,
-          row.boothNumber,
-          row.boothName,
-          row.buyerUsername,
-          row.buyerQr,
-          row.tx.actual_amount_idr,
-          row.tx.leaderboard_amount_idr,
-          row.tx.multiplier_applied,
-          row.tx.hit_hidden_bounty,
-          row.tx.hidden_bounty_bonus_idr,
-          row.tx.status,
-          row.tx.is_flagged,
-          row.tx.flag_reason ?? '',
-          row.itemsLabel,
-        ]
-          .map(csvEscape)
-          .join(',')
-      ),
-    ];
-
-    const blob = new Blob([csvLines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = `rallypos-master-ledger-${new Date().toISOString().slice(0, 10)}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
+    const rows = masterLedgerRows.map((row) => [
+      row.tx.id,
+      row.eventName,
+      row.tx.created_at,
+      row.boothNumber,
+      row.boothName,
+      row.buyerUsername,
+      row.buyerQr,
+      row.tx.actual_amount_idr,
+      row.tx.leaderboard_amount_idr,
+      row.tx.multiplier_applied,
+      row.tx.hit_hidden_bounty,
+      row.tx.hidden_bounty_bonus_idr,
+      row.tx.status,
+      row.tx.is_flagged,
+      row.tx.flag_reason,
+      row.itemsLabel,
+    ]);
+    downloadCsv(`rallypos-master-ledger-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(headers, rows));
     showToast(`Exported ${masterLedgerRows.length} Dual-IDR ledger row(s) to CSV.`);
   };
 

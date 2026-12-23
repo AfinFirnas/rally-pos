@@ -1,6 +1,7 @@
 import React from 'react';
 import { Gift, Shuffle } from 'lucide-react';
 import { formatIdr } from '../../../sales/ledgerEngine';
+import { formatPoints, scoringRules } from '../../../sales/scoring';
 import type { Event } from '../../../../types/types';
 import type { BountyTools } from './useBounties';
 
@@ -17,7 +18,12 @@ export const HiddenBountyPanel: React.FC<{ selectedEvent: Event; bounties: Bount
           </h2>
           <p className="mt-1 text-xs text-ink-muted">
             Secret booths trigger surprise prize alerts at POS checkout and award +
-            {formatIdr(selectedEvent.hidden_bounty_bonus_idr)} Leaderboard IDR.
+            {formatPoints(
+              Math.floor(
+                selectedEvent.hidden_bounty_bonus_idr / scoringRules(selectedEvent).spendPointStep
+              )
+            )}{' '}
+            on the leaderboard ({formatIdr(selectedEvent.hidden_bounty_bonus_idr)} bonus).
           </p>
         </div>
 

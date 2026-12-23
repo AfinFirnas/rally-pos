@@ -168,6 +168,17 @@ pg_dump -U postgres -d rallypos -Fc -f rallypos_before_009.dump
 psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\009_phase12_ticketing_verification.sql
 ```
 
+#### Balanced scoring & supporter boards (migration 014)
+
+Phase 17a ranks the event leaderboard by points instead of boosted Rupiah, so one expensive purchase cannot take Rank #1 on its own. `events` gets `stamp_bonus_points` (default `100`, once per booth), `spend_point_step` (default `2000`, Rupiah per +1 point) and `max_pointable_spend_per_booth` (default `100000`, `NULL` = no cap). It also adds `tenants.supporter_board_visibility` (`private` / `top3` / `top10`) and the `booth_supporter_perks` table. The migration is additive and idempotent. Points are computed from the sales whenever they are read, so existing sales and Dual-IDR totals stay as they are, and voids and rule changes apply at once. Before it runs, every event scores with the defaults and supporter boards stay private; changing those settings or opening the Supporters tab returns `503`. Back up first, then:
+
+```powershell
+pg_dump -U postgres -d rallypos -Fc -f rallypos_before_014.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\014_phase17a_scoring_and_supporters.sql
+```
+
+It prints `Migration 014 verified: ...`.
+
 > **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
 
 ### 5. Start the Development Server

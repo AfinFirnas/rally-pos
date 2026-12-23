@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections import defaultdict
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
@@ -27,6 +28,8 @@ from ...schemas import (
 )
 from ...sales.booths_repo import attach_total_buyers, attach_total_buyers_one, fetch_brand, fetch_user_booth
 from ...sales.line_items import attach_transaction_items
+from ...sales.sales_repo import participant_points, with_points
+from ...sales.scoring import score_participants, scoring_rules
 from ..repo import SELECTED_EVENT_NOT_FOUND, event_not_found, require_event
 from ..ticketing_config import attach_ticketing_badge, ticketing_badges
 from ..visibility import (
@@ -81,6 +84,17 @@ def _fetch_menu_items(cur: Cursor[Row], brand_ids: list[str] | None) -> list[Row
     return cur.fetchall()
 
 
+def _attach_points(participant_rows: list[Row], event_rows: list[Row], tx_rows: list[Row]) -> list[Row]:
+    """Each pass with its leaderboard points, scored by its own event's rules."""
+    tx_by_event: dict[str, list[Row]] = defaultdict(list)
+    for tx in tx_rows:
+        tx_by_event[str(tx["event_id"])].append(tx)
+    points: dict[str, int] = {}
+    for event in event_rows:
+        points.update(score_participants(tx_by_event[str(event["id"])], scoring_rules(event)))
+    return [{**p, "leaderboard_points": points.get(str(p["id"]), 0)} for p in participant_rows]
+
+
 @router.get("", response_model=EventsBootstrapResponse)
 def list_events_bootstrap(
     viewer: dict[str, Any] | None = Depends(get_optional_current_user),
@@ -121,6 +135,8 @@ def list_events_bootstrap(
         )
         stamp_rows = scoped("public.stamps", "unlocked_at ASC")
         tx_rows = scoped("public.transactions", "created_at DESC")
+        # From every sale, before the viewer filter below: points are public.
+        participant_rows = _attach_points(participant_rows, events_rows, tx_rows)
         ticket_rows = scoped("public.ticket_uids", "created_at DESC")
         meetup_rows = scoped("public.event_chat_messages", "is_pinned DESC, created_at DESC")
 
@@ -209,6 +225,9 @@ def get_event_detail(
                 (event_id, viewer["id"]),
             )
             my_participant = cur.fetchone()
+            if my_participant:
+                points = participant_points(cur, event=event, participant_id=my_participant["id"])
+                my_participant = with_points(my_participant, points)
             my_tenant_event = fetch_user_booth(cur, event_id=event_id, user_id=str(viewer["id"]))
             if my_tenant_event:
                 my_tenant_event = attach_total_buyers_one(cur, my_tenant_event)

@@ -5,7 +5,7 @@
 -- FRESH INSTALLS ONLY. This file describes the current schema for an empty
 -- database. Databases created from the pre-Phase-1 schema must be upgraded with
 -- sql/migrations/001_phase1_tenant_events_and_tx_items.sql and then
--- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 009, instead
+-- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 014, instead
 -- (re-running this file does NOT reshape existing tables).
 --
 -- Role model (Phase 2):
@@ -103,6 +103,11 @@ CREATE TABLE IF NOT EXISTS public.events (
         CHECK (min_stamp_spend_idr >= 0),
     admin_void_pin TEXT NOT NULL
         CHECK (char_length(admin_void_pin) >= 4),
+    -- Migration 014: leaderboard points, computed from sales when read.
+    stamp_bonus_points INTEGER NOT NULL DEFAULT 100,
+    spend_point_step INTEGER NOT NULL DEFAULT 2000,
+    -- Per visitor and booth; NULL = no cap.
+    max_pointable_spend_per_booth INTEGER DEFAULT 100000,
     cold_bounty_multiplier NUMERIC(4, 2) NOT NULL DEFAULT 1.50
         CHECK (cold_bounty_multiplier >= 1.00),
     hidden_bounty_bonus_idr BIGINT NOT NULL DEFAULT 25000
@@ -137,7 +142,12 @@ CREATE TABLE IF NOT EXISTS public.events (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT chk_events_date_range
-        CHECK (end_date IS NULL OR (start_date IS NOT NULL AND end_date >= start_date))
+        CHECK (end_date IS NULL OR (start_date IS NOT NULL AND end_date >= start_date)),
+    CONSTRAINT chk_events_scoring_rules CHECK (
+        stamp_bonus_points >= 0
+        AND spend_point_step > 0
+        AND (max_pointable_spend_per_booth IS NULL OR max_pointable_spend_per_booth >= 0)
+    )
 );
 
 ALTER TABLE public.events
@@ -262,6 +272,10 @@ CREATE TABLE IF NOT EXISTS public.tenants (
             social_handle IS NULL
             OR char_length(btrim(social_handle)) BETWEEN 1 AND 120
         ),
+    -- Migration 014: who sees the brand's Top Supporters at its booths.
+    supporter_board_visibility TEXT NOT NULL DEFAULT 'private'
+        CONSTRAINT chk_tenants_supporter_board_visibility
+        CHECK (supporter_board_visibility IN ('private', 'top3', 'top10')),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -455,6 +469,35 @@ CREATE TABLE IF NOT EXISTS public.transaction_items (
 
 CREATE INDEX IF NOT EXISTS idx_transaction_items_transaction
     ON public.transaction_items (transaction_id);
+
+-- ----------------------------------------------------------------------------
+-- 10b. BOOTH SUPPORTER PERKS (Thank-You Perks for Top Supporters, Migration 014)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.booth_supporter_perks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    tenant_id UUID NOT NULL REFERENCES public.tenants (id) ON DELETE CASCADE,
+    -- NULL = the brand's All-Time board. A brand has one booth per event, so
+    -- (tenant_id, event_id) names the booth.
+    event_id UUID REFERENCES public.events (id) ON DELETE CASCADE,
+    buyer_user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
+    perk_claimed BOOLEAN NOT NULL DEFAULT FALSE,
+    perk_note TEXT
+        CONSTRAINT chk_booth_supporter_perks_note
+        CHECK (perk_note IS NULL OR char_length(btrim(perk_note)) BETWEEN 1 AND 140),
+    claimed_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_booth_supporter_perks_claimed_at
+        CHECK (perk_claimed = (claimed_at IS NOT NULL)),
+    -- One row per board and supporter; NULL event_id counts as one board.
+    CONSTRAINT uq_booth_supporter_perks_scope_buyer
+        UNIQUE NULLS NOT DISTINCT (tenant_id, event_id, buyer_user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_booth_supporter_perks_event
+    ON public.booth_supporter_perks (event_id);
+CREATE INDEX IF NOT EXISTS idx_booth_supporter_perks_buyer
+    ON public.booth_supporter_perks (buyer_user_id);
 
 -- ----------------------------------------------------------------------------
 -- 11. EVENT CHAT MESSAGES (Announcements & Cosplay/Meetup Board)
@@ -681,6 +724,11 @@ CREATE TRIGGER trg_tenants_updated_at
 DROP TRIGGER IF EXISTS trg_tenant_events_updated_at ON public.tenant_events;
 CREATE TRIGGER trg_tenant_events_updated_at
     BEFORE UPDATE ON public.tenant_events
+    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_booth_supporter_perks_updated_at ON public.booth_supporter_perks;
+CREATE TRIGGER trg_booth_supporter_perks_updated_at
+    BEFORE UPDATE ON public.booth_supporter_perks
     FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 DROP TRIGGER IF EXISTS trg_event_ticketing_configs_updated_at ON public.event_ticketing_configs;

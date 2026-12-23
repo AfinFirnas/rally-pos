@@ -141,6 +141,8 @@ class PosCheckoutRequest(BaseModel):
 class PosCheckoutResponse(BaseModel):
     transaction: TransactionOut
     participant: EventParticipantOut | None = None
+    # Leaderboard points this sale is worth now (0 for an unclaimed walk-up).
+    points_awarded: int = 0
     tenant_event: TenantEventOut
     unlocked_stamp: StampOut | None = None
     hidden_bounty_triggered: bool
@@ -174,6 +176,7 @@ class ClaimOrderResponse(BaseModel):
 
     transaction: TransactionOut
     participant: EventParticipantOut
+    points_awarded: int = 0
     event_id: str
     event_name: str
     tenant_event_id: str

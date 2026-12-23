@@ -84,9 +84,11 @@ def _claim_response(
     already_had_stamp: bool,
     newly_claimed: bool,
 ) -> ClaimOrderResponse:
+    points = sales_repo.participant_points(cur, event=event, participant_id=participant["id"])
     return ClaimOrderResponse(
         transaction=TransactionOut.model_validate(attach_transaction_items_one(cur, tx)),
-        participant=EventParticipantOut.model_validate(participant),
+        participant=EventParticipantOut.model_validate(sales_repo.with_points(participant, points)),
+        points_awarded=points.get(str(tx["id"]), 0),
         event_id=str(event["id"]),
         event_name=str(event["name"]),
         tenant_event_id=str(booth_row["id"]),
@@ -352,6 +354,9 @@ def revoke_walk_up_claim(cur: Cursor[Row], *, order_id: str, current_user: Row) 
         (claim_token, claim_expiry(now), tx["id"]),
     )
     reissued = attach_transaction_items_one(cur, cur.fetchone())
+    if updated_participant is not None:
+        points = sales_repo.participant_points(cur, event=event, participant_id=updated_participant["id"])
+        updated_participant = sales_repo.with_points(updated_participant, points)
     cur.execute("SELECT * FROM public.tenant_events WHERE id = %s", (tx["tenant_event_id"],))
     booth = attach_total_buyers_one(cur, cur.fetchone())
 

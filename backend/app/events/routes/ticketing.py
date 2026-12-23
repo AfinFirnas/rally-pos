@@ -41,6 +41,7 @@ from ...services.ticketing import verification_service
 from ...services.ticketing.crypto import SecretDecryptError, SecretStoreUnavailable
 from ...services.ticketing.service import default_config_row, recent_logs, row_to_config
 from ...sales.booths_repo import fetch_user_booth
+from ...sales.sales_repo import participant_points, with_points
 from ..repo import event_not_found, require_event
 from ..ticket_verification import verify_participant_pass
 from ..ticketing_config import (
@@ -135,7 +136,8 @@ def lookup_participant_for_pos(
     """
     clean = code.strip()
     with conn.cursor() as cur:
-        event_uuid = str(_event_or_404(cur, event_id)["id"])
+        event = _event_or_404(cur, event_id)
+        event_uuid = str(event["id"])
         if not is_organizer(current_user) and not fetch_user_booth(
             cur, event_id=event_uuid, user_id=str(current_user["id"])
         ):
@@ -146,6 +148,7 @@ def lookup_participant_for_pos(
         participant = _find_participant(cur, event_id=event_uuid, code=clean)
         cur.execute("SELECT username FROM public.users WHERE id = %s", (participant["user_id"],))
         user_row = cur.fetchone()
+        points = participant_points(cur, event=event, participant_id=participant["id"])
 
     verification, outcome = verify_participant_pass(
         participant, event_id=event_uuid, trigger_source="pos_pass_scan", conn=conn
@@ -157,7 +160,7 @@ def lookup_participant_for_pos(
             participant = cur.fetchone() or participant
 
     return ParticipantLookupResponse(
-        participant=EventParticipantOut.model_validate(participant),
+        participant=EventParticipantOut.model_validate(with_points(participant, points)),
         username=str(user_row["username"]) if user_row else "Visitor",
         ticket_verification=verification,
     )

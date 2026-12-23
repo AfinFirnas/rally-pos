@@ -6,10 +6,12 @@ import {
   leaderboardHandle,
 } from '../../features/identity/accountSettings';
 import { computeLeaderboardStanding } from '../../features/sales/ledgerEngine';
+import { buildLeaderboardEntries, scoringRules } from '../../features/sales/scoring';
 import { apiClient } from '../../services/apiClient';
 import type { ClientDataset, Event, LeaderboardEntry } from '../../types/types';
 import { LeaderboardPodium, LeaderboardRankedList } from './LeaderboardPodium';
-import { buildLocalLeaderboardEntries, orderPodiumEntries } from './leaderboardUtils';
+import { HowPointsWork } from './HowPointsWork';
+import { orderPodiumEntries } from './leaderboardUtils';
 
 interface EventLeaderboardPanelProps {
   event: Event;
@@ -82,7 +84,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
     const entries =
       remoteEntries && remoteEntries.length > 0
         ? remoteEntries
-        : buildLocalLeaderboardEntries(dataset, event.id, userMap);
+        : buildLeaderboardEntries(dataset, event.id, (id) => userMap.get(id) ?? 'Visitor');
     return computeLeaderboardStanding(entries, currentParticipantId ?? undefined);
   }, [remoteEntries, dataset, event.id, currentParticipantId, userMap]);
 
@@ -145,7 +147,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
           : 'space-y-5'
       }
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-4 sm:p-5">
+      <div className="relative z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-line bg-surface p-4 sm:p-5">
         <div>
           <div className="flex items-center gap-2">
             <Trophy className="h-5 w-5 text-ink-muted" />
@@ -158,12 +160,14 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
             </h2>
           </div>
           <p className="mt-1 text-xs text-ink-muted">
-            Ranked by <strong className="font-semibold text-ink">Leaderboard Score (IDR)</strong>{' '}
-            including streak and Gold Boost bonuses.
+            Ranked by <strong className="font-semibold text-ink">points</strong>.
+            {scoringRules(event).maxPointableSpendPerBooth !== null &&
+              ' Exploring more booths beats one big purchase.'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <HowPointsWork event={event} />
           <button
             type="button"
             onClick={() => setPrivacyMask((prev) => !prev)}

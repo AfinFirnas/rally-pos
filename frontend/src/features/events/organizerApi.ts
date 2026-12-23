@@ -5,6 +5,11 @@
  */
 import { buildBoothMap, isOrganizerOwnedBooth, upsertById } from '../../lib/booths';
 import { formatIdr } from '../sales/ledgerEngine';
+import {
+  DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH,
+  DEFAULT_SPEND_POINT_STEP,
+  DEFAULT_STAMP_BONUS_POINTS,
+} from '../sales/scoring';
 import { getLocalSessionUserId } from '../../services/api/authStorage';
 import { ApiHttpError, requestWithFallback } from '../../services/api/http';
 import {
@@ -25,6 +30,7 @@ import {
   type EventStatusResponse,
 } from './eventContracts';
 import { normalizeEventSchedule, type EventSchedule } from './eventSchedule';
+import type { EventScoringInput } from './scoringDraft';
 import { defaultConfigView } from './ticketVerification';
 import type {
   DemoSeedDataset,
@@ -149,6 +155,27 @@ function parseSchedule(payload: CreateEventRequest): EventSchedule {
   }
 }
 
+/** PATCH the given event fields; the rest stays unchanged. */
+async function patchEvent(
+  eventId: string,
+  changes: Partial<Pick<Event, 'meetup_locations' | keyof EventScoringInput>>
+): Promise<{ event: Event }> {
+  const response = await requestWithFallback<{ event: Event }>(
+    `/api/organizer/events/${encodeURIComponent(eventId)}`,
+    { method: 'PATCH', body: JSON.stringify(changes) },
+    () =>
+      mutateLocalDataset((prev) => {
+        const { events, updated } = updateEvent(prev, eventId, (event) => ({
+          ...event,
+          ...changes,
+          updated_at: new Date().toISOString(),
+        }));
+        return { next: { ...prev, events }, result: { event: updated } };
+      })
+  );
+  return { event: normalizeEventMeetupLocations(response.event) };
+}
+
 // ---------------------------------------------------------------------------
 // API
 // ---------------------------------------------------------------------------
@@ -175,6 +202,12 @@ export const organizerApi = {
             description: payload.description,
             status: 'draft',
             min_stamp_spend_idr: payload.min_stamp_spend_idr,
+            stamp_bonus_points: payload.stamp_bonus_points ?? DEFAULT_STAMP_BONUS_POINTS,
+            spend_point_step: payload.spend_point_step ?? DEFAULT_SPEND_POINT_STEP,
+            max_pointable_spend_per_booth:
+              payload.max_pointable_spend_per_booth === undefined
+                ? DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH
+                : payload.max_pointable_spend_per_booth,
             admin_void_pin: payload.admin_void_pin,
             cold_bounty_multiplier: payload.cold_bounty_multiplier ?? DEFAULT_COLD_BOUNTY_MULTIPLIER,
             hidden_bounty_bonus_idr: payload.hidden_bounty_bonus_idr ?? DEFAULT_HIDDEN_BOUNTY_BONUS_IDR,
@@ -202,20 +235,12 @@ export const organizerApi = {
   },
 
   async updateEventMeetupLocations(eventId: string, meetupLocations: string[]): Promise<{ event: Event }> {
-    const response = await requestWithFallback<{ event: Event }>(
-      `/api/organizer/events/${encodeURIComponent(eventId)}`,
-      { method: 'PATCH', body: JSON.stringify({ meetup_locations: meetupLocations }) },
-      () =>
-        mutateLocalDataset((prev) => {
-          const { events, updated } = updateEvent(prev, eventId, (event) => ({
-            ...event,
-            meetup_locations: [...meetupLocations],
-            updated_at: new Date().toISOString(),
-          }));
-          return { next: { ...prev, events }, result: { event: updated } };
-        })
-    );
-    return { event: normalizeEventMeetupLocations(response.event) };
+    return patchEvent(eventId, { meetup_locations: meetupLocations });
+  },
+
+  /** Leaderboard scoring rules; every sale so far is re-scored with them. */
+  async updateEventScoring(eventId: string, scoring: EventScoringInput): Promise<{ event: Event }> {
+    return patchEvent(eventId, scoring);
   },
 
   /** Open (active) or close (archived) an event; the first opening posts a welcome. */

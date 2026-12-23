@@ -3,7 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { ArrowRight, QrCode } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { formatIdr } from '../features/sales/ledgerEngine';
+import { formatPoints, participantPoints } from '../features/sales/scoring';
 
 export const QrPassShortcutPage: React.FC = () => {
   const { code } = useParams<{ code: string }>();
@@ -20,7 +20,8 @@ export const QrPassShortcutPage: React.FC = () => {
     const stampsCount = dataset.stamps.filter(
       (s) => s.event_id === participant.event_id && s.participant_id === participant.id
     ).length;
-    return { participant, event, user, stampsCount };
+    const points = participantPoints(participant, event, dataset.transactions);
+    return { participant, event, user, stampsCount, points };
   }, [dataset, normalizedCode]);
 
   if (!match) {
@@ -51,8 +52,8 @@ export const QrPassShortcutPage: React.FC = () => {
           {match.user?.username ?? 'Visitor'}
         </h1>
         <p className="mt-1 text-xs text-ink-muted tabular-nums">
-          Leaderboard Score (IDR):{' '}
-          <strong className="text-warning-300">{formatIdr(match.participant.leaderboard_idr)}</strong>{' '}
+          Leaderboard:{' '}
+          <strong className="text-warning-300">{formatPoints(match.points)}</strong>{' '}
           &middot; {match.stampsCount} Stamps
         </p>
         <div className="mx-auto my-5 inline-block rounded-2xl bg-white p-4">

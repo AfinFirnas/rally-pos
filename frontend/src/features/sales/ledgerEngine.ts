@@ -594,8 +594,8 @@ export function evaluateVoidReversal(input: VoidReversalInput): VoidReversalResu
 }
 
 /**
- * Computes ranked Top N leaderboard entries and the exact leaderboard_idr gap
- * a specific buyer needs to overtake the spender directly ahead.
+ * Ranks leaderboard entries by points (scoring.ts), then stamps, then name, and
+ * tells how many points a specific visitor needs to pass the one directly ahead.
  */
 export function computeLeaderboardStanding(
   entries: ReadonlyArray<LeaderboardEntry>,
@@ -605,11 +605,11 @@ export function computeLeaderboardStanding(
   top10: LeaderboardEntry[];
   targetEntry: LeaderboardEntry | null;
   leaderAhead: LeaderboardEntry | null;
-  gapToOvertakeIdr: number;
+  gapToOvertakePoints: number;
 } {
   const sorted = [...entries].sort((a, b) => {
-    if (b.leaderboard_idr !== a.leaderboard_idr) {
-      return b.leaderboard_idr - a.leaderboard_idr;
+    if (b.points !== a.points) {
+      return b.points - a.points;
     }
     if (b.stamps_count !== a.stamps_count) {
       return b.stamps_count - a.stamps_count;
@@ -630,7 +630,7 @@ export function computeLeaderboardStanding(
       top10,
       targetEntry: null,
       leaderAhead: null,
-      gapToOvertakeIdr: 0,
+      gapToOvertakePoints: 0,
     };
   }
 
@@ -643,14 +643,14 @@ export function computeLeaderboardStanding(
       top10,
       targetEntry: null,
       leaderAhead: null,
-      gapToOvertakeIdr: 0,
+      gapToOvertakePoints: 0,
     };
   }
 
   const targetEntry = ranked[targetIndex];
   const leaderAhead = targetIndex > 0 ? ranked[targetIndex - 1] : null;
-  const gapToOvertakeIdr = leaderAhead
-    ? Math.max(0, leaderAhead.leaderboard_idr - targetEntry.leaderboard_idr + 1)
+  const gapToOvertakePoints = leaderAhead
+    ? leaderAhead.points - targetEntry.points + 1
     : 0;
 
   return {
@@ -658,7 +658,7 @@ export function computeLeaderboardStanding(
     top10,
     targetEntry,
     leaderAhead,
-    gapToOvertakeIdr,
+    gapToOvertakePoints,
   };
 }
 

@@ -7,6 +7,11 @@ from pydantic import Field, computed_field, field_validator, model_validator
 from ..identity.passwords import account_has_password
 from ..identity.roles import MERCHANT, ORGANIZER
 from ..meetup_timers import MeetupStatus, meetup_status
+from ..sales.scoring import (
+    DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH,
+    DEFAULT_SPEND_POINT_STEP,
+    DEFAULT_STAMP_BONUS_POINTS,
+)
 from ..services.ticketing.redaction import mask_ticket_code
 from .common import (
     ApiBaseModel,
@@ -22,6 +27,7 @@ from .common import (
     OptionalStrUUID,
     StampType,
     StrUUID,
+    SupporterBoardVisibility,
     TransactionStatus,
     UserTypeCode,
     UuidStrList,
@@ -113,6 +119,10 @@ class EventOut(ApiBaseModel):
     description: str
     status: EventStatus
     min_stamp_spend_idr: int
+    # Leaderboard points (migration 014). max_pointable_spend_per_booth: None = no cap.
+    stamp_bonus_points: int = DEFAULT_STAMP_BONUS_POINTS
+    spend_point_step: int = DEFAULT_SPEND_POINT_STEP
+    max_pointable_spend_per_booth: int | None = DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH
     admin_void_pin: str = ""
     cold_bounty_multiplier: CoercedFloat
     hidden_bounty_bonus_idr: int
@@ -149,6 +159,8 @@ class EventParticipantOut(ApiBaseModel):
     qr_code: str
     actual_spent_idr: int
     leaderboard_idr: int
+    # Event leaderboard points; None where a response does not compute them.
+    leaderboard_points: int | None = None
     streak_expires_at: OptionalIsoDatetime = None
     created_at: IsoDatetime
     updated_at: IsoDatetime
@@ -178,6 +190,7 @@ class TenantOut(ApiBaseModel):
     default_stamp_image_url: str | None = None
     qris_payload: str | None = None
     social_handle: str | None = None
+    supporter_board_visibility: SupporterBoardVisibility = "private"
     created_at: IsoDatetime
     updated_at: IsoDatetime
 

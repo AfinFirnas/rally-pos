@@ -101,6 +101,12 @@ export interface Event {
   description: string;
   status: EventStatus;
   min_stamp_spend_idr: number;
+  /** Migration 014, leaderboard points (features/sales/scoring.ts). Missing = defaults. */
+  stamp_bonus_points?: number;
+  /** Rupiah per +1 spend point. */
+  spend_point_step?: number;
+  /** Spend per visitor per booth that earns points; null = no cap. */
+  max_pointable_spend_per_booth?: number | null;
   admin_void_pin: string;
   cold_bounty_multiplier: number;
   hidden_bounty_bonus_idr: number;
@@ -145,6 +151,8 @@ export interface EventParticipant {
   qr_code: string;
   actual_spent_idr: number;
   leaderboard_idr: number;
+  /** Event leaderboard points from the server; missing / null = compute them (scoring.ts). */
+  leaderboard_points?: number | null;
   streak_expires_at: string | null;
   created_at: string;
   updated_at: string;
@@ -174,8 +182,23 @@ export interface Tenant {
   qris_payload?: string | null;
   /** Phase 11: optional Instagram / X handle or portfolio link (migration 007). */
   social_handle?: string | null;
+  /** Migration 014: who sees this brand's Top Supporters. Missing = private. */
+  supporter_board_visibility?: SupporterBoardVisibility;
   created_at: string;
   updated_at: string;
+}
+
+export type SupporterBoardVisibility = 'private' | 'top3' | 'top10';
+
+/** Demo Mode row of public.booth_supporter_perks. event_id null = the All-Time board. */
+export interface BoothSupporterPerk {
+  id: string;
+  tenant_id: string;
+  event_id: string | null;
+  buyer_user_id: string;
+  perk_claimed: boolean;
+  perk_note: string | null;
+  claimed_at: string | null;
 }
 
 /** A brand's booth participation in one event (public.tenant_events). */
@@ -327,6 +350,7 @@ export interface DemoSeedDataset {
   stamps: Stamp[];
   transactions: Transaction[];
   event_chat_messages: EventChatMessage[];
+  booth_supporter_perks: BoothSupporterPerk[];
 }
 
 /**
@@ -336,7 +360,7 @@ export interface DemoSeedDataset {
  */
 export type ClientDataset = Omit<
   DemoSeedDataset,
-  'users' | 'user_types' | 'user_role_assignments'
+  'users' | 'user_types' | 'user_role_assignments' | 'booth_supporter_perks'
 > & {
   users: User[];
 };
@@ -350,6 +374,8 @@ export interface LeaderboardEntry {
   event_id: string;
   user_id: string;
   username: string;
+  /** What the board ranks by (features/sales/scoring.ts). */
+  points: number;
   leaderboard_idr: number;
   streak_expires_at: string | null;
   stamps_count: number;

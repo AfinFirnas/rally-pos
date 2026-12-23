@@ -19,6 +19,10 @@ MIGRATION_007_MISSING = (
     "Tenant social handles are not available yet: "
     "apply sql/migrations/007_phase11_reusable_tenant.sql."
 )
+MIGRATION_014_MISSING = (
+    "Supporter boards are not available yet: "
+    "apply sql/migrations/014_phase17a_scoring_and_supporters.sql."
+)
 BRAND_NAME_UNIQUE_INDEX = "uq_tenants_owner_brand_ci"
 
 
@@ -62,6 +66,10 @@ def brand_column_missing(exc: pg_errors.UndefinedColumn) -> HTTPException:
     if "social_handle" in str(exc):
         return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_007_MISSING)
     return migration_006_missing()
+
+
+def migration_014_missing() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_014_MISSING)
 
 
 def item_column_missing(exc: pg_errors.UndefinedColumn) -> HTTPException:

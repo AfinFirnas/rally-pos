@@ -15,6 +15,7 @@ import { useApp } from '../../../context/AppContext';
 import { EventCheckInModal } from '../../events/components/EventCheckInModal';
 import { TransactionItemsList } from '../components/TransactionItemsList';
 import { formatIdr } from '../ledgerEngine';
+import { formatPoints } from '../scoring';
 import { stripCheckInPrefix, CHECK_IN_REQUIRED_PREFIX } from '../walkUp';
 import { upsertById } from '../../../lib/booths';
 import { soundFeedback } from '../../../lib/soundFeedback';
@@ -260,9 +261,9 @@ const ClaimSuccess: React.FC<{ res: ClaimOrderResponse }> = ({ res }) => {
           </span>
         </div>
         <div className="mt-1 flex items-baseline justify-between gap-3 text-xs">
-          <span className="text-ink-muted">Leaderboard IDR</span>
+          <span className="text-ink-muted">Leaderboard points</span>
           <span className="font-semibold tabular-nums text-ink">
-            +{formatIdr(tx.leaderboard_amount_idr)}
+            +{formatPoints(res.points_awarded ?? 0)}
             {tx.multiplier_applied > 1 ? ` @ ${tx.multiplier_applied}x` : ''}
           </span>
         </div>
@@ -290,7 +291,7 @@ const ClaimSuccess: React.FC<{ res: ClaimOrderResponse }> = ({ res }) => {
 
       {res.hidden_bounty_triggered && (
         <p className="rounded-xl border border-gold/50 bg-gold/15 px-3 py-2 text-sm font-semibold text-gold-ink">
-          Hidden bounty hit! +{formatIdr(res.hidden_bounty_bonus_idr)} Leaderboard IDR
+          Hidden bounty hit! Bonus points added.
         </p>
       )}
 

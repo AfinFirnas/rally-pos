@@ -8,6 +8,8 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator, model_vali
 from .common import (
     DEFAULT_MEETUP_LOCATIONS,
     EVENT_TIME_MAX_LENGTH,
+    MAX_SCORING_IDR,
+    MAX_STAMP_BONUS_POINTS,
     TicketRoleType,
     UserTypeCode,
     VENUE_LOCATION_MAX_LENGTH,
@@ -27,6 +29,11 @@ from .domain import (
     TicketUidOut,
     TransactionOut,
     UserOut,
+)
+from ..sales.scoring import (
+    DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH,
+    DEFAULT_SPEND_POINT_STEP,
+    DEFAULT_STAMP_BONUS_POINTS,
 )
 from .ticketing import TicketVerificationOut, TicketingConfigIn
 
@@ -167,6 +174,12 @@ class CreateEventRequest(EventScheduleFields):
     name: str = Field(min_length=2, max_length=120)
     description: str = ""
     min_stamp_spend_idr: int = Field(ge=0)
+    stamp_bonus_points: int = Field(default=DEFAULT_STAMP_BONUS_POINTS, ge=0, le=MAX_STAMP_BONUS_POINTS)
+    spend_point_step: int = Field(default=DEFAULT_SPEND_POINT_STEP, gt=0, le=MAX_SCORING_IDR)
+    # null = no cap.
+    max_pointable_spend_per_booth: int | None = Field(
+        default=DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH, ge=0, le=MAX_SCORING_IDR
+    )
     admin_void_pin: str = Field(min_length=4, max_length=32)
     cold_bounty_multiplier: float = Field(default=1.5, ge=1.0)
     hidden_bounty_bonus_idr: int = Field(default=25000, ge=0)
@@ -188,9 +201,16 @@ class CreateEventRequest(EventScheduleFields):
 
 
 class UpdateEventRequest(EventScheduleFields):
-    """Partial update: omitted fields leave stored values unchanged."""
+    """Partial update: omitted fields leave stored values unchanged.
+
+    `max_pointable_spend_per_booth: null` removes the cap; null for the other
+    two scoring fields means unchanged.
+    """
 
     meetup_locations: list[str] | None = None
+    stamp_bonus_points: int | None = Field(default=None, ge=0, le=MAX_STAMP_BONUS_POINTS)
+    spend_point_step: int | None = Field(default=None, gt=0, le=MAX_SCORING_IDR)
+    max_pointable_spend_per_booth: int | None = Field(default=None, ge=0, le=MAX_SCORING_IDR)
 
     @field_validator("meetup_locations")
     @classmethod

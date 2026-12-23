@@ -4,6 +4,7 @@
  * backend/app/events), so Demo Mode and the live API read the same.
  */
 import type { EventScheduleInput } from './eventSchedule';
+import type { EventScoringInput } from './scoringDraft';
 import type { TicketingConfigInput, TicketVerification } from './ticketVerification';
 import type {
   Event,
@@ -92,7 +93,7 @@ export type CreateEventRequest = {
   meetup_locations?: string[];
   /** Phase 15: optional 3rd-party ticketing API, saved with the event. */
   ticketing_verification?: TicketingConfigInput | null;
-} & EventScheduleInput;
+} & EventScheduleInput & Partial<EventScoringInput>;
 
 export type CreateEventTicketsRequest =
   | { mode: 'generate'; role_type: TicketRoleType; count: number }

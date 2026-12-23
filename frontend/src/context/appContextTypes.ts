@@ -1,3 +1,4 @@
+import type { EventScoringInput } from '../features/events/scoringDraft';
 import type { TicketingConfigInput } from '../features/events/ticketVerification';
 import type { DemoPresetRole, UpdateProfileRequest } from '../features/identity/identityApi';
 import type { DemoKyuuconAccount } from '../features/identity/kyuuconSso';
@@ -40,6 +41,8 @@ export interface CreateEventPayload {
   event_time?: string;
   venue_location?: string;
   ticketing_verification?: TicketingConfigInput | null;
+  /** Leaderboard scoring; omitted = the defaults. */
+  scoring?: EventScoringInput;
 }
 
 export interface CreateTenantProfilePayload {
@@ -108,6 +111,7 @@ export interface AppContextValue {
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   createEvent: (payload: CreateEventPayload) => Promise<Event>;
   updateEventMeetupLocations: (eventId: string, locations: string[]) => Promise<Event>;
+  updateEventScoring: (eventId: string, scoring: EventScoringInput) => Promise<Event>;
   createTenantProfile: (payload: CreateTenantProfilePayload) => Promise<{ user: User; tenant: Tenant }>;
   joinEventAsBooth: (
     payload: JoinEventAsBoothPayload

@@ -11,6 +11,7 @@ import { DEFAULT_MEETUP_LOCATIONS } from '../../../../types/types';
 import type { ClientDataset, Event } from '../../../../types/types';
 import { parseIdrInput } from '../../../sales/ledgerEngine';
 import { organizerApi } from '../../organizerApi';
+import { parseScoringDraft, scoringDraftFor, type EventScoringInput, type ScoringDraft } from '../../scoringDraft';
 import type { TicketingConfigInput } from '../../ticketVerification';
 import type { AdminFeedback } from './adminFeedback';
 
@@ -26,7 +27,7 @@ export function useLifecycleTools({
   feedback: AdminFeedback;
   onEventCreated: (eventId: string) => void;
 }) {
-  const { currentUser, updateDataset, createEvent: createEventAction, updateEventMeetupLocations } = useApp();
+  const { currentUser, updateDataset, createEvent: createEventAction, updateEventMeetupLocations, updateEventScoring } = useApp();
   const setErrorMsg = feedback.error;
   const showToast = feedback.toast;
   const updateLiveDataset = (updater: (prev: ClientDataset) => ClientDataset) => {
@@ -36,6 +37,7 @@ export function useLifecycleTools({
   const [newEventName, setNewEventName] = useState('');
   const [newEventDesc, setNewEventDesc] = useState('');
   const [newEventMinSpend, setNewEventMinSpend] = useState('20000');
+  const [newEventScoring, setNewEventScoring] = useState<ScoringDraft>(() => scoringDraftFor());
   const [newEventPin, setNewEventPin] = useState('123456');
   const [newEventStartDate, setNewEventStartDate] = useState('');
   const [newEventEndDate, setNewEventEndDate] = useState('');
@@ -55,6 +57,9 @@ export function useLifecycleTools({
   const [creatingEvent, setCreatingEvent] = useState(false);
   // Existing-event meetup locations are edited inside that event's card only.
   const [editingMeetupEventId, setEditingMeetupEventId] = useState<string | null>(null);
+  // Leaderboard scoring of an existing event, edited inside its card.
+  const [scoringEdit, setScoringEdit] = useState<{ eventId: string; draft: ScoringDraft } | null>(null);
+  const [savingScoring, setSavingScoring] = useState(false);
   const [revealedPinEventIds, setRevealedPinEventIds] = useState<Set<string>>(() => new Set());
   // Event that was just created/started: its card offers "Generate ticket codes".
   const [ticketCtaEventId, setTicketCtaEventId] = useState<string | null>(null);
@@ -100,6 +105,13 @@ export function useLifecycleTools({
       setErrorMsg('End date cannot be before the start date.');
       return;
     }
+    let scoring: EventScoringInput;
+    try {
+      scoring = parseScoringDraft(newEventScoring);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Check the scoring fields.');
+      return;
+    }
     let ticketingInput: TicketingConfigInput | null;
     try {
       ticketingInput = buildCreateEventTicketingInput(newEventTicketing);
@@ -116,6 +128,7 @@ export function useLifecycleTools({
         description:
           newEventDesc.trim() || 'Live Dual-IDR POS & Stamp Rally event.',
         min_stamp_spend_idr: minSpend,
+        scoring,
         admin_void_pin: cleanPin,
         meetup_locations: newMeetupLocations,
         start_date: newEventStartDate || undefined,
@@ -132,6 +145,7 @@ export function useLifecycleTools({
       setNewEventEndDate('');
       setNewEventTime('');
       setNewEventVenue('');
+      setNewEventScoring(scoringDraftFor());
       setNewMeetupLocations([...DEFAULT_MEETUP_LOCATIONS]);
       setNewMeetupLocationInput('');
       setNewEventTicketing(EMPTY_CREATE_EVENT_TICKETING);
@@ -191,6 +205,30 @@ export function useLifecycleTools({
     }
   };
 
+  const toggleScoringEditor = (ev: Event) => {
+    setScoringEdit((prev) =>
+      prev?.eventId === ev.id ? null : { eventId: ev.id, draft: scoringDraftFor(ev) }
+    );
+  };
+
+  const handleSaveScoring = async () => {
+    if (!scoringEdit) return;
+    setSavingScoring(true);
+    setErrorMsg(null);
+    try {
+      const updatedEvent = await updateEventScoring(
+        scoringEdit.eventId,
+        parseScoringDraft(scoringEdit.draft)
+      );
+      setScoringEdit(null);
+      showToast(`Scoring saved for ${updatedEvent.name}. The leaderboard was recalculated.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save scoring.');
+    } finally {
+      setSavingScoring(false);
+    }
+  };
+
   const handleSetEventStatus = async (ev: Event, nextStatus: 'active' | 'archived') => {
     try {
       const { event: updatedEvent, welcome_announcement } =
@@ -225,6 +263,8 @@ export function useLifecycleTools({
   return {
     newEventName, setNewEventName, newEventDesc, setNewEventDesc,
     newEventMinSpend, setNewEventMinSpend, newEventPin, setNewEventPin,
+    newEventScoring, setNewEventScoring, scoringEdit, setScoringEdit, savingScoring,
+    toggleScoringEditor, handleSaveScoring,
     newEventStartDate, setNewEventStartDate, newEventEndDate, setNewEventEndDate,
     newEventTime, setNewEventTime, newEventVenue, setNewEventVenue,
     newEventTicketing, setNewEventTicketing,

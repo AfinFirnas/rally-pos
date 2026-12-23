@@ -1,5 +1,6 @@
 import React, { useEffect } from 'react';
 import { AtSign, Award, CheckCircle2, Store, X, Zap } from 'lucide-react';
+import { BoothTopSupporters } from '../../features/sales/components/SupporterPodiumCard';
 import { formatIdr } from '../../features/sales/ledgerEngine';
 import { resolveBoothStampImage } from '../../lib/stampBadge';
 import type { Event, EventBooth } from '../../types/types';
@@ -14,8 +15,9 @@ interface BoothDetailsModalProps {
 }
 
 /**
- * Phase 13: Displays booth identity, stamp status, and active boost only.
- * Merchandise lists, prices, and stock stay hidden so visitors explore in person.
+ * Phase 13: Displays booth identity, stamp status, and active boost only, plus
+ * the Top Supporters card when the seller made it public. Merchandise lists,
+ * prices, and stock stay hidden so visitors explore in person.
  */
 export const BoothDetailsModal: React.FC<BoothDetailsModalProps> = ({
   event,
@@ -43,14 +45,14 @@ export const BoothDetailsModal: React.FC<BoothDetailsModalProps> = ({
 
   return (
     <div
-      className="motion-fade fixed inset-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="motion-fade fixed inset-0 !mt-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={`Booth ${booth.booth_number} details`}
     >
       <div
-        className="motion-panel w-full max-w-md rounded-t-3xl border border-line bg-overlay p-6 shadow-2xl sm:rounded-2xl"
+        className="motion-panel max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-3xl border border-line bg-overlay p-6 shadow-2xl sm:rounded-2xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-3">
@@ -124,6 +126,8 @@ export const BoothDetailsModal: React.FC<BoothDetailsModalProps> = ({
             </div>
           )}
         </dl>
+
+        <BoothTopSupporters boothId={booth.id} />
 
         <p className="mt-3 flex items-center gap-1.5 text-[11px] text-ink-muted">
           <Store className="h-3.5 w-3.5 shrink-0" />

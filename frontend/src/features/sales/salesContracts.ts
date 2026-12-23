@@ -86,6 +86,8 @@ export interface PosCheckoutResponse {
   transaction: Transaction;
   /** null for a walk-up sale. */
   participant: EventParticipant | null;
+  /** Leaderboard points this sale is worth (0 for an unclaimed walk-up). */
+  points_awarded?: number;
   tenant_event: TenantEvent;
   unlocked_stamp: Stamp | null;
   hidden_bounty_triggered: boolean;
@@ -100,6 +102,7 @@ export interface PosCheckoutResponse {
 export interface ClaimOrderResponse {
   transaction: Transaction;
   participant: EventParticipant;
+  points_awarded?: number;
   event_id: string;
   event_name: string;
   tenant_event_id: string;

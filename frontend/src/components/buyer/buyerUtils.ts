@@ -1,11 +1,7 @@
 import { useEffect, useState } from 'react';
 import { computeLeaderboardStanding } from '../../features/sales/ledgerEngine';
-import type {
-  ClientDataset,
-  EventBooth,
-  EventParticipant,
-  LeaderboardEntry,
-} from '../../types/types';
+import { buildLeaderboardEntries } from '../../features/sales/scoring';
+import type { ClientDataset, EventBooth, EventParticipant } from '../../types/types';
 
 export type AlbumFilter = 'all' | 'unlocked' | 'remaining' | 'bounty';
 export type EventTransaction = ClientDataset['transactions'][number];
@@ -64,28 +60,7 @@ export function computeEventStanding(
   userNameMap: ReadonlyMap<string, string>,
   participantId: string | undefined
 ): LeaderboardStanding {
-  const stampCountByParticipant = new Map<string, number>();
-  for (const stamp of dataset.stamps) {
-    if (stamp.event_id !== eventId) continue;
-    stampCountByParticipant.set(
-      stamp.participant_id,
-      (stampCountByParticipant.get(stamp.participant_id) ?? 0) + 1
-    );
-  }
-
-  const entries: LeaderboardEntry[] = dataset.event_participants
-    .filter((p) => p.event_id === eventId)
-    .map((p) => ({
-      participant_id: p.id,
-      event_id: p.event_id,
-      user_id: p.user_id,
-      username: userNameMap.get(p.user_id) ?? 'Visitor',
-      leaderboard_idr: p.leaderboard_idr,
-      streak_expires_at: p.streak_expires_at,
-      stamps_count: stampCountByParticipant.get(p.id) ?? 0,
-      rank_position: 0,
-    }));
-
+  const entries = buildLeaderboardEntries(dataset, eventId, (id) => userNameMap.get(id) ?? 'Visitor');
   return computeLeaderboardStanding(entries, participantId);
 }
 

@@ -272,6 +272,7 @@ export function migrateLegacyDemoDataset(
     tenant_items: tenantItems,
     stamps,
     transactions,
+    booth_supporter_perks: ds.booth_supporter_perks ?? [],
     event_chat_messages: ds.event_chat_messages ?? [],
   };
 }

@@ -1,5 +1,6 @@
 import type React from 'react';
 import { Crown, Flame, Trophy, Zap } from 'lucide-react';
+import { participantPoints } from '../../features/sales/scoring';
 import { buildEventBooths } from '../../lib/booths';
 import type { ClientDataset, EventBooth } from '../../types/types';
 
@@ -19,6 +20,8 @@ export interface BadgeDefinition {
 export interface EventAlbumEntry {
   event: ProfileEvent;
   participant: ProfileParticipant | null;
+  /** Leaderboard points at this event. */
+  points: number;
   myBooth: EventBooth | null;
   stamps: ProfileStamp[];
   eventBooths: EventBooth[];
@@ -198,13 +201,17 @@ export function computeGlobalProfileStats(
       if (a.status === b.status) return 0;
       return a.status === 'active' ? -1 : 1;
     })
-    .map((ev) => ({
-      event: ev,
-      participant: participantByEvent.get(ev.id) ?? null,
-      myBooth: boothByEvent.get(ev.id) ?? null,
-      stamps: stampsByEvent.get(ev.id) ?? [],
-      eventBooths: buildEventBooths(dataset, ev.id),
-    }));
+    .map((ev) => {
+      const participant = participantByEvent.get(ev.id) ?? null;
+      return {
+        event: ev,
+        participant,
+        points: participant ? participantPoints(participant, ev, dataset.transactions) : 0,
+        myBooth: boothByEvent.get(ev.id) ?? null,
+        stamps: stampsByEvent.get(ev.id) ?? [],
+        eventBooths: buildEventBooths(dataset, ev.id),
+      };
+    });
 
   return {
     lifetimeActualSpentIdr,

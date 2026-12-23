@@ -1,6 +1,6 @@
 import React from 'react';
 import { Award, Crown, Flame, Sparkles } from 'lucide-react';
-import { formatIdr } from '../../features/sales/ledgerEngine';
+import { formatPoints } from '../../features/sales/scoring';
 import type { LeaderboardEntry } from '../../types/types';
 import { UserAvatar } from '../UserAvatar';
 import { formatMaskedDisplayName, getPodiumStyles } from './leaderboardUtils';
@@ -82,7 +82,7 @@ export const LeaderboardPodium: React.FC<LeaderboardPodiumProps> = ({
                   tvMode ? 'text-lg sm:text-2xl' : 'text-sm sm:text-lg'
                 }`}
               >
-                {formatIdr(entry.leaderboard_idr)}
+                {formatPoints(entry.points)}
               </p>
               <div className="flex items-center justify-center gap-1 text-[10px] text-ink-muted tabular-nums sm:text-xs">
                 <Award className="h-3 w-3 shrink-0 text-ink-dim" />
@@ -195,7 +195,7 @@ export const LeaderboardRankedList: React.FC<LeaderboardRankedListProps> = ({
                   tvMode ? 'text-xl' : 'text-sm sm:text-base'
                 }`}
               >
-                {formatIdr(entry.leaderboard_idr)}
+                {formatPoints(entry.points)}
               </span>
             </div>
           );
@@ -212,7 +212,7 @@ export const LeaderboardRankedList: React.FC<LeaderboardRankedListProps> = ({
             {targetEntry.stamps_count}/{totalBoothSlots} stamps
           </span>
         </div>
-        <span className="font-semibold text-ink">{formatIdr(targetEntry.leaderboard_idr)}</span>
+        <span className="font-semibold text-ink">{formatPoints(targetEntry.points)}</span>
       </div>
     )}
   </div>

@@ -18,6 +18,7 @@ import {
 import { ProfileAvatarHero } from '../../features/identity/components/ProfileAvatarEditor';
 import { isMerchant, isOrganizer } from '../../features/identity/roles';
 import { formatIdr } from '../../features/sales/ledgerEngine';
+import { formatPoints } from '../../features/sales/scoring';
 import { resolveStampImage } from '../../lib/stampBadge';
 import {
   BUYER_TROPHY_BADGES,
@@ -276,7 +277,7 @@ export const EventAlbumsSection: React.FC<{ albums: readonly EventAlbumEntry[] }
 );
 
 const EventAlbumCard: React.FC<{ album: EventAlbumEntry }> = ({ album }) => {
-  const { event, participant, myBooth, stamps, eventBooths } = album;
+  const { event, participant, points, myBooth, stamps, eventBooths } = album;
   const totalAlbumSlots = eventBooths.length + 1;
   const checkInUnlocked = stamps.some((s) => s.stamp_type === 'checkin');
   const stampedBoothIds = new Set(
@@ -313,8 +314,8 @@ const EventAlbumCard: React.FC<{ album: EventAlbumEntry }> = ({ album }) => {
             <p className="font-semibold text-ink">{formatIdr(participant.actual_spent_idr)}</p>
           </div>
           <div>
-            <span className="text-ink-dim">Leaderboard Score</span>
-            <p className="font-semibold text-ink">{formatIdr(participant.leaderboard_idr)}</p>
+            <span className="text-ink-dim">Leaderboard</span>
+            <p className="font-semibold text-ink">{formatPoints(points)}</p>
           </div>
           <div>
             <span className="text-ink-dim">Stamps</span>

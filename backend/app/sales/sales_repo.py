@@ -12,6 +12,8 @@ from typing import Any
 
 from psycopg import Cursor
 
+from .scoring import score_transactions, scoring_rules
+
 Row = dict[str, Any]
 
 
@@ -82,6 +84,17 @@ def participant_transactions(
             (event_id, participant_id, limit),
         )
     return cur.fetchall()
+
+
+def participant_points(cur: Cursor[Row], *, event: Row, participant_id: Any) -> dict[str, int]:
+    """A visitor's leaderboard points per transaction id, after the caller's own writes."""
+    rows = participant_transactions(cur, event_id=event["id"], participant_id=participant_id)
+    return score_transactions(rows, scoring_rules(event))
+
+
+def with_points(participant: Row, points: dict[str, int]) -> Row:
+    """The visitor pass with its leaderboard total (EventParticipantOut.leaderboard_points)."""
+    return {**participant, "leaderboard_points": sum(points.values())}
 
 
 def recent_booth_transactions(cur: Cursor[Row], *, event_id: Any, booth_id: Any, limit: int = 50) -> list[Row]:

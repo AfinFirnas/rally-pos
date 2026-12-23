@@ -12,6 +12,11 @@ from psycopg import Connection, Cursor, errors as pg_errors
 from ...database import get_db
 from ...identity.dependencies import require_organizer
 from ...sales.rules import format_idr
+from ...sales.scoring import (
+    DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH,
+    DEFAULT_SPEND_POINT_STEP,
+    DEFAULT_STAMP_BONUS_POINTS,
+)
 from ..codes import generate_ticket_code
 from ...schemas import (
     CreateEventRequest,
@@ -34,17 +39,32 @@ router = APIRouter(prefix="/api/organizer", tags=["organizer"])
 Row = dict[str, Any]
 
 SCHEDULE_COLUMNS = ("start_date", "end_date", "event_time", "venue_location")
+# Migration 014. Same values as the column defaults.
+SCORING_DEFAULTS: Row = {
+    "stamp_bonus_points": DEFAULT_STAMP_BONUS_POINTS,
+    "spend_point_step": DEFAULT_SPEND_POINT_STEP,
+    "max_pointable_spend_per_booth": DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH,
+}
 DEFAULT_VENUE_ZONES = ["Main Stage", "Photo Zone A", "Photo Zone B", "Cosplay Lounge"]
 MIGRATION_008_MISSING = (
     "Event date, time and location are not available yet: "
     "apply sql/migrations/008_event_schedule_location.sql."
 )
+MIGRATION_014_MISSING = (
+    "Leaderboard scoring settings are not available yet: "
+    "apply sql/migrations/014_phase17a_scoring_and_supporters.sql."
+)
 MAX_GENERATED_TICKETS = 50
 DEFAULT_GENERATED_TICKETS = 10
 
 
-def _migration_008_missing() -> HTTPException:
-    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_008_MISSING)
+def _event_column_missing(exc: pg_errors.UndefinedColumn) -> HTTPException:
+    """503 naming the migration that adds the missing events column (014 or 008)."""
+    scoring = any(col in str(exc) for col in SCORING_DEFAULTS)
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=MIGRATION_014_MISSING if scoring else MIGRATION_008_MISSING,
+    )
 
 
 # ----------------------------------------------------------------------------
@@ -74,6 +94,11 @@ def _new_event_row(payload: CreateEventRequest, *, event_id: str, created_by: An
     for col in SCHEDULE_COLUMNS:
         value = getattr(payload, col)
         if value is not None:
+            row[col] = value
+    # Same for scoring (migration 014): the column defaults cover the rest.
+    for col, default in SCORING_DEFAULTS.items():
+        value = getattr(payload, col)
+        if value != default:
             row[col] = value
     return row
 
@@ -112,7 +137,7 @@ def create_event(
                     saved = insert_new_event_config(cur, new_event_id, ticketing_columns)
                     event = with_ticketing_badge(event, saved["provider_type"], bool(saved["enabled"]))
     except pg_errors.UndefinedColumn as exc:
-        raise _migration_008_missing() from exc
+        raise _event_column_missing(exc) from exc
 
     return EventEnvelope(event=EventOut.model_validate(event))
 
@@ -124,6 +149,11 @@ def _event_changes(payload: UpdateEventRequest) -> Row:
     for col in SCHEDULE_COLUMNS:
         if col in payload.model_fields_set:
             changes[col] = getattr(payload, col)
+    for col in ("stamp_bonus_points", "spend_point_step"):
+        if getattr(payload, col) is not None:
+            changes[col] = getattr(payload, col)
+    if "max_pointable_spend_per_booth" in payload.model_fields_set:
+        changes["max_pointable_spend_per_booth"] = payload.max_pointable_spend_per_booth
     return changes
 
 
@@ -173,7 +203,7 @@ def update_event(
                 _check_schedule(changes, existing)
                 updated_event = _update_event_row(cur, event_id, changes, now)
     except pg_errors.UndefinedColumn as exc:
-        raise _migration_008_missing() from exc
+        raise _event_column_missing(exc) from exc
 
     return EventEnvelope(event=EventOut.model_validate(updated_event))
 
