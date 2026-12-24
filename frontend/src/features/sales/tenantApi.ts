@@ -9,6 +9,7 @@ import { ApiHttpError, requestWithFallback } from '../../services/api/http';
 import { cleanImageUrl } from '../../services/api/imageInput';
 import { createUuid, hydrateUser, mutateLocalDataset } from '../../services/api/localStore';
 import { boothNumberTakenMessage } from '../events/eventContracts';
+import { demoItemType } from '../digital/demoPacks';
 import { BUYER, grantRole, MERCHANT, toUserRecord } from '../identity/roles';
 import { assertValidStock } from './demoSales';
 import {
@@ -20,6 +21,7 @@ import {
 } from './salesContracts';
 import type {
   DemoSeedDataset,
+  ItemType,
   Tenant,
   TenantEvent,
   TenantItem,
@@ -223,6 +225,9 @@ export const tenantApi = {
       image_url?: string | null;
       /** Phase 13: null / omitted = unlimited, 0 = Sold Out. */
       stock_qty?: number | null;
+      /** Phase 17b: digital and bundle items need the photo pack they unlock. */
+      item_type?: ItemType;
+      digital_album_id?: string | null;
     }
   ): Promise<{ item: TenantItem }> {
     assertValidStock(payload.stock_qty);
@@ -251,6 +256,7 @@ export const tenantApi = {
             is_active: payload.is_active ?? true,
             image_url: imageUrl,
             stock_qty: payload.stock_qty ?? null,
+            ...demoItemType(prev, tenantId, payload),
             created_at: new Date().toISOString(),
           };
           return {
@@ -274,6 +280,9 @@ export const tenantApi = {
       image_url?: string | null;
       /** Phase 13: a count sets / restocks, null = unlimited, omitted = unchanged. */
       stock_qty?: number | null;
+      /** Phase 17b: 'physical' detaches the photo pack. */
+      item_type?: ItemType;
+      digital_album_id?: string | null;
     }
   ): Promise<{ item: TenantItem }> {
     assertValidStock(payload.stock_qty);
@@ -295,6 +304,7 @@ export const tenantApi = {
             updated = {
               ...i,
               ...body,
+              ...demoItemType(prev, tenantId, payload, i),
             };
             return updated;
           });

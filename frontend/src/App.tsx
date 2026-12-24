@@ -11,6 +11,8 @@ import { AppProvider } from './context/AppContext';
 import { AdminCommandPage } from './features/events/pages/AdminCommandPage';
 import { EventHubPage } from './features/events/pages/EventHubPage';
 import { EventsDirectoryPage } from './features/events/pages/EventsDirectoryPage';
+import { MyCollectionPage } from './features/digital/pages/MyCollectionPage';
+import { PhotoPackPage } from './features/digital/pages/PhotoPackPage';
 import { AuthPage } from './features/identity/pages/AuthPage';
 import { KyuuconCompletePage } from './features/identity/pages/KyuuconCompletePage';
 import { LANDING_PATH } from './features/landing/landingRoutes';
@@ -35,6 +37,22 @@ export const App: React.FC = () => (
             element={
               <RequireAuth>
                 <GlobalProfilePage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/collection"
+            element={
+              <RequireAuth>
+                <MyCollectionPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/collection/packs/:albumId"
+            element={
+              <RequireAuth>
+                <PhotoPackPage />
               </RequireAuth>
             }
           />

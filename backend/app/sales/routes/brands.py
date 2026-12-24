@@ -11,12 +11,14 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from psycopg import Connection, errors as pg_errors
+from psycopg import Connection, Cursor, errors as pg_errors
 
 from ...database import get_db
+from ...digital.albums import ALBUM_NOT_FOUND_MESSAGE, album_belongs_to_brand, require_digital_tables
 from ...identity.dependencies import get_current_user, require_booth
 from ...identity.roles import BUYER, MERCHANT, attach_roles_one, grant_role
 from ...schemas import (
+    ITEM_NEEDS_ALBUM_MESSAGE,
     BoothItemEnvelope,
     CreateBoothItemRequest,
     CreateTenantProfileRequest,
@@ -115,6 +117,27 @@ def create_tenant_profile(
 # ----------------------------------------------------------------------------
 # Global brand menu (tenant_items keyed by tenants.id)
 # ----------------------------------------------------------------------------
+def _require_own_album(cur: Cursor[dict[str, Any]], *, album_id: Any, tenant_id: str) -> None:
+    require_digital_tables(cur)
+    if not album_belongs_to_brand(cur, album_id=album_id, tenant_id=tenant_id):
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=ALBUM_NOT_FOUND_MESSAGE)
+
+
+def _changed_item_type(
+    cur: Cursor[dict[str, Any]], payload: UpdateBoothItemRequest, existing: dict[str, Any], tenant_id: str
+) -> tuple[str, Any]:
+    """The item's (item_type, digital_album_id) after this update."""
+    item_type = payload.item_type or existing.get("item_type", "physical")
+    if item_type == "physical":
+        return item_type, None
+    album_sent = "digital_album_id" in payload.model_fields_set
+    album_id = payload.digital_album_id if album_sent else existing.get("digital_album_id")
+    if album_id is None:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=ITEM_NEEDS_ALBUM_MESSAGE)
+    _require_own_album(cur, album_id=album_id, tenant_id=tenant_id)
+    return item_type, album_id
+
+
 @router.post(
     "/{tenant_id}/items",
     response_model=BoothItemEnvelope,
@@ -135,9 +158,15 @@ def create_menu_item(
     # Same for stock (migration 011): unlimited items never name the column.
     if payload.stock_qty is not None:
         columns.append("stock_qty")
+    # And for item types (migration 015): physical is the column default.
+    is_digital = payload.item_type != "physical"
+    if is_digital:
+        columns += ["item_type", "digital_album_id"]
     try:
         with conn.transaction():
             with conn.cursor() as cur:
+                if is_digital:
+                    _require_own_album(cur, album_id=payload.digital_album_id, tenant_id=tenant_id)
                 sort_order = payload.sort_order
                 if sort_order is None:
                     cur.execute(
@@ -159,6 +188,8 @@ def create_menu_item(
                     values.append(payload.image_url)
                 if payload.stock_qty is not None:
                     values.append(payload.stock_qty)
+                if is_digital:
+                    values += [payload.item_type, payload.digital_album_id]
                 cur.execute(
                     f"""
                     INSERT INTO public.tenant_items ({", ".join(columns)})
@@ -217,13 +248,19 @@ def update_menu_item(
                     stock_assignment = ", stock_qty = %s"
                     stock_params = (payload.stock_qty,)
 
+                type_assignment = ""
+                type_params: tuple[Any, ...] = ()
+                if payload.type_sent and (payload.item_type != "physical" or "item_type" in existing):
+                    type_assignment = ", item_type = %s, digital_album_id = %s"
+                    type_params = _changed_item_type(cur, payload, existing, tenant_id)
+
                 cur.execute(
                     f"""
                     UPDATE public.tenant_items
                     SET item_name = %s,
                         price_idr = %s,
                         is_active = %s,
-                        sort_order = %s{image_assignment}{stock_assignment}
+                        sort_order = %s{image_assignment}{stock_assignment}{type_assignment}
                     WHERE id = %s AND tenant_id = %s
                     RETURNING *
                     """,
@@ -234,6 +271,7 @@ def update_menu_item(
                         payload.sort_order if payload.sort_order is not None else existing["sort_order"],
                         *image_params,
                         *stock_params,
+                        *type_params,
                         item_id,
                         tenant_id,
                     ),

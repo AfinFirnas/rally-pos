@@ -16,6 +16,8 @@ from typing import Any
 from fastapi import HTTPException, status
 from psycopg import Cursor
 
+from ..digital.entitlements import digital_tables_present
+
 CUSTOM_AMOUNT_ITEM_NAME = "Custom Amount"
 
 
@@ -57,6 +59,8 @@ class PricedLine:
     item_name: str
     unit_price_idr: int
     quantity: int
+    # Phase 17b: the photo pack this line unlocks for its buyer.
+    digital_album_id: str | None = None
 
     @property
     def subtotal_idr(self) -> int:
@@ -101,9 +105,10 @@ def price_checkout_lines(
         catalog_ids = sorted({str(uuid.UUID(rid)) for rid in raw_ids})
         catalog: dict[str, dict[str, Any]] = {}
         if catalog_ids:
+            album_column = ", digital_album_id" if digital_tables_present(cur) else ""
             cur.execute(
-                """
-                SELECT id, tenant_id, item_name, price_idr
+                f"""
+                SELECT id, tenant_id, item_name, price_idr{album_column}
                 FROM public.tenant_items
                 WHERE id = ANY(%s::UUID[])
                 """,
@@ -117,8 +122,15 @@ def price_checkout_lines(
         for line in line_list:
             if line.tenant_item_id:
                 item = catalog[str(uuid.UUID(str(line.tenant_item_id)))]
+                album_id = item.get("digital_album_id")
                 priced.append(
-                    PricedLine(str(item["id"]), str(item["item_name"]), int(item["price_idr"]), int(line.quantity))
+                    PricedLine(
+                        str(item["id"]),
+                        str(item["item_name"]),
+                        int(item["price_idr"]),
+                        int(line.quantity),
+                        digital_album_id=str(album_id) if album_id else None,
+                    )
                 )
             else:
                 priced.append(
@@ -146,13 +158,15 @@ def insert_transaction_items(
     """Persist server-priced keranjang lines as immutable receipt snapshots."""
     inserted: list[dict[str, Any]] = []
     for ordinal, line in enumerate(lines):
+        # digital_album_id is only named when a pack was sold (migration 015).
+        album_column, album_value = (", digital_album_id", ", %s") if line.digital_album_id else ("", "")
         cur.execute(
-            """
+            f"""
             INSERT INTO public.transaction_items (
                 id, transaction_id, tenant_item_id, item_name_snapshot,
-                unit_price_idr, quantity, subtotal_idr, created_at
+                unit_price_idr, quantity, subtotal_idr, created_at{album_column}
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s + make_interval(secs => %s))
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s + make_interval(secs => %s){album_value})
             RETURNING *
             """,
             (
@@ -165,6 +179,7 @@ def insert_transaction_items(
                 line.subtotal_idr,
                 created_at,
                 ordinal / 1_000_000,  # keep receipt line order stable
+                *([line.digital_album_id] if line.digital_album_id else []),
             ),
         )
         inserted.append(cur.fetchone())

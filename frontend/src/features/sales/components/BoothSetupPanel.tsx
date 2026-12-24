@@ -35,6 +35,10 @@ import {
   typeStockDraft,
   type StockDrafts,
 } from '../itemStock';
+import { itemTypeTag, ITEM_NEEDS_ALBUM_MESSAGE } from '../../digital/digitalContracts';
+import { DigitalPackManager } from '../../digital/components/DigitalPackManager';
+import { ItemTypeFields, PHYSICAL_ITEM, type ItemTypeDraft } from '../../digital/components/ItemTypeFields';
+import { useBoothAlbums } from '../../digital/useBoothAlbums';
 import type { ClientDataset, Event, EventBooth, TenantItem } from '../../../types/types';
 
 /**
@@ -177,6 +181,15 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   const [editItemImage, setEditItemImage] = useState<string | null>(null);
   const [itemError, setItemError] = useState<string | null>(null);
   const [itemBusy, setItemBusy] = useState(false);
+  // Phase 17b: what an item hands over, and the photo packs it can unlock.
+  const [newItemType, setNewItemType] = useState<ItemTypeDraft>(PHYSICAL_ITEM);
+  const [editItemType, setEditItemType] = useState<ItemTypeDraft>(PHYSICAL_ITEM);
+  const photoPacks = useBoothAlbums(booth.id);
+  const [creatingPack, setCreatingPack] = useState(false);
+  const openNewPackForm = () => {
+    setCreatingPack(true);
+    document.getElementById('digital-photo-packs')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
 
   const boothItems = useMemo(
     () =>
@@ -261,6 +274,10 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       setItemError('Stock must be a whole number of 0 or more (blank = Unlimited).');
       return;
     }
+    if (newItemType.item_type !== 'physical' && !newItemType.digital_album_id) {
+      setItemError(ITEM_NEEDS_ALBUM_MESSAGE);
+      return;
+    }
 
     setItemBusy(true);
     setItemError(null);
@@ -275,6 +292,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
         is_active: true,
         ...(newItemImage ? { image_url: newItemImage } : {}),
         ...(stockQty !== null ? { stock_qty: stockQty } : {}),
+        ...(newItemType.item_type === 'physical' ? {} : newItemType),
       });
 
       onDatasetChange((prev) => ({
@@ -286,6 +304,8 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       setNewItemPriceRaw('');
       setNewItemImage(null);
       setNewItemStockRaw('');
+      setNewItemType(PHYSICAL_ITEM);
+      if (newItem.digital_album_id) void photoPacks.reload();
       await soundFeedback.playTapTick();
     } catch (err) {
       setItemError(err instanceof Error ? err.message : 'Failed to add item.');
@@ -299,6 +319,10 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
     setEditItemName(item.item_name);
     setEditItemPriceRaw(String(item.price_idr));
     setEditItemImage(item.image_url ?? null);
+    setEditItemType({
+      item_type: item.item_type ?? 'physical',
+      digital_album_id: item.digital_album_id ?? null,
+    });
     setItemError(null);
   };
 
@@ -309,9 +333,16 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       setItemError('Provide a valid item name and IDR price > 0.');
       return;
     }
+    if (editItemType.item_type !== 'physical' && !editItemType.digital_album_id) {
+      setItemError(ITEM_NEEDS_ALBUM_MESSAGE);
+      return;
+    }
 
     const original = boothItems.find((i) => i.id === itemId);
     const imageChanged = (original?.image_url ?? null) !== editItemImage;
+    const typeChanged =
+      (original?.item_type ?? 'physical') !== editItemType.item_type ||
+      (original?.digital_album_id ?? null) !== editItemType.digital_album_id;
 
     setItemBusy(true);
     try {
@@ -323,6 +354,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
           price_idr: priceIdr,
           // Only send the photo when it changed (null removes it).
           ...(imageChanged ? { image_url: editItemImage } : {}),
+          ...(typeChanged ? editItemType : {}),
         }
       );
 
@@ -334,6 +366,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       }));
 
       setEditingItemId(null);
+      if (original?.digital_album_id || updatedItem.digital_album_id) void photoPacks.reload();
       await soundFeedback.playTapTick();
     } catch (err) {
       setItemError(err instanceof Error ? err.message : 'Failed to update item.');
@@ -419,6 +452,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
 
   const handleDeleteItem = async (itemId: string) => {
     await tenantApi.deleteBoothItem(brandId, itemId);
+    if (boothItems.find((i) => i.id === itemId)?.digital_album_id) void photoPacks.reload();
     setStockDrafts((prev) => {
       const next = { ...prev };
       delete next[itemId];
@@ -431,7 +465,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   };
 
   return (
-    <div className="grid gap-6 lg:grid-cols-12">
+    <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
       {/* Left: Booth Info & 1:1 Stamp Badge */}
       <section className="rounded-2xl border border-line bg-surface p-4 sm:p-6 lg:col-span-6">
         <div className="flex items-center gap-2.5">
@@ -686,6 +720,14 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
             <Plus className="h-3.5 w-3.5" />
             Add
           </button>
+          <ItemTypeFields
+            label="New item"
+            value={newItemType}
+            onChange={setNewItemType}
+            albums={photoPacks.albums}
+            disabled={itemBusy}
+            onCreateAlbum={openNewPackForm}
+          />
         </form>
 
         {/* Catalog List */}
@@ -751,6 +793,14 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                       >
                         <X className="h-3.5 w-3.5" />
                       </button>
+                      <ItemTypeFields
+                        label="Edit item"
+                        value={editItemType}
+                        onChange={setEditItemType}
+                        albums={photoPacks.albums}
+                        disabled={itemBusy}
+                        onCreateAlbum={openNewPackForm}
+                      />
                     </div>
                   ) : (
                     /* Top row: photo + name + price (shrinks), actions pinned right */
@@ -774,8 +824,13 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                           <p className={`truncate text-sm font-semibold ${item.is_active ? 'text-ink' : 'text-ink-muted line-through decoration-ink-dim'}`}>
                             {item.item_name}
                           </p>
-                          <p className="text-xs font-medium tabular-nums text-ink-muted">
+                          <p className="flex flex-wrap items-center gap-x-1.5 text-xs font-medium tabular-nums text-ink-muted">
                             {formatIdr(item.price_idr)}
+                            {itemTypeTag(item.item_type) && (
+                              <span className="rounded-md bg-accent-soft px-1.5 py-px text-[10px] font-semibold text-accent-strong">
+                                {itemTypeTag(item.item_type)}
+                              </span>
+                            )}
                           </p>
                         </div>
                       </div>
@@ -868,6 +923,13 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
           </div>
         )}
       </section>
+
+      <DigitalPackManager
+        boothId={booth.id}
+        packs={photoPacks}
+        creating={creatingPack}
+        onCreatingChange={setCreatingPack}
+      />
     </div>
   );
 };

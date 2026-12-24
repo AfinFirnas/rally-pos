@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from psycopg import Connection, Cursor, errors as pg_errors
 
+from ..digital.entitlements import grant_for_sale, revoke_for_sale, unlocked_by_sale
 from ..events.repo import fetch_event
 from ..events.ticket_verification import verify_participant_pass
 from ..identity.roles import is_organizer
@@ -32,6 +33,7 @@ from ..schemas import (
 from ..services.ticketing import TICKET_NOT_LINKED_MESSAGE, load_enabled_config, raise_for_outcome
 from . import sales_repo
 from .booths_repo import attach_total_buyers_one, fetch_booth_with_owner, strip_owner_columns
+from .checkout import unlocked_albums_out
 from .line_items import attach_transaction_items_one
 from .rules import calculate_dual_idr_checkout, evaluate_void_reversal, parse_timestamp
 from .walkup import (
@@ -100,6 +102,7 @@ def _claim_response(
         hidden_bounty_triggered=bool(tx["hit_hidden_bounty"]),
         hidden_bounty_bonus_idr=int(tx["hidden_bounty_bonus_idr"]),
         newly_claimed=newly_claimed,
+        unlocked_albums=unlocked_albums_out(unlocked_by_sale(cur, tx["id"])),
     )
 
 
@@ -270,6 +273,7 @@ def claim_walk_up_sale(cur: Cursor[Row], *, token: str, current_user: Row) -> tu
         if unlocked_stamp is not None:
             sales_repo.add_booth_stamp_count(cur, tx["tenant_event_id"], now=now)
 
+    grant_for_sale(cur, transaction=claimed_tx, user_id=user_id, now=now)
     response = _claim_response(
         cur,
         tx=claimed_tx,
@@ -309,8 +313,8 @@ def revoke_walk_up_claim(cur: Cursor[Row], *, order_id: str, current_user: Row) 
     """Undo a walk-up claim and re-issue a fresh token. Returns (response, original transaction row).
 
     Reverses exactly what the claim credited: the visitor's Dual-IDR balances
-    and lifetime spend, and the booth stamp unless another completed sale of
-    theirs at this booth still meets the stamp minimum.
+    and lifetime spend, any photo packs, and the booth stamp unless another
+    completed sale of theirs at this booth still meets the stamp minimum.
     """
     tx = sales_repo.lock_transaction(cur, order_id)
     if not tx:
@@ -335,6 +339,7 @@ def revoke_walk_up_claim(cur: Cursor[Row], *, order_id: str, current_user: Row) 
     reversed_stamp_id: str | None = None
     if tx["participant_id"] is not None:
         updated_participant, reversed_stamp_id = _uncredit_claimant(cur, tx=tx, event=event, now=now)
+        revoke_for_sale(cur, transaction_id=tx["id"], now=now)
 
     claim_token = new_claim_token()
     cur.execute(

@@ -21,6 +21,7 @@ from .common import (
     DEFAULT_MEETUP_LOCATIONS,
     EventStatus,
     IsoDatetime,
+    ItemType,
     OptionalCoercedFloat,
     OptionalIsoDatetime,
     OptionalPlainDate,
@@ -226,6 +227,9 @@ class TenantItemOut(ApiBaseModel):
     is_active: bool
     image_url: str | None = None
     stock_qty: int | None = None
+    # Phase 17b: selling a digital / bundle item unlocks this photo pack.
+    item_type: ItemType = "physical"
+    digital_album_id: OptionalStrUUID = None
     created_at: IsoDatetime
 
 
@@ -248,6 +252,7 @@ class TransactionItemOut(ApiBaseModel):
     unit_price_idr: int
     quantity: int
     subtotal_idr: int
+    digital_album_id: OptionalStrUUID = None
     created_at: IsoDatetime
 
 

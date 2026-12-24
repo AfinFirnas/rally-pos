@@ -13,6 +13,7 @@ import {
   voidPinLockedMessage,
   voidPinMatches,
 } from './voidPinGuard';
+import { demoRevokeForSale } from '../digital/demoEntitlements';
 import { isOrganizer } from '../identity/roles';
 import { ApiHttpError } from '../../services/api/http';
 import { hydrateUser, withoutClaimToken } from '../../services/api/localStore';
@@ -88,6 +89,7 @@ export function demoReverseSale(
   return {
     next: {
       ...prev,
+      digital_entitlements: demoRevokeForSale(prev, tx.id, nowIso),
       transactions: nextTransactions,
       event_participants: updatedParticipant
         ? prev.event_participants.map((p) => (p.id === updatedParticipant.id ? updatedParticipant : p))

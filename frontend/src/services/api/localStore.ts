@@ -4,6 +4,7 @@
 // ============================================================================
 
 import { DEMO_SEED_DATA } from '../../db/seed';
+import { withDemoPhotoPacks } from '../../db/seedPhotoPacks';
 import { toApiUser, toUserRecord } from '../../features/identity/roles';
 import { withTotalBuyers } from '../../features/sales/ledgerEngine';
 import {
@@ -17,6 +18,7 @@ import {
   DEFAULT_MEETUP_LOCATIONS,
   type ClientDataset,
   type DemoSeedDataset,
+  type DigitalTableName,
   type Event,
   type Tenant,
   type Transaction,
@@ -47,6 +49,11 @@ export function cloneSeedDataset(): DemoSeedDataset {
   return JSON.parse(JSON.stringify(DEMO_SEED_DATA)) as DemoSeedDataset;
 }
 
+/** What localStorage may hold: stores saved before Phase 17b have no photo pack tables. */
+type StoredDataset = Omit<DemoSeedDataset, DigitalTableName> & Partial<Pick<DemoSeedDataset, DigitalTableName>>;
+
+const hasPhotoPackTables = (ds: StoredDataset): ds is DemoSeedDataset => Array.isArray(ds.digital_albums);
+
 function hasRequiredDatasetCollections(parsed: Partial<DemoSeedDataset>): boolean {
   return (
     Array.isArray(parsed.users) &&
@@ -73,11 +80,11 @@ export function loadLocalDataset(): DemoSeedDataset {
     const raw = window.localStorage.getItem(DEMO_STORE_KEY);
     if (!raw) return resetToFreshSeed();
 
-    let parsed = JSON.parse(raw) as DemoSeedDataset;
+    let parsed = JSON.parse(raw) as StoredDataset;
     let migrated = false;
 
     if (isLegacyDemoDataset(parsed)) {
-      parsed = migrateLegacyDemoDataset(parsed, createUuid) as unknown as DemoSeedDataset;
+      parsed = migrateLegacyDemoDataset(parsed, createUuid) as unknown as StoredDataset;
       migrated = true;
     }
     if (isPrePhase2DemoDataset(parsed)) {
@@ -89,7 +96,7 @@ export function loadLocalDataset(): DemoSeedDataset {
     }
 
     const transactions = (parsed.transactions ?? []).map(normalizeTransaction);
-    const normalized: DemoSeedDataset = {
+    const current: StoredDataset = {
       ...parsed,
       events: parsed.events.map((e) => normalizeEventMeetupLocations(backfillDemoEventSchedule(e))),
       transactions,
@@ -100,6 +107,9 @@ export function loadLocalDataset(): DemoSeedDataset {
       tenant_events: withTotalBuyers(parsed.tenant_events, transactions),
       booth_supporter_perks: parsed.booth_supporter_perks ?? cloneSeedDataset().booth_supporter_perks,
     };
+    // Demo stores saved before Phase 17b get the sample photo packs once.
+    const normalized = hasPhotoPackTables(current) ? current : withDemoPhotoPacks(current);
+    if (normalized !== current) migrated = true;
 
     if (migrated) saveLocalDataset(normalized);
     memoryDatasetCache = normalized;
@@ -125,6 +135,10 @@ export function toClientDataset(dataset: DemoSeedDataset): ClientDataset {
     user_types: _types,
     user_role_assignments: assignments,
     booth_supporter_perks: _perks,
+    digital_albums: _albums,
+    digital_album_photos: _photos,
+    digital_entitlements: _entitlements,
+    brand_storage_quotas: _quotas,
     ...rest
   } = dataset;
   return {
@@ -140,7 +154,7 @@ export function loadClientDataset(): ClientDataset {
 
 /**
  * Persist UI state to the Demo Mode store while preserving server-private
- * claim tokens, role assignments and supporter perks.
+ * claim tokens, role assignments, supporter perks and photo packs.
  */
 export function saveClientDataset(dataset: ClientDataset): void {
   const stored = loadLocalDataset();
@@ -158,6 +172,10 @@ export function saveClientDataset(dataset: ClientDataset): void {
     user_types: stored.user_types,
     user_role_assignments: stored.user_role_assignments,
     booth_supporter_perks: stored.booth_supporter_perks,
+    digital_albums: stored.digital_albums,
+    digital_album_photos: stored.digital_album_photos,
+    digital_entitlements: stored.digital_entitlements,
+    brand_storage_quotas: stored.brand_storage_quotas,
   });
 }
 

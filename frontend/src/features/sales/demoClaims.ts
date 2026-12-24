@@ -18,6 +18,7 @@ import {
 } from './walkUp';
 import { leaderboardHandle } from '../identity/accountSettings';
 import { isOrganizer } from '../identity/roles';
+import { demoGrantForSale, demoRevokeForSale, demoUnlockedBySale } from '../digital/demoEntitlements';
 import { demoVerifyPass } from '../events/demoTicketing';
 import { ApiHttpError } from '../../services/api/http';
 import { hydrateUser, withoutClaimToken } from '../../services/api/localStore';
@@ -91,7 +92,11 @@ export function demoClaimOrder(
     if (owner && owner.user_id === me) {
       // Re-opening a receipt you already claimed shows it again.
       const stamp = findBoothStamp(prev, { participantId: owner.id, boothId: booth.id }) ?? null;
-      return { next: prev, result: { response: receipt(tx, owner, prev.transactions, stamp, false, false), notice: null } };
+      const response = {
+        ...receipt(tx, owner, prev.transactions, stamp, false, false),
+        unlocked_albums: demoUnlockedBySale(prev, tx.id),
+      };
+      return { next: prev, result: { response, notice: null } };
     }
     throw new ApiHttpError(CLAIM_TAKEN_MESSAGE, 409);
   }
@@ -149,9 +154,11 @@ export function demoClaimOrder(
     updated_at: nowIso,
   });
   const meRecord = prev.users.find((u) => u.id === me);
+  const packs = demoGrantForSale(prev, claimed, me, nowIso);
   return {
     next: {
       ...prev,
+      digital_entitlements: packs.entitlements,
       transactions: nextTransactions,
       event_participants: prev.event_participants.map((p) => (p.id === participant.id ? updatedParticipant : p)),
       tenant_events: upsertById(prev.tenant_events, updatedBooth),
@@ -162,6 +169,7 @@ export function demoClaimOrder(
       response: {
         ...receipt(claimed, updatedParticipant, nextTransactions, unlocked, existingStamp, true),
         ticket_verification: ticketCheck?.verification ?? null,
+        unlocked_albums: packs.unlocked,
       },
       notice: {
         eventId: event.id,
@@ -261,6 +269,7 @@ export function demoRevokeClaim(
   });
   next = {
     ...next,
+    digital_entitlements: demoRevokeForSale(next, tx.id, nowIso),
     transactions: nextTransactions,
     tenant_events: upsertById(next.tenant_events, updatedBooth),
   };

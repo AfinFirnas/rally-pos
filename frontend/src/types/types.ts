@@ -12,6 +12,9 @@ export type StampType = 'checkin' | 'booth';
 export type TransactionStatus = 'completed' | 'voided';
 export type ChatSenderRole = 'organizer' | 'buyer' | 'merchant';
 export type ChatMessageType = 'admin_announcement' | 'looking_for';
+/** What a menu item hands over: merch, a photo pack in My Collection, or both. */
+export type ItemType = 'physical' | 'digital' | 'bundle';
+export type PhotoMimeType = 'image/jpeg' | 'image/png' | 'image/webp';
 
 export const DEFAULT_MEETUP_LOCATIONS = [
   'Main Stage',
@@ -201,6 +204,51 @@ export interface BoothSupporterPerk {
   claimed_at: string | null;
 }
 
+/** Demo Mode row of public.digital_albums: a photo pack a brand can sell. */
+export interface DigitalAlbum {
+  id: string;
+  tenant_id: string;
+  title: string;
+  description: string;
+  cover_photo_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Demo Mode row of public.digital_album_photos. The files live in features/digital/demoPhotoFiles.ts. */
+export interface DigitalAlbumPhoto {
+  id: string;
+  album_id: string;
+  filename: string;
+  mime_type: PhotoMimeType;
+  master_size_bytes: number;
+  preview_size_bytes: number;
+  width: number;
+  height: number;
+  sort_order: number;
+  /** null while the upload is still running. */
+  uploaded_at: string | null;
+  created_at: string;
+}
+
+/** Demo Mode row of public.digital_entitlements: who owns which photo pack. */
+export interface DigitalEntitlement {
+  id: string;
+  user_id: string;
+  album_id: string;
+  booth_id: string;
+  event_id: string;
+  transaction_id: string;
+  granted_at: string;
+  revoked_at: string | null;
+}
+
+/** Demo Mode twin of tenants.storage_quota_mb (organizer override). */
+export interface BrandStorageQuota {
+  tenant_id: string;
+  storage_quota_mb: number;
+}
+
 /** A brand's booth participation in one event (public.tenant_events). */
 export interface TenantEvent {
   id: string;
@@ -250,6 +298,10 @@ export interface TenantItem {
    * receive menu items at all.
    */
   stock_qty?: number | null;
+  /** Phase 17b (migration 015): missing = physical. Seller-private like the rest of the menu. */
+  item_type?: ItemType;
+  /** The photo pack a digital / bundle item unlocks. */
+  digital_album_id?: string | null;
   created_at: string;
 }
 
@@ -280,6 +332,8 @@ export interface TransactionItem {
   unit_price_idr: number;
   quantity: number;
   subtotal_idr: number;
+  /** The photo pack this line unlocks, as sold. */
+  digital_album_id?: string | null;
   created_at: string;
 }
 
@@ -351,7 +405,18 @@ export interface DemoSeedDataset {
   transactions: Transaction[];
   event_chat_messages: EventChatMessage[];
   booth_supporter_perks: BoothSupporterPerk[];
+  digital_albums: DigitalAlbum[];
+  digital_album_photos: DigitalAlbumPhoto[];
+  digital_entitlements: DigitalEntitlement[];
+  brand_storage_quotas: BrandStorageQuota[];
 }
+
+/** Photo pack tables of the Demo Mode store. As with the API, the UI only sees them through digitalApi. */
+export type DigitalTableName =
+  | 'digital_albums'
+  | 'digital_album_photos'
+  | 'digital_entitlements'
+  | 'brand_storage_quotas';
 
 /**
  * What the UI works with (AppContext.dataset): the same collections, but users
@@ -360,7 +425,7 @@ export interface DemoSeedDataset {
  */
 export type ClientDataset = Omit<
   DemoSeedDataset,
-  'users' | 'user_types' | 'user_role_assignments' | 'booth_supporter_perks'
+  'users' | 'user_types' | 'user_role_assignments' | 'booth_supporter_perks' | DigitalTableName
 > & {
   users: User[];
 };

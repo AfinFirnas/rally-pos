@@ -12,6 +12,7 @@ from fastapi.responses import JSONResponse
 
 from .config import settings
 from .database import check_database_health, close_pool, init_pool
+from .digital.router import router as digital_router
 from .events.router import router as events_router
 from .identity.router import router as auth_router
 from .routers import leaderboard, live, meetups
@@ -116,4 +117,5 @@ app.include_router(live.router)
 app.include_router(events_router)
 app.include_router(leaderboard.router)
 app.include_router(sales_router)
+app.include_router(digital_router)
 app.include_router(meetups.router)

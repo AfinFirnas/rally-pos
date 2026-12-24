@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from psycopg import Connection, errors as pg_errors
 
+from ..digital.albums import migration_015_missing
 from ..identity.roles import is_organizer
 from ..media import MIGRATION_004_MISSING
 from .booths_repo import fetch_booth_with_owner, fetch_brand
@@ -73,7 +74,9 @@ def migration_014_missing() -> HTTPException:
 
 
 def item_column_missing(exc: pg_errors.UndefinedColumn) -> HTTPException:
-    """tenant_items.stock_qty -> migration 011; anything else (image_url) -> 004."""
+    """stock_qty -> migration 011; item_type / digital_album_id -> 015; anything else (image_url) -> 004."""
     if "stock_qty" in str(exc):
         return migration_011_missing()
+    if "item_type" in str(exc) or "digital_album_id" in str(exc):
+        return migration_015_missing()
     return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_004_MISSING)

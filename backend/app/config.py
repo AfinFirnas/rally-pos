@@ -37,6 +37,17 @@ KYUUCON_SSO_DEFAULTS = {
 }
 
 
+# Phase 17b: digital photo packs. Sizes are decimal (1 MB = 1,000,000 bytes),
+# the unit Cloudflare R2 bills in and MAX_STORAGE_BYTES is written in.
+BYTES_PER_MB = 1_000_000
+DEFAULT_LOCAL_STORAGE_DIR = "./storage/digital_packs"
+DEFAULT_MAX_PHOTO_UPLOAD_MB = 50
+DEFAULT_BOOTH_QUOTA_MB = 1000
+DEFAULT_MAX_PHOTOS_PER_ALBUM = 60
+DEFAULT_MAX_STORAGE_BYTES = 9_500_000_000
+DEFAULT_SIGNED_URL_TTL_SECONDS = 300
+
+
 class InsecureConfigError(RuntimeError):
     """Raised at startup when a deployment would run with unsafe settings."""
 
@@ -144,6 +155,52 @@ def _load_kyuucon_sso(app_env: str, cors_origins: list[str]) -> KyuuconSsoSettin
 
 
 @dataclass(frozen=True)
+class StorageSettings:
+    """Phase 17b: where photo packs live and how much of it a booth may use.
+
+    Nothing here is checked at startup: a missing R2 key must never stop the
+    POS from selling. app.digital.storage reports it when a photo is touched.
+    """
+
+    backend: str  # "local" | "r2"
+    local_dir: Path
+    r2_account_id: str
+    r2_access_key_id: str = field(repr=False)
+    r2_secret_access_key: str = field(repr=False)
+    r2_bucket_name: str
+    max_photo_upload_mb: int
+    default_booth_quota_mb: int
+    max_photos_per_album: int
+    max_storage_bytes: int
+    signed_url_ttl_seconds: int
+
+    @property
+    def max_photo_bytes(self) -> int:
+        return self.max_photo_upload_mb * BYTES_PER_MB
+
+
+def _load_storage() -> StorageSettings:
+    local_dir = Path(_env_str("LOCAL_STORAGE_DIR") or DEFAULT_LOCAL_STORAGE_DIR)
+    if not local_dir.is_absolute():
+        local_dir = _BACKEND_ROOT / local_dir
+    return StorageSettings(
+        backend=_env_str("STORAGE_BACKEND").lower() or "local",
+        local_dir=local_dir.resolve(),
+        r2_account_id=_env_str("R2_ACCOUNT_ID"),
+        r2_access_key_id=_env_str("R2_ACCESS_KEY_ID"),
+        r2_secret_access_key=_env_str("R2_SECRET_ACCESS_KEY"),
+        r2_bucket_name=_env_str("R2_BUCKET_NAME"),
+        max_photo_upload_mb=_parse_int_env("MAX_PHOTO_UPLOAD_MB", DEFAULT_MAX_PHOTO_UPLOAD_MB, minimum=1),
+        default_booth_quota_mb=_parse_int_env("DEFAULT_BOOTH_QUOTA_MB", DEFAULT_BOOTH_QUOTA_MB, minimum=0),
+        max_photos_per_album=_parse_int_env("MAX_PHOTOS_PER_ALBUM", DEFAULT_MAX_PHOTOS_PER_ALBUM, minimum=1),
+        max_storage_bytes=_parse_int_env("MAX_STORAGE_BYTES", DEFAULT_MAX_STORAGE_BYTES, minimum=0),
+        signed_url_ttl_seconds=_parse_int_env(
+            "SIGNED_URL_TTL_SECONDS", DEFAULT_SIGNED_URL_TTL_SECONDS, minimum=30
+        ),
+    )
+
+
+@dataclass(frozen=True)
 class Settings:
     app_env: str
     database_url: str
@@ -154,6 +211,7 @@ class Settings:
     pos_cooldown_seconds: int
     demo_login_enabled: bool
     kyuucon_sso: KyuuconSsoSettings
+    storage: StorageSettings
 
     @property
     def is_production(self) -> bool:
@@ -176,6 +234,7 @@ def load_settings() -> Settings:
         pos_cooldown_seconds=_parse_int_env("POS_COOLDOWN_SECONDS", 10, minimum=0),
         demo_login_enabled=app_env in _DEV_ENVS and _env_flag("ALLOW_DEMO_LOGIN"),
         kyuucon_sso=_load_kyuucon_sso(app_env, cors_origins),
+        storage=_load_storage(),
     )
 
 

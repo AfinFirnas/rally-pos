@@ -1,9 +1,12 @@
 from __future__ import annotations
 
-from pydantic import AliasChoices, BaseModel, Field, field_validator
+from uuid import UUID
+
+from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
 from ..media import normalize_image_url
-from .common import MAX_STOCK_QTY, normalize_social_handle
+from .common import MAX_STOCK_QTY, ItemType, normalize_social_handle
+from .digital import UnlockedAlbumOut
 from .domain import (
     EventParticipantOut,
     StampOut,
@@ -50,6 +53,9 @@ class BoothEnvelope(BaseModel):
     tenant_event: TenantEventOut
 
 
+ITEM_NEEDS_ALBUM_MESSAGE = "Choose the photo pack this item unlocks."
+
+
 class CreateBoothItemRequest(BaseModel):
     item_name: str = Field(min_length=1, max_length=100)
     price_idr: int = Field(gt=0)
@@ -57,15 +63,29 @@ class CreateBoothItemRequest(BaseModel):
     is_active: bool = True
     image_url: str | None = None
     stock_qty: int | None = Field(default=None, ge=0, le=MAX_STOCK_QTY)
+    item_type: ItemType = "physical"
+    digital_album_id: UUID | None = None
 
     @field_validator("image_url")
     @classmethod
     def _clean_image(cls, v: str | None) -> str | None:
         return normalize_image_url(v)
 
+    @model_validator(mode="after")
+    def _check_album(self) -> "CreateBoothItemRequest":
+        if self.item_type == "physical":
+            self.digital_album_id = None
+        elif self.digital_album_id is None:
+            raise ValueError(ITEM_NEEDS_ALBUM_MESSAGE)
+        return self
+
 
 class UpdateBoothItemRequest(BaseModel):
-    """Omitted fields stay unchanged; send null/"" to clear image_url or stock_qty."""
+    """Omitted fields stay unchanged; send null/"" to clear image_url or stock_qty.
+
+    A digital / bundle item needs a digital_album_id; switching an item back to
+    physical detaches its photo pack.
+    """
 
     item_name: str | None = Field(default=None, min_length=1, max_length=100)
     price_idr: int | None = Field(default=None, gt=0)
@@ -73,6 +93,8 @@ class UpdateBoothItemRequest(BaseModel):
     sort_order: int | None = None
     image_url: str | None = None
     stock_qty: int | None = Field(default=None, ge=0, le=MAX_STOCK_QTY)
+    item_type: ItemType | None = None
+    digital_album_id: UUID | None = None
 
     @field_validator("image_url")
     @classmethod
@@ -86,6 +108,10 @@ class UpdateBoothItemRequest(BaseModel):
     @property
     def stock_sent(self) -> bool:
         return "stock_qty" in self.model_fields_set
+
+    @property
+    def type_sent(self) -> bool:
+        return self.item_type is not None or "digital_album_id" in self.model_fields_set
 
 
 class BoothItemEnvelope(BaseModel):
@@ -150,6 +176,8 @@ class PosCheckoutResponse(BaseModel):
     claim_token: str | None = None
     claim_expires_at: str | None = None
     stock_items: list[TenantItemOut] = Field(default_factory=list)
+    # Phase 17b: photo packs this sale put into the visitor's My Collection.
+    unlocked_albums: list[UnlockedAlbumOut] = Field(default_factory=list)
 
 
 class PosReverseRequest(BaseModel):
@@ -189,6 +217,7 @@ class ClaimOrderResponse(BaseModel):
     hidden_bounty_bonus_idr: int = 0
     newly_claimed: bool = True
     ticket_verification: TicketVerificationOut | None = None
+    unlocked_albums: list[UnlockedAlbumOut] = Field(default_factory=list)
 
 
 class RevokeClaimResponse(BaseModel):

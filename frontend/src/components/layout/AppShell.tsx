@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
-import { Calendar, QrCode, Shield, ShoppingBag, Store } from 'lucide-react';
+import { Calendar, Images, QrCode, Shield, ShoppingBag, Store } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { AccountMenu } from '../../features/identity/components/AccountMenu';
 import { isMerchant } from '../../features/identity/roles';
@@ -96,6 +96,10 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                     Event Hub
                   </NavLink>
                 )}
+                <NavLink to="/collection" className={navLinkClass}>
+                  <Images className="h-4 w-4" />
+                  My Collection
+                </NavLink>
               </nav>
             )}
           </div>
@@ -174,6 +178,9 @@ export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) 
                 Event Hub
               </NavLink>
             )}
+            <NavLink to="/collection" className={mobileNavLinkClass}>
+              My Collection
+            </NavLink>
           </nav>
         )}
       </header>

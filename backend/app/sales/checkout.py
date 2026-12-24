@@ -18,6 +18,7 @@ from fastapi import HTTPException, status
 from psycopg import Connection, Cursor, DataError, errors as pg_errors
 
 from ..config import settings
+from ..digital.entitlements import grant_for_sale, unlocked_by_sale
 from ..events.repo import require_event
 from ..events.ticket_verification import verify_participant_pass
 from ..identity.roles import is_organizer
@@ -29,6 +30,7 @@ from ..schemas import (
     TenantEventOut,
     TenantItemOut,
     TransactionOut,
+    UnlockedAlbumOut,
 )
 from ..services.ticketing import TICKET_NOT_LINKED_MESSAGE, load_enabled_config, raise_for_outcome
 from ..services.ticketing.service import recent_allowed_scan
@@ -64,6 +66,10 @@ def normalize_qr(raw: str | None) -> str:
 
 def stock_out(rows: list[Row]) -> list[TenantItemOut]:
     return [TenantItemOut.model_validate(r) for r in rows]
+
+
+def unlocked_albums_out(rows: list[Row]) -> list[UnlockedAlbumOut]:
+    return [UnlockedAlbumOut(album_id=str(r["id"]), title=str(r["title"])) for r in rows]
 
 
 def sale_notice(transaction_id: Any, booth_id: Any) -> dict[str, Any]:
@@ -196,6 +202,7 @@ def _replay_existing_transaction(cur: Cursor[Row], existing_tx: Row, event: Row)
         claim_expires_at=tx_out.claim_expires_at if unclaimed else None,
         # A replay never touches stock again; it only reports the current counts.
         stock_items=stock_out(fetch_items(cur, transaction_item_ids(cur, existing_tx["id"]))),
+        unlocked_albums=unlocked_albums_out(unlocked_by_sale(cur, existing_tx["id"])),
     )
 
 
@@ -206,7 +213,8 @@ def _process_walk_up_sale(
 
     Same server-side pricing and terminal anti-fraud flags as a direct sale.
     Leaderboard IDR, multipliers, Hidden Bounty and the booth stamp belong to
-    a visitor, so POST /api/orders/claim applies them.
+    a visitor, so POST /api/orders/claim applies them. The same goes for the
+    photo packs on the receipt: they unlock for whoever claims it.
     """
     priced_lines, order_total_idr = price_checkout_lines(
         cur, brand_id=str(booth["tenant_id"]), lines=payload.items, keypad_amount_idr=payload.actual_amount_idr
@@ -389,6 +397,7 @@ def _process_visitor_sale(
         new_stamps=1 if unlocked_stamp is not None else 0,
         now=now,
     )
+    unlocked_albums = grant_for_sale(cur, transaction=new_tx, user_id=participant["user_id"], now=now)
     sales_repo.add_visitor_lifetime_spend(cur, participant["user_id"], calc.actual_amount_idr, now)
     sales_repo.add_seller_lifetime_sales(cur, owner_user_id, calc.actual_amount_idr, now)
     points = sales_repo.participant_points(cur, event=event, participant_id=participant["id"])
@@ -402,6 +411,7 @@ def _process_visitor_sale(
         hidden_bounty_triggered=calc.hidden_bounty_triggered,
         hidden_bounty_bonus_idr=calc.hidden_bounty_bonus_idr,
         stock_items=stock_out(stock_rows),
+        unlocked_albums=unlocked_albums_out(unlocked_albums),
     )
     notice = sale_notice(tx_id, booth["id"])
     notices: Notices = [("order.created", notice)]

@@ -16,6 +16,8 @@ ChatSenderRole = Literal["organizer", "buyer", "merchant"]
 ChatMessageType = Literal["admin_announcement", "looking_for"]
 SupporterBoardVisibility = Literal["private", "top3", "top10"]
 SupporterScope = Literal["event", "all_time"]
+ItemType = Literal["physical", "digital", "bundle"]
+PhotoMimeType = Literal["image/jpeg", "image/png", "image/webp"]
 DemoPresetRole = Literal["fresh_buyer", "active_buyer", "merchant", "admin"]
 
 DEFAULT_MEETUP_LOCATIONS: tuple[str, ...] = (

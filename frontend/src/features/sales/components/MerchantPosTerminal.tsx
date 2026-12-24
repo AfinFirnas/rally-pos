@@ -84,6 +84,7 @@ import { subscribeLiveEvents } from '../../../lib/liveEventBus';
 import { UNCLAIMED_LABEL, WALK_UP_LABEL } from '../walkUp';
 import { QrisPaymentPanel } from './QrisPaymentPanel';
 import { ClaimReceiptModal, type WalkUpClaimState } from './ClaimReceiptModal';
+import { itemTypeTag } from '../../digital/digitalContracts';
 import { holderPillLabel, outcomeMessage, type TicketVerification } from '../../events/ticketVerification';
 import type {
   CheckoutItemInput,
@@ -1095,7 +1096,9 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           checkoutRes.transaction.multiplier_applied > 1
             ? ` @ ${checkoutRes.transaction.multiplier_applied}x`
             : ''
-        })${checkoutRes.unlocked_stamp ? ' • Booth Stamp Unlocked!' : ''}${tenderNote}`,
+        })${checkoutRes.unlocked_stamp ? ' • Booth Stamp Unlocked!' : ''}${
+          checkoutRes.unlocked_albums?.length ? ' • Photo Pack Unlocked!' : ''
+        }${tenderNote}`,
       });
       resetCheckoutInputs();
     } catch (err) {
@@ -1540,6 +1543,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         {stockPill}
                       </span>
                     ) : null;
+                    const typeTag = itemTypeTag(item.item_type);
                     const inCartEl =
                       inCart > 0 ? (
                         <span className="whitespace-nowrap rounded-md bg-brand px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-on-brand">
@@ -1614,6 +1618,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                             >
                               {formatIdr(item.price_idr)}
                             </span>
+                            {typeTag && (
+                              <span className="whitespace-nowrap rounded-md bg-accent-soft px-1.5 py-px text-[10px] font-semibold leading-tight text-accent-strong">
+                                {typeTag}
+                              </span>
+                            )}
                             {pillEl && <span className="hidden sm:inline-flex">{pillEl}</span>}
                           </span>
                           {capNote && (

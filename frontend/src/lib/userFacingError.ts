@@ -7,8 +7,9 @@
 // that: they get a short generic notice and the raw text stays in the console.
 // ============================================================================
 
-/** A migration file name (`004_phase6_media_and_meetups.sql`) or the migrations folder. */
-const SERVER_SETUP_HINT = /\b\d{3}_[\w-]+\.sql\b|\bsql\/migrations\//i;
+/** A migration file name (`004_phase6_media_and_meetups.sql`), the migrations folder, or missing storage keys. */
+const SERVER_SETUP_HINT =
+  /\b\d{3}_[\w-]+\.sql\b|\bsql\/migrations\/|\bstorage is not configured on this server\b/i;
 
 export const FEATURE_UNAVAILABLE_MESSAGE =
   "This feature isn't available right now. Please try again later.";

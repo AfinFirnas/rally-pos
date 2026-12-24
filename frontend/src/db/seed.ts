@@ -20,6 +20,7 @@ import {
   type TenantBlueprint,
 } from './seedBuilders';
 import { verifySeedDatasetIntegrity } from './seedIntegrity';
+import { withDemoPhotoPacks } from './seedPhotoPacks';
 
 // ============================================================================
 // DETERMINISTIC TIMESTAMPS & UUIDs (kept 1:1 in sync with backend/sql/seed.sql)
@@ -538,7 +539,7 @@ const SEED_SUPPORTER_PERKS: BoothSupporterPerk[] = [
   },
 ];
 
-export const DEMO_SEED_DATA: DemoSeedDataset = buildDemoSeedDataset({
+const BASE_SEED_DATA = buildDemoSeedDataset({
   events: SEED_EVENTS,
   participantBlueprints: PARTICIPANT_BLUEPRINTS,
   tenantBlueprints: TENANT_BLUEPRINTS,
@@ -559,6 +560,9 @@ export const DEMO_SEED_DATA: DemoSeedDataset = buildDemoSeedDataset({
   ticketUids: SEED_TICKET_UIDS,
   chatMessages: SEED_CHAT_MESSAGES,
 });
+
+/** The seed plus the sample photo packs, which only Demo Mode has. */
+export const DEMO_SEED_DATA: DemoSeedDataset = withDemoPhotoPacks(BASE_SEED_DATA);
 
 export function verifySeedIntegrity(dataset: DemoSeedDataset = DEMO_SEED_DATA): {
   valid: boolean;

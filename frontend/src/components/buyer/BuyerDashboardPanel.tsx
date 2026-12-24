@@ -1,6 +1,8 @@
 import React, { useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, QrCode } from 'lucide-react';
+import { PackUnlockedBanner } from '../../features/digital/components/PackUnlockedBanner';
+import { hasFreshPack } from '../../features/digital/packUnlocks';
 import { leaderboardHandle } from '../../features/identity/accountSettings';
 import { buildEventBooths } from '../../lib/booths';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
@@ -157,6 +159,8 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         onOpenEnlargedQr={() => setEnlargedQrOpen(true)}
         onOpenScanReceipt={() => setScanReceiptOpen(true)}
       />
+
+      {hasFreshPack(participantTxs, Date.now()) && <PackUnlockedBanner />}
 
       <BuyerMetricsGrid
         participant={participant}

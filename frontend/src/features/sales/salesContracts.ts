@@ -3,6 +3,7 @@
  * plus the validation messages Demo Mode shares with the backend.
  */
 import { ApiHttpError } from '../../services/api/http';
+import type { UnlockedAlbum } from '../digital/digitalContracts';
 import type { TicketVerification } from '../events/ticketVerification';
 import type {
   CheckoutItemInput,
@@ -97,6 +98,8 @@ export interface PosCheckoutResponse {
   claim_expires_at?: string | null;
   /** Phase 13: current stock of this receipt's catalog items (live tile sync). */
   stock_items?: TenantItem[];
+  /** Phase 17b: photo packs this sale put into the buyer's My Collection. */
+  unlocked_albums?: UnlockedAlbum[];
 }
 
 export interface ClaimOrderResponse {
@@ -117,6 +120,8 @@ export interface ClaimOrderResponse {
   newly_claimed: boolean;
   /** Phase 12: the fresh ticket lookup done before the claim. */
   ticket_verification?: TicketVerification | null;
+  /** Phase 17b: photo packs on this receipt, now in the visitor's My Collection. */
+  unlocked_albums?: UnlockedAlbum[];
 }
 
 export interface RevokeClaimResponse {

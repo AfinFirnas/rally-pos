@@ -15,6 +15,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from psycopg import Cursor
 
+from ..digital.entitlements import revoke_for_sale
 from ..events.repo import require_event
 from ..identity.roles import is_organizer
 from ..schemas import EventParticipantOut, PosReverseResponse, TenantEventOut, TransactionOut
@@ -128,6 +129,8 @@ def reverse_sale(cur: Cursor[Row], *, transaction_id: str, current_user: Row, pi
     voided_tx = attach_transaction_items_one(cur, cur.fetchone())
     # Phase 13: the sold units go back on the shelf (tracked items only).
     restored_stock = restore_stock(cur, tx["id"])
+    # Phase 17b: its photo packs leave the buyer's My Collection.
+    revoke_for_sale(cur, transaction_id=tx["id"], now=now)
 
     updated_participant = None
     if participant is not None:

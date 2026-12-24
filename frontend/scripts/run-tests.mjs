@@ -32,8 +32,9 @@ await build({
   outExtension: { '.js': '.mjs' },
   logLevel: 'warning',
   // react-dom/server (component tests) is CommonJS and require()s Node built-ins.
+  // The alias keeps clear of bundled packages that import createRequire themselves (fflate).
   banner: {
-    js: "import { createRequire } from 'node:module'; const require = createRequire(import.meta.url);",
+    js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
   },
   // import.meta.env is Vite-only; tests always run in standalone Demo Mode.
   define: { 'import.meta.env': '{}' },

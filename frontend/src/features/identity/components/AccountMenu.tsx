@@ -5,6 +5,7 @@ import {
   BookOpen,
   ChevronDown,
   Download,
+  Images,
   LogOut,
   Settings,
   Shield,
@@ -40,6 +41,7 @@ export const AccountMenu: React.FC = () => {
   const menuRef = useRef<HTMLDivElement>(null);
 
   const isOnProfile = location.pathname.startsWith('/profile');
+  const isOnCollection = location.pathname.startsWith('/collection');
   const isOnAdmin = location.pathname.startsWith('/admin');
 
   const close = useCallback((restoreFocus = false) => {
@@ -212,6 +214,18 @@ export const AccountMenu: React.FC = () => {
               <Trophy className="h-4 w-4 shrink-0" />
               <span className="flex-1">Profile &amp; Trophy Case</span>
               {isOnProfile && <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />}
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              aria-current={isOnCollection ? 'page' : undefined}
+              onClick={() => runAndClose(() => navigate('/collection'))}
+              className={itemClass(isOnCollection)}
+            >
+              <Images className="h-4 w-4 shrink-0" />
+              <span className="flex-1">My Collection</span>
+              {isOnCollection && <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />}
             </button>
 
             {!merchant && (

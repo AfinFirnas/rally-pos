@@ -179,6 +179,17 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\014_phase17a_s
 
 It prints `Migration 014 verified: ...`.
 
+#### Digital photo packs & My Collection (migration 015)
+
+Phase 17b lets a booth sell photo albums and gives buyers a permanent **My Collection**. It adds `digital_albums`, `digital_album_photos` and `digital_entitlements`, plus `tenant_items.item_type` (`physical` / `digital` / `bundle`) and `digital_album_id`, a `digital_album_id` snapshot on `transaction_items`, and `tenants.storage_quota_mb` (`NULL` = `DEFAULT_BOOTH_QUOTA_MB`). It is additive and idempotent; existing items become `physical`, selling keeps working before it runs, and photo pack requests answer `503` until then. Back up first:
+
+```powershell
+pg_dump -U postgres -d rallypos -Fc -f rallypos_before_015.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\015_phase17b_digital_photo_packs.sql
+```
+
+It prints `Migration 015 verified: ...`. The files themselves are not in the database, see **Photo Pack Storage** below.
+
 > **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
 
 ### 5. Start the Development Server
@@ -203,6 +214,44 @@ Expected response:
 ```
 
 Interactive OpenAPI docs are available at `http://localhost:8000/docs`.
+
+---
+
+## Photo Pack Storage
+
+Photo files never pass through a JSON endpoint. The API checks the limits and the caller's rights, then returns a signed link that works for 5 minutes; the browser uploads to it or downloads from it directly.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `STORAGE_BACKEND` | `local` | `local` (files on this machine) or `r2` (Cloudflare R2) |
+| `LOCAL_STORAGE_DIR` | `./storage/digital_packs` | Folder for `local`, relative to `backend/`; git-ignored |
+| `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_BUCKET_NAME` | empty | Required for `r2` |
+| `MAX_PHOTO_UPLOAD_MB` | `50` | Largest single photo |
+| `DEFAULT_BOOTH_QUOTA_MB` | `1000` | Space per brand; organizers can override it per brand in `/admin` → **Storage** |
+| `MAX_PHOTOS_PER_ALBUM` | `60` | Photos in one pack |
+| `MAX_STORAGE_BYTES` | `9500000000` | Ceiling for all brands together, below R2's 10 GB free tier |
+| `SIGNED_URL_TTL_SECONDS` | `300` | Lifetime of upload, preview and download links |
+
+1 MB is 1,000,000 bytes. Usage counts the master and preview size of every photo, including uploads that are still running; an upload that never finishes gives its space back after two hours, when the next upload starts.
+
+### Production: Cloudflare R2
+
+1. Create a bucket and leave it **private** (no `r2.dev` URL, no custom domain).
+2. Create an R2 API token with **Object Read & Write** for that bucket only, and fill in the four `R2_*` variables with `STORAGE_BACKEND=r2`.
+3. Under the bucket's **Settings → CORS policy**, allow the web app's origin. Without it browsers block uploads and **Download All (.zip)**:
+
+```json
+[
+  {
+    "AllowedOrigins": ["https://your-rallypos-domain.example"],
+    "AllowedMethods": ["GET", "PUT"],
+    "AllowedHeaders": ["Content-Type"],
+    "MaxAgeSeconds": 3600
+  }
+]
+```
+
+A link that was already handed out keeps working until it expires, also after a void: at most `SIGNED_URL_TTL_SECONDS`. `boto3` is only imported for `r2`, so `local` works without it and without any key.
 
 ---
 
@@ -246,5 +295,6 @@ python -m unittest discover -s tests -v
 - **Server-Side Pricing:** catalog lines are priced from `tenant_items`; client unit prices and totals are never trusted.
 - **One Stamp per Visitor per Booth:** enforced by a unique index; concurrent inserts use `ON CONFLICT DO NOTHING`.
 - **PIN-Verified Reversals:** `POST /api/pos/reverse` verifies the event `admin_void_pin` in constant time (`hmac.compare_digest`), allows 5 wrong PINs per user per 60 seconds before answering `429`, restores `actual_spent_idr` and `leaderboard_idr`, and revokes stamps if remaining booth spend drops below `min_spend_for_stamp`.
+- **Photo Packs (Phase 17b):** `/api/collection/*` needs an active entitlement for that album (or owning its booth); unpaid, revoked and unknown packs all answer the same `403`. Entitlements are written in the sale's or claim's own transaction and revoked by a void. Album titles, photo counts and previews never appear on public or visitor endpoints, and organizers see storage sizes only.
 - **Role-Based Access (Phase 2):** Every guard reads `user_role_assignments`: organizer endpoints need the global `organizer` role, booth endpoints `merchant` or `organizer`. A deferred constraint trigger keeps `active_view_mode = 'merchant'` limited to users holding the global `merchant` role.
 - **Single-Claim Tickets:** `POST /api/events/{event_id}/check-in` locks ticket codes (`TKT-DEMO-BYR`, `TKT-DEMO-SLR`, and organizer-generated batches) with `FOR UPDATE` and mints unique `EV-XXXXXX` Event Pass IDs.

@@ -1,5 +1,8 @@
 import React, { useMemo } from 'react';
-import { Gift } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { Gift, Images } from 'lucide-react';
+import { PACKS_PATH } from '../../features/digital/components/PackUnlockedBanner';
+import { unlocksPack } from '../../features/digital/packUnlocks';
 import { formatIdr } from '../../features/sales/ledgerEngine';
 import { formatPoints, scoreTransactions, scoringRules } from '../../features/sales/scoring';
 import { TransactionItemsList } from '../../features/sales/components/TransactionItemsList';
@@ -74,6 +77,15 @@ export const PurchaseHistorySection: React.FC<PurchaseHistorySectionProps> = ({
                     {new Date(tx.created_at).toLocaleString('id-ID')}
                   </p>
                   <TransactionItemsList items={tx.items} voided={isVoided} className="mt-1" />
+                  {unlocksPack(tx) && (
+                    <Link
+                      to={PACKS_PATH}
+                      className="mt-1 inline-flex min-h-[36px] items-center gap-1.5 text-xs font-semibold text-brand-highlight hover:text-ink"
+                    >
+                      <Images className="h-3.5 w-3.5" aria-hidden="true" />
+                      Open in My Collection
+                    </Link>
+                  )}
                 </div>
 
                 <div className="text-right font-mono tabular-nums">

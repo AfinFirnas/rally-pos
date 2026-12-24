@@ -1,3 +1,5 @@
+import { clearDemoFiles } from '../features/digital/demoPhotoFiles';
+import { digitalApi } from '../features/digital/digitalApi';
 import { eventsApi } from '../features/events/eventsApi';
 import { organizerApi } from '../features/events/organizerApi';
 import { resetDemoTicketingStore } from '../features/events/ticketVerification';
@@ -77,6 +79,7 @@ export const apiClient = {
   ...claimsApi,
   ...ledgerApi,
   ...supportersApi,
+  ...digitalApi,
   ...socialApi,
 
   isRemoteConfigured(): boolean {
@@ -90,6 +93,7 @@ export const apiClient = {
   resetLocalState(): void {
     saveLocalDataset(cloneSeedDataset());
     resetDemoTicketingStore();
+    void clearDemoFiles();
     clearSession();
   },
 };

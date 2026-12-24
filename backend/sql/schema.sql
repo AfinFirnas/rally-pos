@@ -5,7 +5,7 @@
 -- FRESH INSTALLS ONLY. This file describes the current schema for an empty
 -- database. Databases created from the pre-Phase-1 schema must be upgraded with
 -- sql/migrations/001_phase1_tenant_events_and_tx_items.sql and then
--- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 014, instead
+-- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 015, instead
 -- (re-running this file does NOT reshape existing tables).
 --
 -- Role model (Phase 2):
@@ -20,6 +20,8 @@
 --   tenant_items       the brand's reusable global menu
 --   transactions       POS sales, booked against a tenant_events booth
 --   transaction_items  immutable receipt line-item snapshots per sale
+--   digital_albums     the brand's photo packs (digital_album_photos: one row per photo)
+--   digital_entitlements  packs a buyer unlocked with a sale
 -- ============================================================================
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
@@ -276,6 +278,11 @@ CREATE TABLE IF NOT EXISTS public.tenants (
     supporter_board_visibility TEXT NOT NULL DEFAULT 'private'
         CONSTRAINT chk_tenants_supporter_board_visibility
         CHECK (supporter_board_visibility IN ('private', 'top3', 'top10')),
+    -- Migration 015: organizer override of the brand's photo storage in MB
+    -- (1,000,000 bytes). NULL = the server's DEFAULT_BOOTH_QUOTA_MB.
+    storage_quota_mb INTEGER
+        CONSTRAINT chk_tenants_storage_quota_mb
+        CHECK (storage_quota_mb IS NULL OR storage_quota_mb >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -322,6 +329,69 @@ CREATE INDEX IF NOT EXISTS idx_tenant_events_tenant
     ON public.tenant_events (tenant_id);
 
 -- ----------------------------------------------------------------------------
+-- 6b. DIGITAL ALBUMS (Photo Packs, Migration 015)
+-- Files live in the storage backend; these tables keep object keys and sizes.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.digital_albums (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    -- The brand owns the pack; booth_id is the booth it was created at.
+    tenant_id UUID NOT NULL REFERENCES public.tenants (id) ON DELETE CASCADE,
+    booth_id UUID REFERENCES public.tenant_events (id) ON DELETE SET NULL,
+    title TEXT NOT NULL
+        CONSTRAINT chk_digital_albums_title CHECK (char_length(btrim(title)) BETWEEN 1 AND 100),
+    description TEXT NOT NULL DEFAULT ''
+        CONSTRAINT chk_digital_albums_description CHECK (char_length(description) <= 1000),
+    cover_photo_id UUID,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_digital_albums_tenant
+    ON public.digital_albums (tenant_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS public.digital_album_photos (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    album_id UUID NOT NULL REFERENCES public.digital_albums (id) ON DELETE CASCADE,
+    filename TEXT NOT NULL
+        CONSTRAINT chk_digital_album_photos_filename CHECK (char_length(btrim(filename)) BETWEEN 1 AND 200),
+    mime_type TEXT NOT NULL
+        CONSTRAINT chk_digital_album_photos_mime_type
+        CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
+    master_object_key TEXT NOT NULL UNIQUE,
+    preview_object_key TEXT NOT NULL UNIQUE,
+    master_size_bytes BIGINT NOT NULL,
+    preview_size_bytes BIGINT NOT NULL,
+    width INTEGER NOT NULL,
+    height INTEGER NOT NULL,
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    -- NULL = space reserved, upload not finished yet (buyers never see it).
+    uploaded_at TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_digital_album_photos_sizes
+        CHECK (master_size_bytes > 0 AND preview_size_bytes > 0 AND width > 0 AND height > 0)
+);
+
+CREATE INDEX IF NOT EXISTS idx_digital_album_photos_album
+    ON public.digital_album_photos (album_id, sort_order ASC);
+CREATE INDEX IF NOT EXISTS idx_digital_album_photos_pending
+    ON public.digital_album_photos (created_at)
+    WHERE uploaded_at IS NULL;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint
+        WHERE conname = 'fk_digital_albums_cover_photo'
+          AND conrelid = 'public.digital_albums'::regclass
+    ) THEN
+        ALTER TABLE public.digital_albums
+            ADD CONSTRAINT fk_digital_albums_cover_photo
+            FOREIGN KEY (cover_photo_id) REFERENCES public.digital_album_photos (id) ON DELETE SET NULL;
+    END IF;
+END
+$$;
+
+-- ----------------------------------------------------------------------------
 -- 7. TENANT ITEMS (Global Reusable Brand Menu / Quick-Tap POS Catalog)
 -- ----------------------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS public.tenant_items (
@@ -338,11 +408,21 @@ CREATE TABLE IF NOT EXISTS public.tenant_items (
     -- Seller-private: never returned to visitors.
     stock_qty INTEGER
         CONSTRAINT chk_tenant_items_stock_qty_nonneg CHECK (stock_qty IS NULL OR stock_qty >= 0),
-    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    -- Migration 015: selling a 'digital' or 'bundle' item unlocks its photo
+    -- pack for the buyer. Seller-private like the rest of the menu.
+    item_type TEXT NOT NULL DEFAULT 'physical'
+        CONSTRAINT chk_tenant_items_item_type CHECK (item_type IN ('physical', 'digital', 'bundle')),
+    digital_album_id UUID REFERENCES public.digital_albums (id) ON DELETE SET NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_tenant_items_physical_has_no_album
+        CHECK (item_type <> 'physical' OR digital_album_id IS NULL)
 );
 
 CREATE INDEX IF NOT EXISTS idx_tenant_items_tenant
     ON public.tenant_items (tenant_id, is_active, sort_order ASC);
+CREATE INDEX IF NOT EXISTS idx_tenant_items_digital_album
+    ON public.tenant_items (digital_album_id)
+    WHERE digital_album_id IS NOT NULL;
 
 -- ----------------------------------------------------------------------------
 -- 8. STAMPS (Check-In #1 + Unique Booth Stamps)
@@ -462,6 +542,9 @@ CREATE TABLE IF NOT EXISTS public.transaction_items (
         CHECK (quantity > 0),
     subtotal_idr BIGINT NOT NULL
         CHECK (subtotal_idr >= 0),
+    -- Migration 015: the photo pack this line unlocked (snapshot, so a Claim QR
+    -- still works after the menu item is edited or deleted).
+    digital_album_id UUID REFERENCES public.digital_albums (id) ON DELETE SET NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT chk_transaction_items_subtotal
         CHECK (subtotal_idr = unit_price_idr * quantity)
@@ -469,6 +552,9 @@ CREATE TABLE IF NOT EXISTS public.transaction_items (
 
 CREATE INDEX IF NOT EXISTS idx_transaction_items_transaction
     ON public.transaction_items (transaction_id);
+CREATE INDEX IF NOT EXISTS idx_transaction_items_digital_album
+    ON public.transaction_items (digital_album_id)
+    WHERE digital_album_id IS NOT NULL;
 
 -- ----------------------------------------------------------------------------
 -- 10b. BOOTH SUPPORTER PERKS (Thank-You Perks for Top Supporters, Migration 014)
@@ -498,6 +584,29 @@ CREATE INDEX IF NOT EXISTS idx_booth_supporter_perks_event
     ON public.booth_supporter_perks (event_id);
 CREATE INDEX IF NOT EXISTS idx_booth_supporter_perks_buyer
     ON public.booth_supporter_perks (buyer_user_id);
+
+-- ----------------------------------------------------------------------------
+-- 10c. DIGITAL ENTITLEMENTS (Who Unlocked Which Photo Pack, Migration 015)
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.digital_entitlements (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
+    album_id UUID NOT NULL REFERENCES public.digital_albums (id) ON DELETE CASCADE,
+    booth_id UUID NOT NULL REFERENCES public.tenant_events (id) ON DELETE CASCADE,
+    event_id UUID NOT NULL REFERENCES public.events (id) ON DELETE CASCADE,
+    transaction_id UUID NOT NULL REFERENCES public.transactions (id) ON DELETE CASCADE,
+    granted_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- Set when the sale is voided or its claim is revoked.
+    revoked_at TIMESTAMPTZ
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS uq_digital_entitlements_transaction_album
+    ON public.digital_entitlements (transaction_id, album_id);
+CREATE INDEX IF NOT EXISTS idx_digital_entitlements_user_active
+    ON public.digital_entitlements (user_id, album_id)
+    WHERE revoked_at IS NULL;
+CREATE INDEX IF NOT EXISTS idx_digital_entitlements_album
+    ON public.digital_entitlements (album_id);
 
 -- ----------------------------------------------------------------------------
 -- 11. EVENT CHAT MESSAGES (Announcements & Cosplay/Meetup Board)
@@ -724,6 +833,11 @@ CREATE TRIGGER trg_tenants_updated_at
 DROP TRIGGER IF EXISTS trg_tenant_events_updated_at ON public.tenant_events;
 CREATE TRIGGER trg_tenant_events_updated_at
     BEFORE UPDATE ON public.tenant_events
+    FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
+
+DROP TRIGGER IF EXISTS trg_digital_albums_updated_at ON public.digital_albums;
+CREATE TRIGGER trg_digital_albums_updated_at
+    BEFORE UPDATE ON public.digital_albums
     FOR EACH ROW EXECUTE FUNCTION public.set_updated_at();
 
 DROP TRIGGER IF EXISTS trg_booth_supporter_perks_updated_at ON public.booth_supporter_perks;

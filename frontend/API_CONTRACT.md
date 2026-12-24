@@ -492,9 +492,12 @@ Add an item to the brand's global menu (brand owner or organizer). It appears at
   "item_name": "Holo Sticker Pack",
   "price_idr": 25000,
   "sort_order": 4,
-  "is_active": true
+  "is_active": true,
+  "item_type": "physical",
+  "digital_album_id": null
 }
 ```
+`item_type` (Phase 17b) is `physical` (default), `digital` or `bundle`. The last two need the `digital_album_id` of a photo pack of the same brand (`422` otherwise); selling them unlocks that pack for the buyer.
 
 **Response (`201 Created`):**
 ```json
@@ -504,7 +507,7 @@ Add an item to the brand's global menu (brand owner or organizer). It appears at
 ```
 
 ### `PATCH /api/tenants/:tenantId/items/:itemId`
-Partially update a menu item (`item_name`, `price_idr`, `is_active`, `sort_order`). Past receipts keep their snapshot name and price.
+Partially update a menu item (`item_name`, `price_idr`, `is_active`, `sort_order`, `item_type`, `digital_album_id`). Switching back to `physical` detaches the photo pack. Past receipts keep their snapshot name and price.
 
 **Response (`200 OK`):**
 ```json
@@ -603,13 +606,16 @@ Rules:
   "unlocked_stamp": { "...Stamp (tenant_event_id set) | null" },
   "hidden_bounty_triggered": false,
   "hidden_bounty_bonus_idr": 0,
-  "points_awarded": 34
+  "points_awarded": 34,
+  "unlocked_albums": [ { "album_id": "album-uuid", "title": "Twilight Shrine: Fox Spirit" } ]
 }
 ```
+`unlocked_albums` (Phase 17b) lists the photo packs this sale put into the visitor's My Collection. A walk-up sale unlocks nothing until its Claim QR is claimed; the claim response carries the same field. Each receipt line has the `digital_album_id` it sold (`null` for plain merch).
+
 `points_awarded` is what this sale added to the visitor's leaderboard points (`0` for an unclaimed walk-up).
 
 ### `POST /api/pos/reverse`
-Void a transaction (Organizer PIN required for booth owners). Only `transactions.status` changes; the receipt `items` are kept unchanged for the audit trail.
+Void a transaction (Organizer PIN required for booth owners). Only `transactions.status` changes; the receipt `items` are kept unchanged for the audit trail. Photo packs unlocked by the sale are revoked at once (Phase 17b), unless another completed sale of the same visitor still covers them.
 
 The PIN is compared in constant time. After **5 wrong PINs within 60 seconds** a user gets `429` (`VOID_PIN_LOCKED: Too many incorrect Void PIN attempts. Try again in N seconds.`, plus `Retry-After`) until the oldest failure leaves the window. A wrong PIN is `403 INVALID_VOID_PIN: Invalid Organizer Admin PIN.`
 
@@ -920,6 +926,51 @@ Blocked passes: `403` with a message starting `Ticket not verified: ` (`UNPAID`,
 | `GET` | `/api/admin/events/{event_id}/ticketing-config/logs` | organizer | latest 20 masked verification logs |
 
 `POST /api/events/{event_id}/check-in` also accepts an external ticket code on verified events (one code per pass: `409` if another visitor linked it). `CheckInResponse` and `ClaimOrderResponse` carry an optional `ticket_verification`.
+
+---
+
+## 6c. Digital Photo Packs & My Collection (Phase 17b)
+
+A photo pack (album) belongs to the brand and is sold through a `digital` or `bundle` menu item. Packs, photo counts and previews are **never** part of `GET /api/events` or any other public or visitor endpoint. All photo links are signed and expire after `SIGNED_URL_TTL_SECONDS` (5 minutes); with `STORAGE_BACKEND=r2` they point straight at Cloudflare R2, with `local` at `/api/storage/local/...`. Endpoints return `503` naming migration 015 until it is applied.
+
+| Method | Path | Who | Notes |
+| --- | --- | --- | --- |
+| `GET` | `/api/booths/{booth_id}/albums` | booth owner | `{ usage, albums }` |
+| `POST` | `/api/booths/{booth_id}/albums` | booth owner | `{ title, description? }` → `201 { usage, album, photos }` |
+| `GET` / `PATCH` / `DELETE` | `/api/booths/{booth_id}/albums/{album_id}` | booth owner | `PATCH`: `title`, `description`, `cover_photo_id`. `DELETE` is `409` while a menu item sells the pack, a buyer owns it or a walk-up sale of it can still be claimed |
+| `POST` | `/api/booths/{booth_id}/albums/{album_id}/photos` | booth owner | Reserves space and returns two upload links, see below |
+| `POST` | `/api/booths/{booth_id}/albums/{album_id}/photos/{photo_id}/complete` | booth owner | Checks that both files arrived; only then does the photo show up |
+| `PUT` | `/api/booths/{booth_id}/albums/{album_id}/photos/order` | booth owner | `{ photo_ids }`, every photo of the album once |
+| `DELETE` | `/api/booths/{booth_id}/albums/{album_id}/photos/{photo_id}` | booth owner | Frees the quota and removes both files |
+| `GET` | `/api/collection/albums` | signed in | `{ packs }`: the caller's active packs from every event |
+| `GET` | `/api/collection/albums/{album_id}` | pack owner, booth owner | `{ pack, photos }` with preview links |
+| `GET` | `/api/collection/photos/{photo_id}/preview-url` | pack owner, booth owner | `{ url, filename, expires_at }` |
+| `GET` | `/api/collection/photos/{photo_id}/download-url` | pack owner, booth owner | Same shape; the untouched master file as an attachment |
+| `GET` | `/api/organizer/storage` | organizer | `{ used_bytes, max_bytes, default_quota_mb, brands }` |
+| `PATCH` | `/api/organizer/storage/brands/{tenant_id}` | organizer | `{ storage_quota_mb }`; `null` goes back to `DEFAULT_BOOTH_QUOTA_MB` |
+
+`/api/collection` answers `403` alike for a pack that is unknown, unpaid or revoked. Organizers have no access to photos.
+
+**Uploading a photo.** The browser makes the WebP preview (max 1600 px) and sends the exact sizes first:
+```json
+{
+  "filename": "DSC_0418.jpg",
+  "mime_type": "image/jpeg",
+  "master_size_bytes": 28311552,
+  "preview_size_bytes": 198240,
+  "width": 6000,
+  "height": 4000
+}
+```
+**Response (`201 Created`):**
+```json
+{
+  "photo_id": "photo-uuid",
+  "master_upload": { "url": "https://...", "method": "PUT", "headers": { "Content-Type": "image/jpeg" }, "expires_at": "..." },
+  "preview_upload": { "url": "https://...", "method": "PUT", "headers": { "Content-Type": "image/webp" }, "expires_at": "..." }
+}
+```
+`PUT` both files with exactly those headers, then call `complete`. Limits: `422` not JPG / PNG / WebP, `413` over `MAX_PHOTO_UPLOAD_MB`, `409` album full (`MAX_PHOTOS_PER_ALBUM`) or booth quota full, `507` all booths together at `MAX_STORAGE_BYTES`.
 
 ---
 

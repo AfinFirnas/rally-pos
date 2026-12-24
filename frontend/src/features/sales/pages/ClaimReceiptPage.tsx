@@ -20,6 +20,7 @@ import { stripCheckInPrefix, CHECK_IN_REQUIRED_PREFIX } from '../walkUp';
 import { upsertById } from '../../../lib/booths';
 import { soundFeedback } from '../../../lib/soundFeedback';
 import { ApiHttpError } from '../../../services/api/http';
+import { PackUnlockedBanner } from '../../digital/components/PackUnlockedBanner';
 import type { ClaimOrderResponse } from '../salesContracts';
 import { claimsApi } from '../claimsApi';
 import {
@@ -293,6 +294,10 @@ const ClaimSuccess: React.FC<{ res: ClaimOrderResponse }> = ({ res }) => {
         <p className="rounded-xl border border-gold/50 bg-gold/15 px-3 py-2 text-sm font-semibold text-gold-ink">
           Hidden bounty hit! Bonus points added.
         </p>
+      )}
+
+      {(res.unlocked_albums?.length ?? 0) > 0 && (
+        <PackUnlockedBanner titles={res.unlocked_albums?.map((album) => album.title)} />
       )}
 
       <Link to={`/event/${res.event_id}`} className="tm-btn-primary min-h-[44px] w-full text-sm">

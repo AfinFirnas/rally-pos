@@ -18,6 +18,7 @@
 
 import type {
   DemoSeedDataset,
+  DigitalTableName,
   Stamp,
   Tenant,
   TenantEvent,
@@ -81,7 +82,7 @@ type LegacyUser = Phase1UserRow & {
 /** Phase 1 dataset shape (output of migration 001, input of migration 002). */
 export type Phase1Dataset = Omit<
   DemoSeedDataset,
-  'users' | 'user_types' | 'user_role_assignments' | 'ticket_uids'
+  'users' | 'user_types' | 'user_role_assignments' | 'ticket_uids' | DigitalTableName
 > & {
   users: Phase1UserRow[];
   ticket_uids: Array<Omit<TicketUid, 'role_type'> & { role_type: string }>;
@@ -320,7 +321,7 @@ export function migratePhase2DemoDataset(
   raw: Phase1Dataset,
   createId: () => string,
   nowIso: string = new Date().toISOString()
-): DemoSeedDataset {
+): Omit<DemoSeedDataset, DigitalTableName> {
   const assignments: UserRoleAssignment[] = [];
   const grant = (user: Phase1UserRow, code: UserTypeCode) =>
     assignments.push({

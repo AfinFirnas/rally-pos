@@ -11,6 +11,7 @@ import { scoreTransactions, scoringRules } from './scoring';
 import { CLAIM_TTL_SECONDS } from './walkUp';
 import { ApiHttpError } from '../../services/api/http';
 import { createUuid, withoutClaimToken } from '../../services/api/localStore';
+import { demoGrantForSale, demoUnlockedBySale } from '../digital/demoEntitlements';
 import { demoEnabledTicketingConfig, demoVerifyPass } from '../events/demoTicketing';
 import { visitorQrNotRegisteredMessage } from '../events/eventContracts';
 import { hasRecentAllowedScan, loadDemoTicketingStore } from '../events/ticketVerification';
@@ -111,6 +112,7 @@ function replaySale(prev: DemoSeedDataset, existingTx: Transaction): CheckoutOut
       claim_expires_at: unclaimed ? existingTx.claim_expires_at ?? null : null,
       // A replay never deducts again; it only reports current stock.
       stock_items: prev.tenant_items.filter((i) => existingTx.items.some((line) => line.tenant_item_id === i.id)),
+      unlocked_albums: demoUnlockedBySale(prev, existingTx.id),
     },
   };
 }
@@ -191,6 +193,8 @@ function walkUpSale(prev: DemoSeedDataset, payload: PosCheckoutRequest, { event,
       claim_token: claimToken,
       claim_expires_at: claimExpiresAt,
       stock_items: stock.touched,
+      // Photo packs unlock when the visitor claims the receipt.
+      unlocked_albums: [],
     },
   };
 }
@@ -263,9 +267,12 @@ function visitorSale(
     ? newBoothStamp(event.id, participant.id, booth.id, nowIso)
     : null;
 
+  const packs = demoGrantForSale(prev, newTx, participant.user_id, nowIso);
+
   return {
     next: {
       ...prev,
+      digital_entitlements: packs.entitlements,
       transactions: nextTransactions,
       event_participants: prev.event_participants.map((p) => (p.id === participant.id ? updatedParticipant : p)),
       tenant_events: upsertById(prev.tenant_events, updatedBooth),
@@ -287,6 +294,7 @@ function visitorSale(
       hidden_bounty_triggered: calc.hiddenBounty.triggered,
       hidden_bounty_bonus_idr: calc.hiddenBounty.bonusIdr,
       stock_items: stock.touched,
+      unlocked_albums: packs.unlocked,
     },
   };
 }

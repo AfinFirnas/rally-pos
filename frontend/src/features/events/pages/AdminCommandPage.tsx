@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, Radar, Shield, ShieldAlert, ShieldCheck, Sparkles, Ticket } from 'lucide-react';
+import { AlertTriangle, ArrowRight, HardDrive, Radar, Shield, ShieldAlert, ShieldCheck, Sparkles, Ticket } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { pickDefaultAdminEventId } from '../../../lib/adminDefaults';
 import { FlaggedQueuePanel } from '../../sales/organizer/FlaggedQueuePanel';
 import { MasterLedgerPanel } from '../../sales/organizer/MasterLedgerPanel';
 import { useFlaggedQueue } from '../../sales/organizer/useFlaggedQueue';
 import { useMasterLedger } from '../../sales/organizer/useMasterLedger';
+import { OrganizerStoragePanel } from '../../digital/organizer/OrganizerStoragePanel';
 import { TicketingIntegrationPanel } from '../components/TicketingIntegrationPanel';
 import type { AdminFeedback } from './admin/adminFeedback';
 import { HiddenBountyPanel } from './admin/HiddenBountyPanel';
@@ -16,7 +17,7 @@ import { useBounties } from './admin/useBounties';
 import { useLifecycleTools } from './admin/useLifecycleTools';
 import { useTicketCodes } from './admin/useTicketCodes';
 
-type AdminTab = 'lifecycle' | 'tickets' | 'ticketing' | 'radar' | 'bounty_fraud';
+type AdminTab = 'lifecycle' | 'tickets' | 'ticketing' | 'radar' | 'bounty_fraud' | 'storage';
 
 /**
  * Organizer Console. The page owns the selected event, the active tab and
@@ -139,6 +140,7 @@ export const AdminCommandPage: React.FC = () => {
               { id: 'tickets', label: 'Event Ticket Codes & CSV Import', icon: Ticket },
               { id: 'ticketing', label: 'Ticket Verification', icon: ShieldCheck },
               { id: 'lifecycle', label: 'Multi-Event Lifecycle', icon: Sparkles },
+              { id: 'storage', label: 'Storage', icon: HardDrive },
             ] as const
           ).map((tab) => {
             const Icon = tab.icon;
@@ -238,6 +240,9 @@ export const AdminCommandPage: React.FC = () => {
       {activeTab === 'lifecycle' && (
         <LifecycleTab lifecycle={lifecycle} onOpenTicketing={openTicketing} goToTicketGenerator={goToTicketGenerator} />
       )}
+
+      {/* Photo pack storage and booth quotas (Phase 17b) */}
+      {activeTab === 'storage' && <OrganizerStoragePanel feedback={feedback} />}
     </div>
   );
 };

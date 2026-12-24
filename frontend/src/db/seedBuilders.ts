@@ -3,6 +3,7 @@ import { CUSTOM_AMOUNT_ITEM_NAME, withTotalBuyers } from '../features/sales/ledg
 import type {
   BoothSupporterPerk,
   DemoSeedDataset,
+  DigitalTableName,
   Event,
   EventChatMessage,
   EventParticipant,
@@ -268,7 +269,10 @@ export interface SeedAssemblyInput {
   chatMessages: EventChatMessage[];
 }
 
-export function buildDemoSeedDataset(input: SeedAssemblyInput): DemoSeedDataset {
+/** Everything but the photo packs, which seedPhotoPacks.ts adds. */
+export function buildDemoSeedDataset(
+  input: SeedAssemblyInput
+): Omit<DemoSeedDataset, DigitalTableName> {
   const brandIdByBooth = new Map<string, string>(
     input.tenantBlueprints.map((tb) => {
       const id = input.brandIdByOwner.get(tb.user_id);

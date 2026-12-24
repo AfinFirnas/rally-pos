@@ -7,6 +7,7 @@ import { cartTotalIdr, countTotalBuyers, CUSTOM_AMOUNT_ITEM_NAME } from './ledge
 import { deductStock, outOfStockMessage } from './itemStock';
 import { ApiHttpError } from '../../services/api/http';
 import { createUuid } from '../../services/api/localStore';
+import { soldAlbumId } from '../digital/demoEntitlements';
 import { CHECKOUT_FOREIGN_ITEMS_MESSAGE, CHECKOUT_ZERO_TOTAL_MESSAGE, STOCK_INVALID_MESSAGE } from './salesContracts';
 import type {
   CheckoutItemInput,
@@ -19,6 +20,10 @@ import type {
   UserRecord,
 } from '../../types/types';
 
+export interface PricedLine extends CheckoutItemInput {
+  digital_album_id?: string | null;
+}
+
 /**
  * Mirror of backend price_checkout_lines(): catalog lines always take the
  * current menu price and name (client prices/totals are ignored), ad-hoc
@@ -30,8 +35,8 @@ export function priceCheckoutLines(
   menu: readonly TenantItem[],
   brandId: string,
   keypadAmountIdr: number
-): { lines: CheckoutItemInput[]; totalIdr: number } {
-  let priced: CheckoutItemInput[];
+): { lines: PricedLine[]; totalIdr: number } {
+  let priced: PricedLine[];
   if (lines.length === 0) {
     priced = [
       { tenant_item_id: null, item_name: CUSTOM_AMOUNT_ITEM_NAME, unit_price_idr: keypadAmountIdr, quantity: 1 },
@@ -39,7 +44,13 @@ export function priceCheckoutLines(
   } else {
     priced = lines.map((line) => {
       if (!line.tenant_item_id) {
-        return { ...line, item_name: line.item_name.trim() || CUSTOM_AMOUNT_ITEM_NAME };
+        const { item_name, unit_price_idr, quantity } = line;
+        return {
+          tenant_item_id: null,
+          item_name: item_name.trim() || CUSTOM_AMOUNT_ITEM_NAME,
+          unit_price_idr,
+          quantity,
+        };
       }
       const item = menu.find((i) => i.id.toLowerCase() === line.tenant_item_id!.toLowerCase());
       if (!item || item.tenant_id !== brandId) {
@@ -50,6 +61,8 @@ export function priceCheckoutLines(
         item_name: item.item_name,
         unit_price_idr: item.price_idr,
         quantity: line.quantity,
+        // Which photo pack the line unlocks comes from the menu, never from the client.
+        digital_album_id: soldAlbumId(item),
       };
     });
   }
@@ -83,7 +96,7 @@ export function demoDeductStock(
 /** Immutable receipt lines for a sale (lines already server-priced). */
 export function toTransactionItems(
   transactionId: string,
-  pricedLines: readonly CheckoutItemInput[],
+  pricedLines: readonly PricedLine[],
   createdAt: string
 ): TransactionItem[] {
   return pricedLines.map((line) => ({
@@ -94,6 +107,7 @@ export function toTransactionItems(
     unit_price_idr: line.unit_price_idr,
     quantity: line.quantity,
     subtotal_idr: line.unit_price_idr * line.quantity,
+    digital_album_id: line.digital_album_id ?? null,
     created_at: createdAt,
   }));
 }
