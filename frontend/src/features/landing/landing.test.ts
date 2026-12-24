@@ -292,11 +292,10 @@ test('/auth is the focused card only: no duplicate marketing hero', () => {
   assert.match(auth, /Continue with Google/);
 });
 
-test('route changes scroll to top (except #hash links); router v7 future flags on', () => {
+test('route changes scroll to top (except #hash links)', () => {
   const app = read('App.tsx');
   assert.match(read('components/layout/RouteGuards.tsx'), /if \(!hash\) window\.scrollTo\(0, 0\)/);
   assert.match(app, /<ScrollToTop \/>/);
-  assert.match(app, /future=\{\{ v7_startTransition: true, v7_relativeSplatPath: true \}\}/);
 });
 
 test('landing sections share scroll-mt-20 below the sticky navbar', () => {

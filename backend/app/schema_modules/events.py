@@ -1,18 +1,24 @@
 from __future__ import annotations
 
 from datetime import date
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
 from .common import (
+    BRAND_DESCRIPTION_MAX_LENGTH,
     DEFAULT_MEETUP_LOCATIONS,
+    EVENT_DESCRIPTION_MAX_LENGTH,
     EVENT_TIME_MAX_LENGTH,
     MAX_SCORING_IDR,
     MAX_STAMP_BONUS_POINTS,
+    MAX_TICKETS_PER_IMPORT,
+    MAX_VENUE_NAMES,
+    TICKET_CODE_MAX_LENGTH,
     TicketRoleType,
     UserTypeCode,
     VENUE_LOCATION_MAX_LENGTH,
+    VENUE_NAME_MAX_LENGTH,
     check_event_date_range,
     clean_optional_text,
     normalize_meetup_locations,
@@ -67,14 +73,16 @@ class EventDetailResponse(BaseModel):
 class CheckInRequest(BaseModel):
     """Merchant tickets register a booth (tenant_events) for the caller's brand."""
 
-    uid_code: str = Field(min_length=3)
+    uid_code: str = Field(min_length=3, max_length=TICKET_CODE_MAX_LENGTH)
     booth_number: str | None = Field(default=None, max_length=20)
     tenant_id: str | None = None
     brand_name: str | None = Field(
         default=None, max_length=100, validation_alias=AliasChoices("brand_name", "booth_name")
     )
     brand_description: str | None = Field(
-        default=None, validation_alias=AliasChoices("brand_description", "booth_bio")
+        default=None,
+        max_length=BRAND_DESCRIPTION_MAX_LENGTH,
+        validation_alias=AliasChoices("brand_description", "booth_bio"),
     )
 
 
@@ -93,14 +101,16 @@ class CheckInResponse(BaseModel):
 
 
 class LinkBoothRequest(BaseModel):
-    uid_code: str = Field(min_length=3)
+    uid_code: str = Field(min_length=3, max_length=TICKET_CODE_MAX_LENGTH)
     booth_number: str | None = Field(default=None, max_length=20)
     tenant_id: str | None = None
     brand_name: str | None = Field(
         default=None, max_length=100, validation_alias=AliasChoices("brand_name", "booth_name")
     )
     brand_description: str | None = Field(
-        default=None, validation_alias=AliasChoices("brand_description", "bio")
+        default=None,
+        max_length=BRAND_DESCRIPTION_MAX_LENGTH,
+        validation_alias=AliasChoices("brand_description", "bio"),
     )
 
 
@@ -114,7 +124,7 @@ class CreateTenantProfileRequest(BaseModel):
     )
     description: str | None = Field(
         default=None,
-        max_length=500,
+        max_length=BRAND_DESCRIPTION_MAX_LENGTH,
         validation_alias=AliasChoices("description", "brand_description", "bio"),
     )
     qris_payload: str | None = Field(default=None, max_length=600)
@@ -172,8 +182,8 @@ class EventScheduleFields(BaseModel):
 
 class CreateEventRequest(EventScheduleFields):
     name: str = Field(min_length=2, max_length=120)
-    description: str = ""
-    min_stamp_spend_idr: int = Field(ge=0)
+    description: str = Field(default="", max_length=EVENT_DESCRIPTION_MAX_LENGTH)
+    min_stamp_spend_idr: int = Field(ge=0, le=MAX_SCORING_IDR)
     stamp_bonus_points: int = Field(default=DEFAULT_STAMP_BONUS_POINTS, ge=0, le=MAX_STAMP_BONUS_POINTS)
     spend_point_step: int = Field(default=DEFAULT_SPEND_POINT_STEP, gt=0, le=MAX_SCORING_IDR)
     # null = no cap.
@@ -181,9 +191,11 @@ class CreateEventRequest(EventScheduleFields):
         default=DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH, ge=0, le=MAX_SCORING_IDR
     )
     admin_void_pin: str = Field(min_length=4, max_length=32)
-    cold_bounty_multiplier: float = Field(default=1.5, ge=1.0)
-    hidden_bounty_bonus_idr: int = Field(default=25000, ge=0)
-    venue_zones: list[str] | None = None
+    cold_bounty_multiplier: float = Field(default=1.5, ge=1.0, le=5.0)
+    hidden_bounty_bonus_idr: int = Field(default=25000, ge=0, le=MAX_SCORING_IDR)
+    venue_zones: list[Annotated[str, Field(max_length=VENUE_NAME_MAX_LENGTH)]] | None = Field(
+        default=None, max_length=MAX_VENUE_NAMES
+    )
     meetup_locations: list[str] = Field(default_factory=lambda: list(DEFAULT_MEETUP_LOCATIONS))
     ticketing_verification: TicketingConfigIn | None = None
 
@@ -232,7 +244,7 @@ class UpdateEventStatusResponse(BaseModel):
 
 
 class TicketImportItem(BaseModel):
-    uid_code: str = Field(min_length=3, max_length=64)
+    uid_code: str = Field(min_length=3, max_length=TICKET_CODE_MAX_LENGTH)
     role_type: TicketRoleType
 
 
@@ -240,7 +252,7 @@ class CreateEventTicketsRequest(BaseModel):
     mode: Literal["generate", "import"]
     role_type: TicketRoleType | None = None
     count: int | None = Field(default=10, ge=1, le=50)
-    tickets: list[TicketImportItem] | None = None
+    tickets: list[TicketImportItem] | None = Field(default=None, max_length=MAX_TICKETS_PER_IMPORT)
 
     @model_validator(mode="after")
     def validate_mode_fields(self) -> "CreateEventTicketsRequest":

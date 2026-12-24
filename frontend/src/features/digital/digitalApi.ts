@@ -270,7 +270,8 @@ function putFile(
     for (const [name, value] of Object.entries(upload.headers)) xhr.setRequestHeader(name, value);
     xhr.upload.onprogress = (e) => onProgress?.(e.loaded);
     xhr.onload = settle(() =>
-      xhr.status >= 200 && xhr.status < 300
+      // 412: an earlier try already stored this very file (links never overwrite).
+      (xhr.status >= 200 && xhr.status < 300) || xhr.status === 412
         ? resolve()
         : reject(new ApiHttpError('The upload did not finish. Please try this photo again.', xhr.status))
     );

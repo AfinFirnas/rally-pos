@@ -196,5 +196,7 @@ export const boothFullMessage = (leftBytes: number, quotaBytes: number) =>
   )}. Delete photos you no longer sell, or ask the organizer for more space.`;
 export const albumOnMenuMessage = (itemName: string) =>
   `"${itemName}" still sells this photo pack. Change or delete that menu item first.`;
+export const photoOwnedMessage = (owners: number) =>
+  `${owners === 1 ? '1 buyer owns' : `${owners} buyers own`} this photo pack, so its photos cannot be deleted.`;
 export const albumOwnedMessage = (owners: number) =>
   `${owners === 1 ? '1 buyer owns' : `${owners} buyers own`} this photo pack, so it cannot be deleted. You can still stop selling it.`;

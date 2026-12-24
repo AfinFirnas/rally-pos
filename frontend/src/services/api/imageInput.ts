@@ -1,7 +1,8 @@
 import { isAcceptableSquareImageUrl } from '../../lib/squareImage';
 import { ApiHttpError } from './http';
 
-const INVALID_IMAGE_MESSAGE = 'Image must be a PNG, JPEG or WebP upload, an http(s) link, or a /path.';
+const INVALID_IMAGE_MESSAGE =
+  'Image must be a PNG, JPEG or WebP upload. Links to other sites are not supported.';
 
 /** Trim an avatar / item image; '' and null mean "remove". Throws on invalid values. */
 export function cleanImageUrl(value: string | null): string | null {

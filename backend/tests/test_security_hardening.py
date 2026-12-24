@@ -296,14 +296,12 @@ class BootstrapRedactionTests(unittest.TestCase):
         self.assertEqual(out["username"], "Anonymous")
         self.assertIsNone(out["avatar_url"])
 
-    def test_pass_code_only_for_owner_organizer_and_event_booths(self) -> None:
+    def test_pass_code_only_for_owner_organizer_and_the_booth_that_scanned_it(self) -> None:
         self.assertEqual(visibility.sanitize_participant_for_viewer(self.participant(), None)["qr_code"], "")
         self.assertEqual(visibility.sanitize_participant_for_viewer(self.participant(), self.viewer)["qr_code"], "")
-        booth_view = visibility.sanitize_participant_for_viewer(self.participant(), self.viewer, frozenset({EVENT_ID}))
+        booth_view = visibility.sanitize_participant_for_viewer(self.participant(), self.viewer, scanned=True)
         self.assertEqual(booth_view["qr_code"], "EV-ABC234")
-        self.assertEqual(booth_view["actual_spent_idr"], 0)
-        other_event = visibility.sanitize_participant_for_viewer(self.participant(), self.viewer, frozenset({"x"}))
-        self.assertEqual(other_event["qr_code"], "")
+        self.assertEqual((booth_view["actual_spent_idr"], booth_view["leaderboard_idr"]), (0, 0))
         organizer_view = visibility.sanitize_participant_for_viewer(self.participant(), self.organizer)
         self.assertEqual(organizer_view["qr_code"], "EV-ABC234")
 

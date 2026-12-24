@@ -63,9 +63,7 @@ class Phase13ItemStockDbTests(unittest.TestCase):
     def setUp(self) -> None:
         from app import live_events
         from app.sales import checkout
-        from app.sales.void_pin import void_pin_limiter
 
-        void_pin_limiter.reset()
         patcher = mock.patch.object(checkout, "settings", dataclasses.replace(checkout.settings, pos_cooldown_seconds=0))
         patcher.start()
         self.addCleanup(patcher.stop)

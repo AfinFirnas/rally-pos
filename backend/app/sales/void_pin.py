@@ -1,4 +1,5 @@
-"""Organizer Void PIN hardening: constant-time comparison + failed-attempt rate limit."""
+"""Organizer Void PIN: constant-time comparison, and the in-process limiter
+that name checks use. Wrong PINs are counted in rate_limit (limits.VOID_PIN)."""
 
 from __future__ import annotations
 
@@ -9,17 +10,15 @@ import time
 from collections import deque
 from collections.abc import Callable
 
-VOID_PIN_MAX_FAILURES = 5
-VOID_PIN_WINDOW_SECONDS = 60.0
+from ..rate_limit import wait_text
 
 INVALID_VOID_PIN_MESSAGE = "INVALID_VOID_PIN: Invalid Organizer Admin PIN."
 
 
 def void_pin_locked_message(retry_after_seconds: int) -> str:
-    unit = "second" if retry_after_seconds == 1 else "seconds"
     return (
         "VOID_PIN_LOCKED: Too many incorrect Void PIN attempts. "
-        f"Try again in {retry_after_seconds} {unit}."
+        f"Try again in {wait_text(retry_after_seconds)}."
     )
 
 
@@ -41,8 +40,8 @@ class SlidingWindowLimiter:
 
     def __init__(
         self,
-        max_failures: int = VOID_PIN_MAX_FAILURES,
-        window_seconds: float = VOID_PIN_WINDOW_SECONDS,
+        max_failures: int,
+        window_seconds: float,
         clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.max_failures = max_failures
@@ -84,6 +83,3 @@ class SlidingWindowLimiter:
                 self._failures.clear()
             else:
                 self._failures.pop(key, None)
-
-
-void_pin_limiter = SlidingWindowLimiter()

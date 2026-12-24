@@ -135,6 +135,8 @@ export interface Event {
    */
   ticketing_provider_type?: 'kyuucon_2026' | 'custom_rest' | 'mock' | null;
   ticketing_enabled?: boolean;
+  /** Visitor count from the server, which does not list every visitor to everyone. */
+  participants_count?: number | null;
 }
 
 export interface TicketUid {
@@ -151,11 +153,14 @@ export interface EventParticipant {
   id: string;
   event_id: string;
   user_id: string;
+  /** Pass code; '' unless it is yours, you scanned it, or you are an organizer. */
   qr_code: string;
   actual_spent_idr: number;
   leaderboard_idr: number;
   /** Event leaderboard points from the server; missing / null = compute them (scoring.ts). */
   leaderboard_points?: number | null;
+  /** Stamps collected, from the server; missing / null = count dataset.stamps. */
+  stamps_count?: number | null;
   streak_expires_at: string | null;
   created_at: string;
   updated_at: string;

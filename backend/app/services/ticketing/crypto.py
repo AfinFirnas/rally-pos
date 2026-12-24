@@ -9,8 +9,12 @@ rotation). Each is either a Fernet key (`Fernet.generate_key()`) or any
 passphrase of 32+ characters, which is stretched with HKDF-SHA256.
 
 Instead of storing a key, an organizer may name an environment variable
-(`secret_env_key`); only KYUUCON_* / TICKETING_* names are accepted, so a
-config can never point at unrelated process secrets such as JWT_SECRET.
+(`secret_env_key`). Two rules keep that from handing server secrets to a host
+the organizer picked:
+  * only KYUUCON_* / TICKETING_* names, minus the ones that belong to the
+    server itself (sign-in with KYUUCON, the master key);
+  * the value is only sent to KYUUCON's own API or to hosts that the server
+    operator listed in TICKETING_ENV_KEY_HOSTS.
 """
 
 from __future__ import annotations
@@ -18,12 +22,17 @@ from __future__ import annotations
 import base64
 import os
 import re
+from urllib.parse import urlsplit
 
 from cryptography.fernet import Fernet, InvalidToken, MultiFernet
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from .models import KYUUCON_DEFAULT_ENDPOINT
+
 MASTER_KEY_ENV = "TICKETING_MASTER_KEY"
+ENV_KEY_HOSTS_ENV = "TICKETING_ENV_KEY_HOSTS"
+_RESERVED_ENV_PREFIXES = ("KYUUCON_SSO_", MASTER_KEY_ENV)
 SECRET_ENV_KEY_RE = re.compile(r"^(KYUUCON|TICKETING)_[A-Z0-9_]{1,58}$")
 _HKDF_SALT = b"rallypos-ticketing-secrets-v1"
 _MIN_PASSPHRASE = 32
@@ -91,13 +100,27 @@ def validate_secret_env_key(name: str | None) -> str | None:
     if name is None or not name.strip():
         return None
     clean = name.strip()
-    if not SECRET_ENV_KEY_RE.fullmatch(clean) or clean == MASTER_KEY_ENV:
+    if not SECRET_ENV_KEY_RE.fullmatch(clean):
         raise ValueError("Secret env var must be named KYUUCON_* or TICKETING_* (e.g. KYUUCON_API_KEY).")
+    if clean.startswith(_RESERVED_ENV_PREFIXES):
+        raise ValueError(f"{clean} belongs to the server and can't be used as a ticketing API key.")
     return clean
 
 
-def read_env_secret(name: str | None) -> str | None:
-    if not name:
+def env_secret_allowed_for(target_url: str | None) -> bool:
+    """May a server-side key be sent to this address?"""
+    allowed = {urlsplit(KYUUCON_DEFAULT_ENDPOINT).hostname}
+    allowed.update(h.strip().lower() for h in os.getenv(ENV_KEY_HOSTS_ENV, "").split(",") if h.strip())
+    try:
+        parts = urlsplit((target_url or "").strip())
+        return parts.scheme.lower() == "https" and parts.hostname in allowed
+    except ValueError:
+        return False
+
+
+def read_env_secret(name: str | None, target_url: str | None) -> str | None:
+    """The key in environment variable `name`, if it may be sent to target_url."""
+    if not name or not env_secret_allowed_for(target_url):
         return None
     try:
         clean = validate_secret_env_key(name)

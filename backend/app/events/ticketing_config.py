@@ -9,18 +9,21 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import HTTPException, status
 from psycopg import Connection, errors as pg_errors
 
+from ..config import is_development
 from ..schemas import TicketingConfigIn, TicketingConfigOut, TicketingTestResponse
 from ..services.ticketing import MIGRATION_009_MISSING, TicketingConfigError, VerificationOutcome, verification_service
-from ..services.ticketing.adapters import parse_custom_adapter_config
+from ..services.ticketing.adapters import MOCK_NOT_ALLOWED_MESSAGE, parse_custom_adapter_config
 from ..services.ticketing.crypto import (
     SecretDecryptError,
     SecretStoreUnavailable,
     decrypt_secret,
     encrypt_secret,
+    env_secret_allowed_for,
     is_secret_store_configured,
     read_env_secret,
     validate_secret_env_key,
@@ -28,7 +31,13 @@ from ..services.ticketing.crypto import (
 from ..services.ticketing.http import run_with_client
 from ..services.ticketing.models import KYUUCON_DEFAULT_ENDPOINT, TicketingConfig
 from ..services.ticketing.redaction import secret_hint
-from ..services.ticketing.service import TicketingMigrationMissing, default_config_row, fetch_config_row, jsonb
+from ..services.ticketing.service import (
+    TicketingMigrationMissing,
+    default_config_row,
+    fetch_config_row,
+    jsonb,
+    lookup_target,
+)
 from ..services.ticketing.ssrf import ensure_public_url
 
 PROVIDER_LABELS = {
@@ -37,6 +46,14 @@ PROVIDER_LABELS = {
     "mock": "Mock / Demo",
 }
 INVALID_CONFIG_VALUE = "Ticketing config has an invalid value."
+REENTER_SECRETS_MESSAGE = (
+    "The ticketing address changed. Enter the API key and signing secret again: "
+    "the saved ones are never sent to a new address."
+)
+ENV_KEY_HOST_MESSAGE = (
+    "This server key may only be used with KYUUCON's own API. "
+    "Enter an API key for this address, or ask the server operator to allow it."
+)
 
 
 def iso(value: Any) -> str | None:
@@ -49,6 +66,18 @@ def migration_missing() -> HTTPException:
 
 def unprocessable(message: str) -> HTTPException:
     return HTTPException(status_code=422, detail=message)
+
+
+def _row_target(row: dict[str, Any]) -> str | None:
+    return lookup_target(row["provider_type"], row["endpoint_url"], row.get("custom_adapter_config"))
+
+
+def _origin(url: str | None) -> tuple[str, str | None, int | None] | None:
+    if not url:
+        return None
+    parts = urlsplit(url.strip())
+    scheme = parts.scheme.lower()
+    return scheme, parts.hostname, parts.port or {"https": 443, "http": 80}.get(scheme)
 
 
 def _placeholder_url(template: str) -> str:
@@ -83,7 +112,7 @@ def config_out(row: dict[str, Any]) -> TicketingConfigOut:
     env_key = row.get("secret_env_key")
     if row.get("api_key_encrypted"):
         source = "stored"
-    elif env_key and read_env_secret(env_key):
+    elif env_key and read_env_secret(env_key, _row_target(row)):
         source = "env"
     else:
         source = "none"
@@ -193,6 +222,8 @@ def resolve_input(
     Returns (columns to store, runtime config with plaintext secrets).
     """
     provider = payload.provider_type
+    if provider == "mock" and not is_development():
+        raise unprocessable(MOCK_NOT_ALLOWED_MESSAGE)
     endpoint = _resolve_endpoint(payload, row)
     try:
         env_key = validate_secret_env_key(payload.secret_env_key)
@@ -203,9 +234,17 @@ def resolve_input(
 
     # Secrets: plaintext only in memory; encrypted at rest.
     saved_api_key, saved_signing = _saved_secrets(row)
+    target = lookup_target(provider, endpoint, custom)
+    if target is not None and _origin(target) != _origin(_row_target(row)):
+        reuses_key = row.get("api_key_encrypted") and not payload.api_key and not payload.clear_api_key
+        reuses_signing = row.get("signing_secret_encrypted") and not payload.signing_secret and not payload.clear_signing_secret
+        if reuses_key or reuses_signing:
+            raise unprocessable(REENTER_SECRETS_MESSAGE)
     api_key = None if payload.clear_api_key else (payload.api_key or saved_api_key)
     signing = None if payload.clear_signing_secret else (payload.signing_secret or saved_signing)
-    runtime_api_key = api_key or read_env_secret(env_key)
+    runtime_api_key = api_key or read_env_secret(env_key, target)
+    if not api_key and env_key and target is not None and not env_secret_allowed_for(target):
+        raise unprocessable(ENV_KEY_HOST_MESSAGE)
 
     if payload.enabled and provider != "mock" and not runtime_api_key:
         raise unprocessable("Add an API key (or a KYUUCON_* env var name) before enabling live verification.")

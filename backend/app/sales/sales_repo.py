@@ -34,10 +34,10 @@ def fetch_participant_by_qr(
     cur.execute(
         f"""
         SELECT * FROM public.event_participants
-        WHERE event_id = %s AND UPPER(qr_code) = %s
+        WHERE event_id = %s AND (UPPER(qr_code) = %s OR id::text = LOWER(%s))
         {"FOR UPDATE" if for_update else ""}
         """,
-        (event_id, normalized_qr),
+        (event_id, normalized_qr, normalized_qr),
     )
     return cur.fetchone()
 

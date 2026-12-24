@@ -1,28 +1,67 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { QRCodeSVG } from 'qrcode.react';
 import { ArrowRight, QrCode } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { formatPoints, participantPoints } from '../features/sales/scoring';
+import type { ParticipantLookupResponse } from '../features/events/eventContracts';
+import { ticketingApi } from '../features/events/ticketingApi';
+
+/** Booth owners do not hold visitors' codes: ask the server at their live events. */
+function useBoothPassLookup(code: string, eventIds: string[], skip: boolean): ParticipantLookupResponse | null {
+  const [found, setFound] = useState<ParticipantLookupResponse | null>(null);
+  const eventKey = eventIds.join(',');
+  useEffect(() => {
+    setFound(null);
+    if (skip || !code || !eventKey) return undefined;
+    let cancelled = false;
+    void (async () => {
+      for (const eventId of eventKey.split(',')) {
+        const res = await ticketingApi.lookupParticipantForPos(eventId, code).catch(() => null);
+        if (cancelled) return;
+        if (res) return setFound(res);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [code, eventKey, skip]);
+  return found;
+}
 
 export const QrPassShortcutPage: React.FC = () => {
   const { code } = useParams<{ code: string }>();
-  const { dataset } = useApp();
+  const { dataset, currentUser } = useApp();
   const normalizedCode = (code ?? '').trim().toUpperCase();
 
-  const match = useMemo(() => {
-    const participant = dataset.event_participants.find(
-      (p) => p.qr_code.toUpperCase() === normalizedCode
+  const known = useMemo(
+    () => dataset.event_participants.find((p) => p.qr_code && p.qr_code.toUpperCase() === normalizedCode),
+    [dataset.event_participants, normalizedCode]
+  );
+  const boothEventIds = useMemo(() => {
+    const live = new Set(dataset.events.filter((e) => e.status === 'active').map((e) => e.id));
+    const myBrands = new Set(
+      dataset.tenants.filter((t) => currentUser && t.owner_user_id === currentUser.id).map((t) => t.id)
     );
+    const mine = dataset.tenant_events.filter((b) => myBrands.has(b.tenant_id));
+    return [...new Set(mine.map((b) => b.event_id))].filter((id) => live.has(id));
+  }, [currentUser, dataset.events, dataset.tenant_events, dataset.tenants]);
+  const lookedUp = useBoothPassLookup(normalizedCode, boothEventIds, Boolean(known));
+
+  const match = useMemo(() => {
+    const participant = known ?? lookedUp?.participant;
     if (!participant) return null;
     const event = dataset.events.find((e) => e.id === participant.event_id);
-    const user = dataset.users.find((u) => u.id === participant.user_id);
-    const stampsCount = dataset.stamps.filter(
-      (s) => s.event_id === participant.event_id && s.participant_id === participant.id
-    ).length;
+    const username =
+      dataset.users.find((u) => u.id === participant.user_id)?.username ?? lookedUp?.username;
+    const stampsCount =
+      participant.stamps_count ??
+      dataset.stamps.filter(
+        (s) => s.event_id === participant.event_id && s.participant_id === participant.id
+      ).length;
     const points = participantPoints(participant, event, dataset.transactions);
-    return { participant, event, user, stampsCount, points };
-  }, [dataset, normalizedCode]);
+    return { participant, event, username, stampsCount, points };
+  }, [dataset, known, lookedUp]);
 
   if (!match) {
     return (
@@ -49,7 +88,7 @@ export const QrPassShortcutPage: React.FC = () => {
           {match.event?.name ?? 'Visitor Checkout QR'}
         </p>
         <h1 className="mt-2 text-xl font-extrabold text-ink">
-          {match.user?.username ?? 'Visitor'}
+          {match.username ?? 'Visitor'}
         </h1>
         <p className="mt-1 text-xs text-ink-muted tabular-nums">
           Leaderboard:{' '}

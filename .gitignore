@@ -8,3 +8,10 @@ backend/.env
 
 # Photo packs uploaded with STORAGE_BACKEND=local
 backend/storage/
+
+# Database dumps, project archives and screenshots: they hold real accounts,
+# password hashes and copies of .env
+db-backups/
+*.dump
+/*.zip
+screenshots/

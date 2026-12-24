@@ -48,7 +48,7 @@ def pos_checkout(
 
     # Phase 12: a verified event re-checks the visitor's ticket (or trusts a
     # pass scan from the last few minutes) before any lock is taken.
-    verify_checkout_visitor(conn, payload)
+    verify_checkout_visitor(conn, payload, current_user)
 
     claim = KeyClaim()
     notices: Notices = []
@@ -87,9 +87,7 @@ def pos_reverse(
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> PosReverseResponse:
     pin = PinCheck.for_request(payload.admin_void_pin, current_user)
-    pin.raise_if_locked_out()
-
-    with conn.transaction():
+    with pin.limit_guesses(conn), conn.transaction():
         with conn.cursor() as cur:
             response, tx = reverse_sale(cur, transaction_id=payload.transaction_id, current_user=current_user, pin=pin)
 

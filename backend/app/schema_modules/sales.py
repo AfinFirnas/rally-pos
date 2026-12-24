@@ -5,7 +5,15 @@ from uuid import UUID
 from pydantic import AliasChoices, BaseModel, Field, field_validator, model_validator
 
 from ..media import normalize_image_url
-from .common import MAX_STOCK_QTY, ItemType, normalize_social_handle
+from .common import (
+    BRAND_DESCRIPTION_MAX_LENGTH,
+    MAX_PRICE_IDR,
+    MAX_SALE_IDR,
+    MAX_SORT_ORDER,
+    MAX_STOCK_QTY,
+    ItemType,
+    normalize_social_handle,
+)
 from .digital import UnlockedAlbumOut
 from .domain import (
     EventParticipantOut,
@@ -27,7 +35,7 @@ class UpdateBoothProfileRequest(BaseModel):
         max_length=100,
         validation_alias=AliasChoices("brand_name", "booth_name"),
     )
-    description: str | None = None
+    description: str | None = Field(default=None, max_length=BRAND_DESCRIPTION_MAX_LENGTH)
     default_stamp_image_url: str | None = None
     booth_number: str | None = Field(default=None, min_length=1, max_length=20)
     stamp_image_url: str | None = None
@@ -38,6 +46,11 @@ class UpdateBoothProfileRequest(BaseModel):
     @classmethod
     def _clean_social_handle(cls, v: str | None) -> str | None:
         return normalize_social_handle(v)
+
+    @field_validator("default_stamp_image_url", "stamp_image_url")
+    @classmethod
+    def _clean_stamp(cls, v: str | None) -> str | None:
+        return normalize_image_url(v, allow_svg=True)
 
 
 class TenantEnvelope(BaseModel):
@@ -58,8 +71,8 @@ ITEM_NEEDS_ALBUM_MESSAGE = "Choose the photo pack this item unlocks."
 
 class CreateBoothItemRequest(BaseModel):
     item_name: str = Field(min_length=1, max_length=100)
-    price_idr: int = Field(gt=0)
-    sort_order: int | None = None
+    price_idr: int = Field(gt=0, le=MAX_PRICE_IDR)
+    sort_order: int | None = Field(default=None, ge=0, le=MAX_SORT_ORDER)
     is_active: bool = True
     image_url: str | None = None
     stock_qty: int | None = Field(default=None, ge=0, le=MAX_STOCK_QTY)
@@ -88,9 +101,9 @@ class UpdateBoothItemRequest(BaseModel):
     """
 
     item_name: str | None = Field(default=None, min_length=1, max_length=100)
-    price_idr: int | None = Field(default=None, gt=0)
+    price_idr: int | None = Field(default=None, gt=0, le=MAX_PRICE_IDR)
     is_active: bool | None = None
-    sort_order: int | None = None
+    sort_order: int | None = Field(default=None, ge=0, le=MAX_SORT_ORDER)
     image_url: str | None = None
     stock_qty: int | None = Field(default=None, ge=0, le=MAX_STOCK_QTY)
     item_type: ItemType | None = None
@@ -141,7 +154,7 @@ class CheckoutItemIn(BaseModel):
         default=None, validation_alias=AliasChoices("tenant_item_id", "item_id")
     )
     item_name: str = Field(min_length=1, max_length=120)
-    unit_price_idr: int = Field(ge=0, le=999_999_999)
+    unit_price_idr: int = Field(ge=0, le=MAX_PRICE_IDR)
     quantity: int = Field(gt=0, le=999)
 
 
@@ -155,10 +168,10 @@ class PosCheckoutRequest(BaseModel):
     tenant_event_id: str = Field(validation_alias=AliasChoices("tenant_event_id", "tenant_id"))
     buyer_qr_code: str | None = Field(
         default=None,
-        max_length=32,
+        max_length=64,
         validation_alias=AliasChoices("buyer_qr_code", "visitor_code"),
     )
-    actual_amount_idr: int = Field(gt=0)
+    actual_amount_idr: int = Field(gt=0, le=MAX_SALE_IDR)
     items: list[CheckoutItemIn] | None = Field(
         default=None, max_length=100, validation_alias=AliasChoices("items", "item_summary")
     )
@@ -182,7 +195,7 @@ class PosCheckoutResponse(BaseModel):
 
 class PosReverseRequest(BaseModel):
     transaction_id: str
-    admin_void_pin: str | None = None
+    admin_void_pin: str | None = Field(default=None, max_length=64)
 
 
 class PosReverseResponse(BaseModel):

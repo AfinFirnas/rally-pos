@@ -23,7 +23,9 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from psycopg import Connection, Cursor, errors as pg_errors
 
 from ...database import get_db
+from ... import limits, rate_limit
 from ...identity.dependencies import require_booth, require_organizer
+from ...identity.privacy import ANONYMOUS_HANDLE
 from ...identity.roles import is_organizer
 from ...schemas import (
     EventParticipantOut,
@@ -44,6 +46,7 @@ from ...sales.booths_repo import fetch_user_booth
 from ...sales.sales_repo import participant_points, with_points
 from ..repo import event_not_found, require_event
 from ..ticket_verification import verify_participant_pass
+from ..visibility import fetch_anonymous_ids, participant_for_booth
 from ..ticketing_config import (
     PROVIDER_LABELS,
     config_out,
@@ -133,8 +136,13 @@ def lookup_participant_for_pos(
 
     Always 200 for a known pass; `ticket_verification.allowed = false` means
     the visitor must not be attached (the sale can still go ahead as Walk-Up).
+
+    A pass found by its id (picked from the visitor search instead of scanned)
+    resolves too, but without the pass code or who the ticket belongs to.
     """
     clean = code.strip()
+    misses = limits.PASS_LOOKUP_MISS.key(current_user["id"])
+    rate_limit.take(conn, limits.PASS_LOOKUP.key(current_user["id"]), misses)
     with conn.cursor() as cur:
         event = _event_or_404(cur, event_id)
         event_uuid = str(event["id"])
@@ -148,7 +156,12 @@ def lookup_participant_for_pos(
         participant = _find_participant(cur, event_id=event_uuid, code=clean)
         cur.execute("SELECT username FROM public.users WHERE id = %s", (participant["user_id"],))
         user_row = cur.fetchone()
+        username = str(user_row["username"]) if user_row else "Visitor"
+        if not is_organizer(current_user) and fetch_anonymous_ids(cur, [participant["user_id"]]):
+            username = ANONYMOUS_HANDLE
         points = participant_points(cur, event=event, participant_id=participant["id"])
+
+    rate_limit.give_back(conn, misses)
 
     verification, outcome = verify_participant_pass(
         participant, event_id=event_uuid, trigger_source="pos_pass_scan", conn=conn
@@ -159,9 +172,16 @@ def lookup_participant_for_pos(
             cur.execute("SELECT * FROM public.event_participants WHERE id = %s", (participant["id"],))
             participant = cur.fetchone() or participant
 
+    scanned = clean.upper() == str(participant["qr_code"]).upper()
+    if verification is not None and not (scanned or is_organizer(current_user)):
+        verification = verification.model_copy(
+            update={"holder_name": None, "ticket_tier": None, "ticket_code_masked": None}
+        )
+    with conn.cursor() as cur:
+        seen = participant_for_booth(cur, with_points(participant, points), current_user, scanned=scanned)
     return ParticipantLookupResponse(
-        participant=EventParticipantOut.model_validate(with_points(participant, points)),
-        username=str(user_row["username"]) if user_row else "Visitor",
+        participant=EventParticipantOut.model_validate(seen),
+        username=username,
         ticket_verification=verification,
     )
 

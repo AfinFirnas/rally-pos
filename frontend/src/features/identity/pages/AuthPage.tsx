@@ -14,7 +14,7 @@ import {
 import { type DemoPresetRole, useApp } from '../../../context/AppContext';
 import { soundFeedback } from '../../../lib/soundFeedback';
 import { safeRedirectPath } from '../../sales/walkUp';
-import { displayNameFormatError } from '../accountSettings';
+import { displayNameFormatError, NEW_PASSWORD_MIN_LENGTH } from '../accountSettings';
 import {
   blocksSubmit,
   displayNameCheckMessage,
@@ -106,8 +106,13 @@ export const AuthPage: React.FC = () => {
       setError('Please enter a valid email address.');
       return;
     }
-    if (password.length < 6) {
-      setError('Password must be at least 6 characters.');
+    if (!password) {
+      setError('Please enter your password.');
+      return;
+    }
+    // Only for new passwords: an existing account may still have a shorter one.
+    if (mode === 'register' && password.length < NEW_PASSWORD_MIN_LENGTH) {
+      setError(`Password must be at least ${NEW_PASSWORD_MIN_LENGTH} characters.`);
       return;
     }
 
@@ -142,7 +147,7 @@ export const AuthPage: React.FC = () => {
     }
   };
 
-  const handleKyuuconLogin = () => {
+  const handleKyuuconLogin = async () => {
     setError(null);
     if (!kyuucon?.enabled) return;
     if (kyuucon.mode === 'demo' || isDemoMode) {
@@ -150,7 +155,12 @@ export const AuthPage: React.FC = () => {
       return;
     }
     setKyuuconBusy(true);
-    beginKyuuconSignIn(afterAuthPath);
+    try {
+      await beginKyuuconSignIn(afterAuthPath);
+    } catch (err) {
+      setKyuuconBusy(false);
+      setError(err instanceof Error ? err.message : 'KYUUCON sign-in failed.');
+    }
   };
 
   const handleDemoKyuuconChoice = async (account: DemoKyuuconAccount) => {
@@ -329,7 +339,8 @@ export const AuthPage: React.FC = () => {
                   setPassword(e.target.value);
                   if (error) setError(null);
                 }}
-                placeholder="Minimum 6 characters"
+                placeholder={mode === 'register' ? `Minimum ${NEW_PASSWORD_MIN_LENGTH} characters` : 'Your password'}
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
                 className="tm-input min-h-[44px] w-full px-3.5 py-2.5 pr-11 text-sm"
               />
               <button
@@ -407,7 +418,7 @@ export const AuthPage: React.FC = () => {
 
         {kyuucon?.enabled && (
           <div className="mt-2.5">
-            <KyuuconButton onClick={handleKyuuconLogin} busy={kyuuconBusy} />
+            <KyuuconButton onClick={() => void handleKyuuconLogin()} busy={kyuuconBusy} />
           </div>
         )}
         <DemoKyuuconModal

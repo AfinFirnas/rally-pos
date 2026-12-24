@@ -62,19 +62,20 @@ function organizerBoothIds(ds: DemoSeedDataset, eventId: string): Set<string> {
   );
 }
 
+/** Same length as the server's codes (backend app/events/codes.py). */
+const TICKET_RANDOM_LENGTH = 8;
+
 function generateTicketCode(role: TicketRoleType, existingSet: Set<string>): string {
   const suffix = role === 'merchant' ? 'SLR' : 'BYR';
   const cryptoApi = globalThis.crypto;
   for (let attempt = 0; attempt < 30; attempt++) {
     let mid = '';
     if (cryptoApi?.getRandomValues) {
-      const buf = new Uint8Array(4);
+      const buf = new Uint8Array(TICKET_RANDOM_LENGTH);
       cryptoApi.getRandomValues(buf);
-      for (let i = 0; i < 4; i++) {
-        mid += TICKET_ALPHABET[buf[i] % TICKET_ALPHABET.length];
-      }
+      for (const byte of buf) mid += TICKET_ALPHABET[byte % TICKET_ALPHABET.length];
     } else {
-      mid = Math.random().toString(36).slice(2, 6).toUpperCase();
+      mid = Math.random().toString(36).slice(2, 2 + TICKET_RANDOM_LENGTH).toUpperCase();
     }
     const candidate = `TKT-${mid}-${suffix}`;
     if (!existingSet.has(candidate)) {

@@ -10,6 +10,10 @@ delete_photo / delete_album
 The row exists from the reservation on, so the database never counts less than
 what is stored. An upload that is not confirmed gives its space back after
 RESERVATION_TTL, at the next upload anywhere.
+
+An upload link works only for a photo that is waiting for its file. R2 cannot
+withdraw a link early, so files deleted while theirs still works are listed in
+deleted_photo_files: they keep counting, and are removed once more after that.
 """
 
 from __future__ import annotations
@@ -22,6 +26,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from psycopg import Cursor
 
+from ..database import pool
 from ..schemas import CreateAlbumPhotoRequest
 from . import albums, quota
 from .storage import (
@@ -52,12 +57,50 @@ def album_owned_message(owner_count: int) -> str:
     return f"{people} this photo pack, so it cannot be deleted. You can still stop selling it."
 
 
+def photo_owned_message(owner_count: int) -> str:
+    people = "1 buyer owns" if owner_count == 1 else f"{owner_count} buyers own"
+    return f"{people} this photo pack, so its photos cannot be deleted."
+
+
 def album_on_menu_message(item_name: str) -> str:
     return f'"{item_name}" still sells this photo pack. Change or delete that menu item first.'
 
 
 def _file_keys(photo: Row) -> list[str]:
     return [photo["master_object_key"], photo["preview_object_key"]]
+
+
+def _delete_files(cur: Cursor[Row], storage: StorageProvider, photos: list[Row], *, tenant_id: Any) -> None:
+    """Remove both files of each photo, after its row is gone."""
+    issued_after = datetime.now(timezone.utc) - storage.upload_link_lifetime
+    exposed = [photo for photo in photos if photo["created_at"] > issued_after]
+    if exposed and storage.upload_link_lifetime and quota.tracks_deleted_files(cur):
+        cur.executemany(
+            """
+            INSERT INTO public.deleted_photo_files (object_key, tenant_id, size_bytes, purge_after)
+            VALUES (%s, %s, %s, %s) ON CONFLICT (object_key) DO NOTHING
+            """,
+            [
+                (photo[f"{variant}_object_key"], tenant_id, photo[f"{variant}_size_bytes"],
+                 photo["created_at"] + storage.upload_link_lifetime)
+                for photo in exposed
+                for variant in ("master", "preview")
+            ],
+        )
+    storage.delete([key for photo in photos for key in _file_keys(photo)])
+
+
+def is_awaiting_upload(key: str) -> bool:
+    """Whether `key` belongs to a reserved photo that is not finished yet."""
+    with pool.connection() as conn, conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT 1 FROM public.digital_album_photos
+            WHERE uploaded_at IS NULL AND (master_object_key = %(key)s OR preview_object_key = %(key)s)
+            """,
+            {"key": key},
+        )
+        return cur.fetchone() is not None
 
 
 def reserve_photo(
@@ -67,6 +110,7 @@ def reserve_photo(
     quota.lock_reservations(cur)
     album = albums.lock_album(cur, tenant_id=brand["id"], album_id=album_id)
     _release_abandoned_uploads(cur, storage)
+    _purge_deleted_files(cur, storage)
     quota.check_new_photo(
         cur,
         brand=brand,
@@ -141,11 +185,23 @@ def confirm_photo(cur: Cursor[Row], storage: StorageProvider, *, tenant_id: Any,
 
 
 def delete_photo(cur: Cursor[Row], storage: StorageProvider, *, tenant_id: Any, album_id: str, photo_id: str) -> str:
-    """Remove one photo and both of its files. A storage failure rolls the row back."""
+    """Remove one photo and both of its files. A storage failure rolls the row back.
+
+    A finished photo of a pack that somebody paid for stays; stop selling the
+    pack instead. An upload that never finished can always be cancelled.
+    """
     album = albums.lock_album(cur, tenant_id=tenant_id, album_id=album_id)
     photo = albums.lock_photo(cur, album_id=album["id"], photo_id=photo_id)
+    if photo["uploaded_at"] is not None:
+        summary = albums.list_albums(cur, tenant_id, album_id=album["id"])[0]
+        if summary["owner_count"]:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT, detail=photo_owned_message(int(summary["owner_count"]))
+            )
+        if _has_open_claim(cur, album["id"]):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ALBUM_CLAIM_PENDING_MESSAGE)
     cur.execute("DELETE FROM public.digital_album_photos WHERE id = %s", (photo["id"],))
-    storage.delete(_file_keys(photo))
+    _delete_files(cur, storage, [photo], tenant_id=tenant_id)
     return str(photo["id"])
 
 
@@ -163,13 +219,10 @@ def delete_album(cur: Cursor[Row], storage: StorageProvider, *, tenant_id: Any, 
         )
     if _has_open_claim(cur, album["id"]):
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=ALBUM_CLAIM_PENDING_MESSAGE)
-    cur.execute(
-        "DELETE FROM public.digital_album_photos WHERE album_id = %s RETURNING master_object_key, preview_object_key",
-        (album["id"],),
-    )
-    keys = [key for photo in cur.fetchall() for key in _file_keys(photo)]
+    cur.execute("DELETE FROM public.digital_album_photos WHERE album_id = %s RETURNING *", (album["id"],))
+    photos = cur.fetchall()
     cur.execute("DELETE FROM public.digital_albums WHERE id = %s", (album["id"],))
-    storage.delete(keys)
+    _delete_files(cur, storage, photos, tenant_id=tenant_id)
     return str(album["id"])
 
 
@@ -205,6 +258,24 @@ def reorder_photos(cur: Cursor[Row], *, tenant_id: Any, album_id: str, photo_ids
         (photo_ids,),
     )
     return album
+
+
+def _purge_deleted_files(cur: Cursor[Row], storage: StorageProvider) -> None:
+    """Remove files deleted earlier once more, now that no link can bring them back."""
+    if not quota.tracks_deleted_files(cur):
+        return
+    cur.execute(
+        "SELECT object_key FROM public.deleted_photo_files WHERE purge_after < NOW() FOR UPDATE SKIP LOCKED LIMIT 200"
+    )
+    keys = [row["object_key"] for row in cur.fetchall()]
+    if not keys:
+        return
+    try:
+        storage.delete(keys)
+    except StorageUnavailable:
+        logger.warning("Could not purge %d deleted photo files; trying again at the next upload.", len(keys))
+        return
+    cur.execute("DELETE FROM public.deleted_photo_files WHERE object_key = ANY(%s)", (keys,))
 
 
 def _release_abandoned_uploads(cur: Cursor[Row], storage: StorageProvider) -> None:

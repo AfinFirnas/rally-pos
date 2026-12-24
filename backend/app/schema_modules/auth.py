@@ -5,21 +5,36 @@ from typing import Literal
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ..identity.display_names import normalize_display_name
-from ..identity.passwords import NEW_PASSWORD_MAX_LENGTH
+from ..identity.emails import normalize_new_email
+from ..identity.passwords import NEW_PASSWORD_MAX_LENGTH, validate_password_strength
 from ..media import normalize_image_url
 from .common import DemoPresetRole, ViewMode
 from .domain import UserOut
 
 
 class LoginRequest(BaseModel):
-    email: str = Field(min_length=3)
-    password: str = Field(min_length=1)
+    # Existing accounts keep signing in: the rules for new ones do not apply here.
+    email: str = Field(min_length=3, max_length=320)
+    password: str = Field(min_length=1, max_length=1024)
 
 
 class RegisterRequest(BaseModel):
-    email: str = Field(min_length=3)
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=320)
     username: str = Field(min_length=1, max_length=200)
-    password: str = Field(min_length=4)
+    password: str = Field(min_length=1, max_length=1024)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, v: str) -> str:
+        return normalize_new_email(v)
+
+    @field_validator("password")
+    @classmethod
+    def _strong_password(cls, v: str) -> str:
+        validate_password_strength(v)
+        return v
 
     @field_validator("username")
     @classmethod
@@ -41,12 +56,34 @@ class KyuuconSsoConfigResponse(BaseModel):
     mode: Literal["live", "mock"]
 
 
+_BROWSER_SECRET = Field(min_length=32, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+
+
+class KyuuconStartRequest(BaseModel):
+    """POST /api/auth/kyuucon/start.
+
+    `browser_secret` is a random value this browser keeps. The sign-in can only
+    be finished by sending it again, so a link from somebody else's sign-in is
+    useless.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    browser_secret: str = _BROWSER_SECRET
+    redirect: str | None = Field(default=None, max_length=512)
+
+
+class KyuuconStartResponse(BaseModel):
+    authorize_url: str
+
+
 class KyuuconCompleteRequest(BaseModel):
     """POST /api/auth/kyuucon/complete: 1-step username onboarding."""
 
     model_config = ConfigDict(extra="forbid")
 
     onboarding_token: str = Field(min_length=20, max_length=4096)
+    browser_secret: str = _BROWSER_SECRET
     display_name: str = Field(min_length=1, max_length=200)
 
     @field_validator("display_name")
@@ -61,6 +98,7 @@ class KyuuconSessionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     login_ticket: str = Field(min_length=20, max_length=4096)
+    browser_secret: str = _BROWSER_SECRET
 
 
 class DemoAuthRequest(BaseModel):

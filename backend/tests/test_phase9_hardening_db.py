@@ -65,9 +65,7 @@ class Phase9HardeningDbTests(unittest.TestCase):
     def setUp(self) -> None:
         from app import live_events
         from app.sales import checkout
-        from app.sales.void_pin import void_pin_limiter
 
-        void_pin_limiter.reset()
         # No duplicate-scan cooldown, so one visitor can buy repeatedly in a test.
         patcher = mock.patch.object(checkout, "settings", dataclasses.replace(checkout.settings, pos_cooldown_seconds=0))
         patcher.start()
@@ -337,7 +335,12 @@ class Phase9HardeningDbTests(unittest.TestCase):
         self.assertEqual(lines[ITEM_SHIKISHI].subtotal_idr, 150_000)
         self.assertEqual(lines[ITEM_SHIKISHI].item_name_snapshot, "Shikishi Print")
         self.assertEqual(lines[ITEM_STICKERS].unit_price_idr, 25_000)
-        self.assertEqual(res.participant.actual_spent_idr, 175_000)
+        # The booth is not told what this visitor spent across the event.
+        self.assertEqual((res.participant.actual_spent_idr, res.participant.qr_code), (0, ""))
+        spent = self.query_one(
+            "SELECT actual_spent_idr FROM public.event_participants WHERE id = %s", (res.participant.id,)
+        )
+        self.assertEqual(spent["actual_spent_idr"], 175_000)
         stored = self.query_one(
             "SELECT SUM(subtotal_idr)::BIGINT AS total FROM public.transaction_items WHERE transaction_id = %s",
             (res.transaction.id,),
@@ -468,19 +471,20 @@ class Phase9HardeningDbTests(unittest.TestCase):
         status_row = self.query_one("SELECT status FROM public.transactions WHERE id = %s", (sale.transaction.id,))
         self.assertEqual(status_row["status"], "completed")
 
-        # Other users are not locked out; a correct PIN voids and broadcasts.
-        void_pin.void_pin_limiter.reset(MERCHANT_ID)
+        # Once the lockout is over, a correct PIN voids and broadcasts.
+        self.run_sql("UPDATE public.rate_limits SET expires_at = NOW() - INTERVAL '1 second'")
         voided = self.reverse(sale.transaction.id, "123456")
         self.assertEqual(voided.transaction.status, "voided")
         self.assertIn((ACTIVE_EVENT, "order.voided"), [(p[0], p[1]) for p in self.published])
 
     def test_organizer_void_without_pin_is_not_rate_limited(self) -> None:
-        from app.sales.void_pin import void_pin_limiter
+        from app import limits, rate_limit
 
         visitor = self.new_visitor()
         sale = self.checkout(self.checkout_payload(visitor["qr"]))
-        for _ in range(5):
-            void_pin_limiter.record_failure(ORGANIZER_ID)
+        with self.request_conn() as conn:
+            for _ in range(5):
+                rate_limit.take(conn, limits.VOID_PIN.key(ORGANIZER_ID))
         voided = self.reverse(sale.transaction.id, None, user_id=ORGANIZER_ID)
         self.assertEqual(voided.transaction.status, "voided")
 

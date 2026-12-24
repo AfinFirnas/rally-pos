@@ -31,6 +31,8 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from helpers import fake_request  # noqa: E402
+
 TEST_DB_URL = os.getenv("RALLYPOS_TEST_DATABASE_URL", "").strip()
 SQL_DIR = BACKEND_DIR / "sql"
 MIGRATION_009 = SQL_DIR / "migrations" / "009_phase12_ticketing_verification.sql"
@@ -237,7 +239,7 @@ class Phase12TicketingDbTests(unittest.TestCase):
         from app.schemas import CheckInRequest
 
         with self.request_conn() as conn:
-            return check_in_event(ACTIVE_EVENT, CheckInRequest(uid_code=code), self.load_user(user_id), conn)
+            return check_in_event(ACTIVE_EVENT, CheckInRequest(uid_code=code), fake_request(), self.load_user(user_id), conn)
 
     def verified_visitor(self) -> dict[str, Any]:
         user_id = self.new_user()
@@ -403,7 +405,7 @@ class Phase12TicketingDbTests(unittest.TestCase):
         user_id = self.new_user()
         with self.request_conn() as conn:
             res = check_in_event(
-                event.id, CheckInRequest(uid_code="KYC26-OK-Z0C0DE"), self.load_user(user_id), conn
+                event.id, CheckInRequest(uid_code="KYC26-OK-Z0C0DE"), fake_request(), self.load_user(user_id), conn
             )
         self.assertEqual(res.role_type, "buyer")
         self.assertIsNone(res.ticket_uid)

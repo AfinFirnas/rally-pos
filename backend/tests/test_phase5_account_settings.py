@@ -381,13 +381,16 @@ def test_anonymizing_happens_after_ranking() -> None:
         lb_row("u3", "Top", 500, 0),  # no flag at all: pre-migration row
     ]
     anonymous = {r["user_id"] for r in rows if is_anonymous_on_leaderboard(r)}
-    ranked = anonymize_leaderboard_entries(compute_leaderboard_standing(rows), anonymous)
+    ranked = anonymize_leaderboard_entries(compute_leaderboard_standing(rows), anonymous, viewer_id="u2")
 
-    assert [(e["user_id"], e["username"], e["rank_position"]) for e in ranked] == [
-        ("u3", "Top", 1),
-        ("u2", "Amy", 2),
-        ("u1", ANONYMOUS_HANDLE, 3),  # tie-break still used the real handle
+    assert [(e["participant_id"], e["username"], e["rank_position"]) for e in ranked] == [
+        ("p-u3", "Top", 1),
+        ("p-u2", "Amy", 2),
+        ("p-u1", ANONYMOUS_HANDLE, 3),  # tie-break still used the real handle
     ]
+    # Only the viewer's own account id and Rupiah total are on the board.
+    assert [e["user_id"] in {"u1", "u2", "u3"} for e in ranked] == [False, True, False]
+    assert [e["leaderboard_idr"] for e in ranked] == [0, 100, 0]
 
 
 def test_leaderboard_endpoint_masks_opted_out_handles() -> None:
@@ -398,7 +401,7 @@ def test_leaderboard_endpoint_masks_opted_out_handles() -> None:
 
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
         if sql.startswith("SELECT * FROM public.events"):
-            return [{"id": EVENT_ID, "min_stamp_spend_idr": 20_000}]
+            return [{"id": EVENT_ID, "status": "active", "min_stamp_spend_idr": 20_000}]
         if "FROM public.transactions" in sql:
             return [
                 {"id": f"tx-{i}", "participant_id": pid, "tenant_event_id": "b1", "actual_amount_idr": amount,
@@ -412,7 +415,7 @@ def test_leaderboard_endpoint_masks_opted_out_handles() -> None:
             return rows
         return no_db(sql, params)
 
-    res = get_event_leaderboard(EVENT_ID, FakeConn(handler))  # type: ignore[arg-type]
+    res = get_event_leaderboard(EVENT_ID, None, FakeConn(handler))  # type: ignore[arg-type]
     assert [(e.username, e.rank_position) for e in res.entries] == [
         (ANONYMOUS_HANDLE, 1),
         ("OpenFan", 2),
@@ -423,5 +426,5 @@ def test_leaderboard_endpoint_masks_opted_out_handles() -> None:
 
 def test_leaderboard_endpoint_404_for_unknown_event() -> None:
     with pytest.raises(HTTPException) as ctx:
-        get_event_leaderboard(EVENT_ID, FakeConn(lambda sql, params: []))  # type: ignore[arg-type]
+        get_event_leaderboard(EVENT_ID, None, FakeConn(lambda sql, params: []))  # type: ignore[arg-type]
     assert ctx.value.status_code == 404

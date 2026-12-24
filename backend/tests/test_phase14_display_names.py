@@ -12,7 +12,6 @@ import sys
 import unittest
 from contextlib import contextmanager
 from pathlib import Path
-from types import SimpleNamespace
 from typing import Any, Iterator
 
 import pytest
@@ -30,6 +29,7 @@ from pydantic import ValidationError  # noqa: E402
 from app.identity.display_names import DISPLAY_NAME_TAKEN  # noqa: E402
 from app.identity.routes import profile as profile_routes  # noqa: E402
 from app.identity.routes import session as session_routes  # noqa: E402
+from helpers import fake_request  # noqa: E402
 from app.schemas import RegisterRequest  # noqa: E402
 from test_phase5_account_settings import FakeConn, no_db  # noqa: E402
 
@@ -38,10 +38,6 @@ SQL_DIR = BACKEND_DIR / "sql"
 MIGRATION_012 = SQL_DIR / "migrations" / "012_unique_display_name.sql"
 BUYER_ID = "20000000-0000-4000-8000-000000000201"  # RizkyPratama
 MERCHANT_ID = "20000000-0000-4000-8000-000000000101"  # KitsuneInk
-
-
-def fake_request(host: str = "203.0.113.7") -> Any:
-    return SimpleNamespace(client=SimpleNamespace(host=host))
 
 
 @pytest.fixture(autouse=True)
@@ -57,11 +53,11 @@ def _reset_limiter() -> Iterator[None]:
 
 
 def test_register_request_trims_and_enforces_2_to_32_chars() -> None:
-    req = RegisterRequest(email="a@b.id", username="  Night   Owl  ", password="pw1234")
+    req = RegisterRequest(email="a@b.id", username="  Night   Owl  ", password="pw123456")
     assert req.username == "Night Owl"
     for bad in ("x", "x" * 33, "   "):
         with pytest.raises(ValidationError, match="2-32"):
-            RegisterRequest(email="a@b.id", username=bad, password="pw1234")
+            RegisterRequest(email="a@b.id", username=bad, password="pw123456")
 
 
 @pytest.mark.parametrize("name", ["", "a", "y" * 33, "Anonymous"])
@@ -103,7 +99,8 @@ def test_register_rejects_taken_display_name_with_409() -> None:
 
     with pytest.raises(HTTPException) as ctx:
         session_routes.register(
-            RegisterRequest(email="new@x.id", username="rizkypratama", password="pw1234"),
+            RegisterRequest(email="new@x.id", username="rizkypratama", password="pw123456"),
+            fake_request(),
             FakeConn(handler),  # type: ignore[arg-type]
         )
     assert ctx.value.status_code == 409 and ctx.value.detail == DISPLAY_NAME_TAKEN
@@ -177,7 +174,7 @@ class Phase14DisplayNameDbTests(unittest.TestCase):
     def register(self, email: str, username: str) -> Any:
         with self.request_conn() as conn:
             return session_routes.register(
-                RegisterRequest(email=email, username=username, password="pw1234"), conn
+                RegisterRequest(email=email, username=username, password="pw123456"), fake_request(), conn
             )
 
     def assert_409(self, fn: Any, *args: Any) -> None:

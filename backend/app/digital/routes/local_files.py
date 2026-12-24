@@ -2,21 +2,25 @@
 
 They behave like R2's presigned URLs: no session token, the signature in the
 query string is the permission. A changed, reused-for-another-file or expired
-link is 403. With STORAGE_BACKEND=r2 these routes answer 404.
+link is 403, and so is an upload link whose photo is finished or deleted.
+With STORAGE_BACKEND=r2 these routes answer 404.
 """
 
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request, Response, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse
 
-from ..storage import LOCAL_STORAGE_PATH, LocalStorageProvider, content_disposition, local_storage
+from ..storage import LOCAL_STORAGE_PATH, LocalStorageProvider, ObjectExists, content_disposition, local_storage
+from ..uploads import is_awaiting_upload
 
 router = APIRouter(prefix=LOCAL_STORAGE_PATH, tags=["local storage"])
 
 LINK_REJECTED_MESSAGE = "This file link is invalid or has expired."
 FILE_NOT_FOUND_MESSAGE = "File not found."
 UPLOAD_MISMATCH_MESSAGE = "The file does not match this upload link."
+ALREADY_UPLOADED_MESSAGE = "This file was already uploaded."
 
 
 def _forbidden(detail: str = LINK_REJECTED_MESSAGE) -> HTTPException:
@@ -46,8 +50,18 @@ async def put_local_file(key: str, request: Request) -> Response:
         or request.headers.get("content-length") != params["size"]
     ):
         raise _forbidden(UPLOAD_MISMATCH_MESSAGE)
-    if not await storage.save(key, request.stream(), size_bytes=size_bytes):
+    if not await run_in_threadpool(is_awaiting_upload, key):
+        raise _forbidden()
+    try:
+        saved = await storage.save(key, request.stream(), size_bytes=size_bytes)
+    except ObjectExists as exc:
+        raise HTTPException(status.HTTP_412_PRECONDITION_FAILED, detail=ALREADY_UPLOADED_MESSAGE) from exc
+    if not saved:
         raise _forbidden(UPLOAD_MISMATCH_MESSAGE)
+    if not await run_in_threadpool(is_awaiting_upload, key):
+        # Deleted while the file was still arriving: leave nothing behind.
+        await run_in_threadpool(storage.delete, [key])
+        raise _forbidden()
     return Response(status_code=status.HTTP_200_OK)
 
 

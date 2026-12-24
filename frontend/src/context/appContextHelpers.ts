@@ -15,6 +15,21 @@ export function upsertUserInDataset(prev: ClientDataset, user: User): ClientData
   };
 }
 
+export function emptyDataset(): ClientDataset {
+  return {
+    users: [],
+    events: [],
+    ticket_uids: [],
+    event_participants: [],
+    tenants: [],
+    tenant_events: [],
+    tenant_items: [],
+    stamps: [],
+    transactions: [],
+    event_chat_messages: [],
+  };
+}
+
 export function mergeBootstrapDataset(
   prev: ClientDataset,
   res: EventsBootstrapPayload

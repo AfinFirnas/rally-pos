@@ -25,11 +25,14 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from helpers import fake_request  # noqa: E402
+
 TEST_DB_URL = os.getenv("RALLYPOS_TEST_DATABASE_URL", "").strip()
 SQL_DIR = BACKEND_DIR / "sql"
 MIGRATION_013 = SQL_DIR / "migrations" / "013_phase15_kyuucon_sso.sql"
 
 SORA_ID = "20000000-0000-4000-8000-000000000202"
+BROWSER = "test-browser-secret-0123456789abcdef"
 NADIA_ID = "20000000-0000-4000-8000-000000000204"
 
 
@@ -112,11 +115,16 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
 
     def start(self, redirect: str | None = "/events") -> dict[str, str]:
         with self.request_conn() as conn:
-            response = self.auth.kyuucon_start(redirect=redirect, conn=conn)
-        self.assertEqual(response.status_code, 302)
-        location = response.headers["location"]
+            location = self.start_response(conn, redirect).authorize_url
         self.assertTrue(location.startswith("http://localhost:8000/api/auth/kyuucon/mock/authorize?"), location)
         return {k: v[0] for k, v in parse_qs(urlsplit(location).query).items()}
+
+    def start_response(self, conn: Any, redirect: str | None) -> Any:
+        from app.schemas import KyuuconStartRequest
+
+        return self.auth.kyuucon_start(
+            KyuuconStartRequest(browser_secret=BROWSER, redirect=redirect), fake_request(), conn
+        )
 
     def authorize(self, params: dict[str, str], account: Any, *, challenge: str | None = None) -> str:
         return self.mock.mock_provider.issue_code(
@@ -138,18 +146,18 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
         params = self.start()
         return self.callback(self.authorize(params, account), params["state"])
 
-    def redeem(self, ticket: str) -> Any:
+    def redeem(self, ticket: str, browser: str = BROWSER) -> Any:
         from app.schemas import KyuuconSessionRequest
 
         with self.request_conn() as conn:
-            return self.auth.kyuucon_session(KyuuconSessionRequest(login_ticket=ticket), conn=conn)
+            return self.auth.kyuucon_session(KyuuconSessionRequest(login_ticket=ticket, browser_secret=browser), conn=conn)
 
-    def complete(self, token: str, name: str) -> Any:
+    def complete(self, token: str, name: str, browser: str = BROWSER) -> Any:
         from app.schemas import KyuuconCompleteRequest
 
         with self.request_conn() as conn:
             return self.auth.kyuucon_complete(
-                KyuuconCompleteRequest(onboarding_token=token, display_name=name), conn=conn
+                KyuuconCompleteRequest(onboarding_token=token, display_name=name, browser_secret=browser), conn=conn
             )
 
     def assert_http(self, status: int, fn, *args: Any, **kwargs: Any) -> str:
@@ -296,7 +304,11 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
         self.complete(self.sign_in(acct)["onboarding_token"], "NoPasswordUser")
         with self.request_conn() as conn:
             self.assert_http(
-                401, self.session_routes.login, LoginRequest(email="nopw@kyuucon.example", password="OAUTH_KYUUCON"), conn
+                401,
+                self.session_routes.login,
+                LoginRequest(email="nopw@kyuucon.example", password="OAUTH_KYUUCON"),
+                fake_request(),
+                conn,
             )
 
     def test_live_mode_exchange_sends_secret_and_verifier(self) -> None:
@@ -316,8 +328,7 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
             self.sso.set_transport_override(httpx.MockTransport(transport))
             try:
                 with self.request_conn() as conn:
-                    response = self.auth.kyuucon_start(redirect="/events", conn=conn)
-                location = response.headers["location"]
+                    location = self.start_response(conn, "/events").authorize_url
                 self.assertTrue(location.startswith("https://kyuucon.jagadsaga.group/oauth/authorize?"), location)
                 params = {k: v[0] for k, v in parse_qs(urlsplit(location).query).items()}
                 code = self.authorize(params, self.account("ks_t_live", "Live User", "live@kyuucon.example"))
@@ -338,8 +349,8 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
         with mock.patch.object(self.auth, "settings", patched):
             self.assertFalse(self.auth.kyuucon_config().enabled)
             with self.request_conn() as conn:
-                out = _fragment(self.auth.kyuucon_start(redirect=None, conn=conn))
-            self.assertEqual(out["error"], self.sso.SSO_DISABLED_MESSAGE)
+                detail = self.assert_http(404, self.start_response, conn, None)
+            self.assertEqual(detail, self.sso.SSO_DISABLED_MESSAGE)
             self.assert_http(404, self.complete, "x" * 40, "Whoever")
 
     def test_migration_013_idempotent_on_existing_database(self) -> None:

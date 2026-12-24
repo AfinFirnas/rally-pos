@@ -51,7 +51,11 @@ class SignedUrl:
 
 @dataclass(frozen=True)
 class SignedUpload(SignedUrl):
-    """PUT exactly this content type and size to `url` before it expires."""
+    """PUT exactly this content type and size to `url` before it expires.
+
+    The link creates a file and never replaces one: once the photo is there,
+    a second PUT is answered with 412.
+    """
 
     headers: dict[str, str] = field(default_factory=dict)
 
@@ -62,7 +66,18 @@ class StoredObject:
     signature: bytes  # the first SIGNATURE_BYTES bytes
 
 
+class ObjectExists(Exception):
+    """An upload link was used a second time."""
+
+
+# Sent with every upload and part of its signature: create, never overwrite.
+CREATE_ONLY_HEADERS = {"If-None-Match": "*"}
+
+
 class StorageProvider(Protocol):
+    # How long an upload link may still work after its photo was deleted.
+    upload_link_lifetime: timedelta
+
     def signed_upload(self, key: str, *, content_type: str, size_bytes: int) -> SignedUpload: ...
 
     def signed_download(self, key: str, *, content_type: str, download_name: str | None = None) -> SignedUrl:
@@ -119,6 +134,9 @@ def content_disposition(download_name: str | None) -> str:
 class LocalStorageProvider:
     """Files under LOCAL_STORAGE_DIR, reachable only through HMAC-signed URLs of this API."""
 
+    # The PUT route asks the database first, so a deleted photo's link is dead at once.
+    upload_link_lifetime = timedelta(0)
+
     def __init__(self, *, root: Path, signing_key: bytes, ttl_seconds: int) -> None:
         self._root = root
         self._signing_key = signing_key
@@ -126,7 +144,9 @@ class LocalStorageProvider:
 
     def signed_upload(self, key: str, *, content_type: str, size_bytes: int) -> SignedUpload:
         signed = self._sign("PUT", key, {"type": content_type, "size": str(size_bytes)})
-        return SignedUpload(url=signed.url, expires_at=signed.expires_at, headers={"Content-Type": content_type})
+        return SignedUpload(
+            url=signed.url, expires_at=signed.expires_at, headers={"Content-Type": content_type, **CREATE_ONLY_HEADERS}
+        )
 
     def signed_download(self, key: str, *, content_type: str, download_name: str | None = None) -> SignedUrl:
         params = {"type": content_type}
@@ -158,9 +178,12 @@ class LocalStorageProvider:
     async def save(self, key: str, chunks: AsyncIterator[bytes], *, size_bytes: int) -> bool:
         """Store an upload of exactly `size_bytes`; False (and nothing stored) for any other size.
 
-        Written next to its final name first, so a broken upload never looks finished.
+        Written next to its final name first, so a broken upload never looks
+        finished. Raises ObjectExists instead of replacing a file.
         """
         path = self.path_for(key)
+        if path.exists():
+            raise ObjectExists(key)
         partial = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
         received = 0
         try:
@@ -173,8 +196,10 @@ class LocalStorageProvider:
                     await handle.write(chunk)
             if received != size_bytes:
                 return False
-            partial.replace(path)
+            _move_without_replacing(partial, path)
             return True
+        except FileExistsError as exc:
+            raise ObjectExists(key) from exc
         except OSError as exc:
             raise StorageUnavailable() from exc
         finally:
@@ -223,9 +248,25 @@ class LocalStorageProvider:
         return hmac.new(self._signing_key, message.encode(), hashlib.sha256).hexdigest()
 
 
+def _move_without_replacing(source: Path, target: Path) -> None:
+    """Give a finished file its final name. FileExistsError if that is taken."""
+    try:
+        os.link(source, target)  # atomic: of two parallel uploads only one wins
+    except FileExistsError:
+        raise
+    except OSError:  # no hard links on this disk (e.g. exFAT)
+        if target.exists():
+            raise FileExistsError(target) from None
+        source.replace(target)
+
+
 # ----------------------------------------------------------------------------
 # Cloudflare R2
 # ----------------------------------------------------------------------------
+# An upload that began just before its link expired still needs time to finish.
+R2_UPLOAD_GRACE = timedelta(minutes=15)
+
+
 class R2StorageProvider:
     """Cloudflare R2 through its S3 API. Uploads and downloads go straight to R2.
 
@@ -237,6 +278,8 @@ class R2StorageProvider:
         self._client = client
         self._bucket = bucket
         self._ttl_seconds = ttl_seconds
+        # Presigned links cannot be withdrawn.
+        self.upload_link_lifetime = timedelta(seconds=ttl_seconds) + R2_UPLOAD_GRACE
 
     @classmethod
     def from_settings(cls, storage: StorageSettings) -> "R2StorageProvider":
@@ -276,10 +319,12 @@ class R2StorageProvider:
         return cls(client=client, bucket=storage.r2_bucket_name, ttl_seconds=storage.signed_url_ttl_seconds)
 
     def signed_upload(self, key: str, *, content_type: str, size_bytes: int) -> SignedUpload:
-        # Content-Type and Content-Length are signed: R2 rejects any other file.
-        params = {"ContentType": content_type, "ContentLength": size_bytes}
+        # All three are signed: R2 rejects any other file, and a second one (412).
+        params = {"ContentType": content_type, "ContentLength": size_bytes, "IfNoneMatch": "*"}
         signed = self._presign("put_object", key, params)
-        return SignedUpload(url=signed.url, expires_at=signed.expires_at, headers={"Content-Type": content_type})
+        return SignedUpload(
+            url=signed.url, expires_at=signed.expires_at, headers={"Content-Type": content_type, **CREATE_ONLY_HEADERS}
+        )
 
     def signed_download(self, key: str, *, content_type: str, download_name: str | None = None) -> SignedUrl:
         return self._presign(

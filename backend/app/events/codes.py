@@ -8,6 +8,8 @@ from typing import Iterable
 QR_CODE_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
 QR_CODE_LENGTH = 6
 TICKET_ALPHABET = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
+# 40 random bits: one valid code admits a visitor, or a booth.
+TICKET_RANDOM_LENGTH = 8
 
 
 def generate_cryptographic_qr_code(
@@ -26,7 +28,7 @@ def generate_cryptographic_qr_code(
 def generate_ticket_code(role_type: str, existing_codes: set[str]) -> str:
     suffix = "SLR" if role_type == "merchant" else "BYR"
     for _ in range(40):
-        mid = "".join(secrets.choice(TICKET_ALPHABET) for _ in range(4))
+        mid = "".join(secrets.choice(TICKET_ALPHABET) for _ in range(TICKET_RANDOM_LENGTH))
         candidate = f"TKT-{mid}-{suffix}"
         if candidate not in existing_codes:
             existing_codes.add(candidate)

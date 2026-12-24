@@ -21,6 +21,8 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from helpers import fake_request  # noqa: E402
+
 TEST_DB_URL = os.getenv("RALLYPOS_TEST_DATABASE_URL", "").strip()
 
 ACTIVE_EVENT = "10000000-0000-4000-8000-000000000002"
@@ -98,7 +100,8 @@ class Phase2RolesDbTests(unittest.TestCase):
 
         with self.request_conn() as conn:
             res = register(
-                RegisterRequest(email="new.buyer@test.id", username="NewBuyerT", password="pw1234"),
+                RegisterRequest(email="new.buyer@test.id", username="NewBuyerT", password="pw123456"),
+                fake_request(),
                 conn,
             )
         self.assertEqual(res.user.roles, ["buyer"])
@@ -136,7 +139,7 @@ class Phase2RolesDbTests(unittest.TestCase):
         from app.schemas import RegisterRequest
 
         with self.request_conn() as conn:
-            res = register(RegisterRequest(email=email, username=username, password="pw1234"), conn)
+            res = register(RegisterRequest(email=email, username=username, password="pw123456"), fake_request(), conn)
         return self.load_user(res.user.id)
 
     def _insert_ticket(self, code: str, role: str, event_id: str = ACTIVE_EVENT) -> None:
@@ -152,7 +155,7 @@ class Phase2RolesDbTests(unittest.TestCase):
         from app.schemas import CheckInRequest
 
         with self.request_conn() as conn:
-            return check_in_event(ACTIVE_EVENT, CheckInRequest(uid_code=code), user, conn)
+            return check_in_event(ACTIVE_EVENT, CheckInRequest(uid_code=code), fake_request(), user, conn)
 
     def test_merchant_ticket_grants_global_merchant_role(self) -> None:
         from app.identity.dependencies import require_booth
@@ -206,24 +209,45 @@ class Phase2RolesDbTests(unittest.TestCase):
         with self.request_conn() as conn:
             as_organizer = list_events_bootstrap(self.load_user(ORGANIZER_ID), conn)
 
-        roles_by_id = {u.id: u.roles for u in as_buyer.users}
+        roles_by_id = {u.id: u.roles for u in as_organizer.users}
         self.assertEqual(roles_by_id[ORGANIZER_ID], ["buyer", "merchant", "organizer"])
+        self.assertIn("merchant", {r for roles in roles_by_id.values() for r in roles})
+        # Other people's roles are not a visitor's business.
+        self.assertEqual({tuple(u.roles) for u in as_buyer.users}, {("buyer",)})
         self.assertTrue(all(e.admin_void_pin == "" for e in as_buyer.events))
         self.assertTrue(any(e.admin_void_pin for e in as_organizer.events))
 
     def test_non_organizers_only_see_unclaimed_demo_tickets(self) -> None:
+        import dataclasses
+        from unittest import mock
+
+        from app.events import visibility
         from app.events.routes.directory import list_events_bootstrap
 
         self._insert_ticket("TKT-SECRET-BYR", "buyer")
+
+        def codes(user_id: str | None) -> set[str]:
+            with self.request_conn() as conn:
+                viewer = self.load_user(user_id) if user_id else None
+                return {t.uid_code for t in list_events_bootstrap(viewer, conn).ticket_uids}
+
         with self.request_conn() as conn:
-            anon = list_events_bootstrap(None, conn)
+            rows = conn.execute(
+                "SELECT uid_code FROM public.ticket_uids WHERE claimed_by_user_id = %s", (BUYER_ID,)
+            ).fetchall()
+        own = {r["uid_code"] for r in rows}
+        # Demo sign-in off (every real deployment): the published demo codes are not advertised.
+        demo_off = dataclasses.replace(visibility.settings, demo_login_enabled=False)
+        with mock.patch.object(visibility, "settings", demo_off):
+            self.assertEqual(codes(BUYER_ID), own)
+        demo_on = dataclasses.replace(visibility.settings, demo_login_enabled=True)
+        with mock.patch.object(visibility, "settings", demo_on):
+            self.assertEqual(codes(None), set())
+            demo_codes = codes(BUYER_ID) - own
+        self.assertIn("TKT-DEMO-BYR", demo_codes)
+        self.assertTrue(all(code.startswith("TKT-DEMO-") for code in demo_codes))
         with self.request_conn() as conn:
             organizer = list_events_bootstrap(self.load_user(ORGANIZER_ID), conn)
-
-        anon_codes = {t.uid_code for t in anon.ticket_uids}
-        self.assertIn("TKT-DEMO-BYR", anon_codes)
-        self.assertNotIn("TKT-SECRET-BYR", anon_codes, "organizer-issued codes must stay private")
-        self.assertTrue(all(t.uid_code.startswith("TKT-DEMO-") for t in anon.ticket_uids))
         self.assertIn("TKT-SECRET-BYR", {t.uid_code for t in organizer.ticket_uids})
 
     # ------------------------------------------------ organizer booth exclusion

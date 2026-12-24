@@ -13,6 +13,7 @@ import {
   albumFullMessage,
   albumOnMenuMessage,
   albumOwnedMessage,
+  photoOwnedMessage,
   boothFullMessage,
   BYTES_PER_MB,
   DEMO_LIMITS,
@@ -211,6 +212,17 @@ export function demoUpdateAlbum(
 }
 
 /** Returns the ids of the photos whose files must go too. */
+/** A walk-up sale of this pack can still be claimed with its QR. */
+function hasOpenClaim(prev: DemoSeedDataset, albumId: string): boolean {
+  return prev.transactions.some(
+    (tx) =>
+      tx.participant_id === null &&
+      tx.status === 'completed' &&
+      Date.parse(tx.claim_expires_at ?? '') > Date.now() &&
+      tx.items.some((line) => line.digital_album_id === albumId)
+  );
+}
+
 export function demoDeleteAlbum(
   prev: DemoSeedDataset,
   boothId: string,
@@ -220,14 +232,7 @@ export function demoDeleteAlbum(
   const album = albumView(prev, brandAlbum(prev, ownBrandId(prev, boothId, userId), albumId), () => '');
   if (album.sold_as.length > 0) throw new ApiHttpError(albumOnMenuMessage(album.sold_as[0]), 409);
   if (album.owner_count > 0) throw new ApiHttpError(albumOwnedMessage(album.owner_count), 409);
-  const claimable = prev.transactions.some(
-    (tx) =>
-      tx.participant_id === null &&
-      tx.status === 'completed' &&
-      Date.parse(tx.claim_expires_at ?? '') > Date.now() &&
-      tx.items.some((line) => line.digital_album_id === albumId)
-  );
-  if (claimable) throw new ApiHttpError(ALBUM_CLAIM_PENDING_MESSAGE, 409);
+  if (hasOpenClaim(prev, albumId)) throw new ApiHttpError(ALBUM_CLAIM_PENDING_MESSAGE, 409);
   return {
     next: {
       ...prev,
@@ -317,8 +322,10 @@ export function demoDeletePhoto(
   photoId: string,
   userId: string
 ): Change<string> {
-  brandAlbum(prev, ownBrandId(prev, boothId, userId), albumId);
+  const album = albumView(prev, brandAlbum(prev, ownBrandId(prev, boothId, userId), albumId), () => '');
   albumPhoto(prev, albumId, photoId);
+  if (album.owner_count > 0) throw new ApiHttpError(photoOwnedMessage(album.owner_count), 409);
+  if (hasOpenClaim(prev, albumId)) throw new ApiHttpError(ALBUM_CLAIM_PENDING_MESSAGE, 409);
   return {
     next: {
       ...prev,

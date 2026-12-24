@@ -56,6 +56,11 @@ def _env_str(name: str, default: str = "") -> str:
     return os.getenv(name, default).strip()
 
 
+def is_development() -> bool:
+    """Read live from the environment; anything but a named dev environment, or no APP_ENV at all, is not."""
+    return _env_str("APP_ENV").lower() in _DEV_ENVS
+
+
 def _env_flag(name: str) -> bool:
     return _env_str(name).lower() in _TRUTHY
 
@@ -65,16 +70,25 @@ def _parse_int_env(name: str, default: int, *, minimum: int | None = None) -> in
     return max(minimum, value) if minimum is not None else value
 
 
-def _parse_cors_origins(raw: str) -> list[str]:
+def _parse_cors_origins(raw: str, app_env: str) -> list[str]:
     origins = [item.strip().rstrip("/") for item in raw.split(",") if item.strip()]
+    if any("*" in origin or origin == "null" for origin in origins):
+        raise InsecureConfigError(
+            "CORS_ORIGINS must list the exact addresses of the RallyPOS app, e.g. https://pos.example.com. "
+            "With * any website could read answers meant for the app."
+        )
     if not origins:
         origins = [DEFAULT_CORS_ORIGIN]
 
-    if DEFAULT_CORS_ORIGIN in origins:
+    if DEFAULT_CORS_ORIGIN in origins and app_env in _DEV_ENVS:
         for extra in _DEV_EXTRA_ORIGINS:
             if extra not in origins:
                 origins.append(extra)
     return origins
+
+
+def _parse_allowed_hosts(raw: str) -> list[str]:
+    return [item.strip().lower() for item in raw.split(",") if item.strip()]
 
 
 def _check_jwt_secret(secret: str, app_env: str) -> None:
@@ -208,6 +222,8 @@ class Settings:
     jwt_algorithm: str
     jwt_expire_minutes: int
     cors_origins: list[str]
+    # Host names this API answers to; empty means any.
+    allowed_hosts: list[str]
     pos_cooldown_seconds: int
     demo_login_enabled: bool
     kyuucon_sso: KyuuconSsoSettings
@@ -223,7 +239,7 @@ def load_settings() -> Settings:
     jwt_secret = _env_str("JWT_SECRET")
     _check_jwt_secret(jwt_secret, app_env)
 
-    cors_origins = _parse_cors_origins(_env_str("CORS_ORIGINS", DEFAULT_CORS_ORIGIN))
+    cors_origins = _parse_cors_origins(_env_str("CORS_ORIGINS", DEFAULT_CORS_ORIGIN), app_env)
     return Settings(
         app_env=app_env,
         database_url=_env_str("DATABASE_URL", DEFAULT_DATABASE_URL),
@@ -231,6 +247,7 @@ def load_settings() -> Settings:
         jwt_algorithm="HS256",
         jwt_expire_minutes=_parse_int_env("JWT_EXPIRE_MINUTES", DEFAULT_JWT_EXPIRE_MINUTES),
         cors_origins=cors_origins,
+        allowed_hosts=_parse_allowed_hosts(_env_str("ALLOWED_HOSTS")),
         pos_cooldown_seconds=_parse_int_env("POS_COOLDOWN_SECONDS", 10, minimum=0),
         demo_login_enabled=app_env in _DEV_ENVS and _env_flag("ALLOW_DEMO_LOGIN"),
         kyuucon_sso=_load_kyuucon_sso(app_env, cors_origins),

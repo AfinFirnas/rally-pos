@@ -3,14 +3,16 @@
 Auth uses the standard `Authorization: Bearer <token>` header via fetch()
 instead of EventSource query params, keeping tokens out of URLs and logs.
 The pooled DB connection is released immediately after auth so open streams
-never pin pool capacity.
+never pin pool capacity. The session is checked again every minute, so signing
+out or an expired token also ends the streams it opened.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
 from contextlib import ExitStack
-from typing import Any
+from dataclasses import dataclass
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.concurrency import run_in_threadpool
@@ -18,13 +20,36 @@ from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials
 
 from ..database import pool
+from ..events.repo import event_not_found, require_event
 from ..identity.dependencies import bearer_scheme
+from ..identity.roles import is_organizer
 from ..identity.tokens import authenticate_token
-from ..live_events import SSE_HEADERS, sse_stream
+from ..live_events import SSE_HEADERS, LiveEvent, hub, sse_stream
 
 router = APIRouter(tags=["live"])
 
 _DB_ACQUIRE_TIMEOUT_SECONDS = 10.0
+
+# Open streams per account in this process: a phone, a till and a few tabs.
+MAX_STREAMS_PER_USER = 10
+
+
+@dataclass(frozen=True)
+class StreamViewer:
+    user_id: str
+    organizer: bool = False
+    booth_ids: frozenset[str] = frozenset()
+
+    def redact(self, event: LiveEvent) -> LiveEvent:
+        """Who claimed an order is only for the booth that sold it."""
+        if (
+            "visitor_username" not in event.data
+            or self.organizer
+            or str(event.data.get("tenant_event_id")) in self.booth_ids
+        ):
+            return event
+        data = {k: v for k, v in event.data.items() if k != "visitor_username"}
+        return dataclasses.replace(event, data=data)
 
 
 def canonical_event_id(raw: str) -> str:
@@ -35,7 +60,7 @@ def canonical_event_id(raw: str) -> str:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.") from exc
 
 
-def _authorize_stream(token: str, event_id: str) -> dict[str, Any]:
+def _authorize_stream(token: str, event_id: str) -> StreamViewer:
     with ExitStack() as stack:
         try:
             conn = stack.enter_context(pool.connection(timeout=_DB_ACQUIRE_TIMEOUT_SECONDS))
@@ -47,10 +72,23 @@ def _authorize_stream(token: str, event_id: str) -> dict[str, Any]:
 
         user = authenticate_token(conn, token)
         with conn.cursor() as cur:
-            cur.execute("SELECT id FROM public.events WHERE id = %s", (event_id,))
-            if not cur.fetchone():
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Event not found.")
-        return user
+            event = require_event(cur, event_id)
+            cur.execute(
+                """
+                SELECT te.id FROM public.tenant_events te
+                JOIN public.tenants t ON t.id = te.tenant_id
+                WHERE te.event_id = %s AND t.owner_user_id = %s
+                """,
+                (event_id, user["id"]),
+            )
+            booths = cur.fetchall()
+        if event["status"] == "draft" and not is_organizer(user) and not booths:
+            raise event_not_found()
+        return StreamViewer(
+            user_id=str(user["id"]),
+            organizer=is_organizer(user),
+            booth_ids=frozenset(str(b["id"]) for b in booths),
+        )
 
 
 @router.get("/api/events/{event_id}/stream")
@@ -66,9 +104,30 @@ async def stream_event_updates(
             detail="Authentication required. Please provide a Bearer token.",
         )
     canonical_id = canonical_event_id(event_id)
-    await run_in_threadpool(_authorize_stream, credentials.credentials, canonical_id)
+    token = credentials.credentials
+    viewer = await run_in_threadpool(_authorize_stream, token, canonical_id)
+    if hub.owner_count(viewer.user_id) >= MAX_STREAMS_PER_USER:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many open live connections. Close another RallyPOS tab and try again.",
+        )
+
+    async def still_allowed() -> bool:
+        try:
+            await run_in_threadpool(_authorize_stream, token, canonical_id)
+        except HTTPException as exc:
+            # A busy database is not a sign-out.
+            return exc.status_code == status.HTTP_503_SERVICE_UNAVAILABLE
+        return True
+
     return StreamingResponse(
-        sse_stream(canonical_id, is_disconnected=request.is_disconnected),
+        sse_stream(
+            canonical_id,
+            is_disconnected=request.is_disconnected,
+            still_allowed=still_allowed,
+            redact=viewer.redact,
+            owner=viewer.user_id,
+        ),
         media_type="text/event-stream",
         headers=SSE_HEADERS,
     )

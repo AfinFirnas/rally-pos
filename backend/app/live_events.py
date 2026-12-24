@@ -17,7 +17,8 @@ Mutating endpoints publish small typed notices AFTER their transaction commits:
 Payloads carry IDs only, never amounts: subscribers refetch through the normal
 privacy-aware endpoints. The one name included is order.claimed's
 visitor_username (public leaderboard handle) so the booth can spot a sniped
-Claim QR immediately.
+Claim QR immediately; routers/live.py removes it for everyone but that booth
+and organizers.
 
 The hub lives in one process. Multi-worker deployments need a shared broker
 (e.g. PostgreSQL LISTEN/NOTIFY or Redis) behind the same interface.
@@ -29,6 +30,7 @@ import asyncio
 import json
 import logging
 import threading
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from dataclasses import dataclass, field
@@ -40,6 +42,7 @@ from psycopg import Connection, pq
 logger = logging.getLogger("rallypos.live")
 
 HEARTBEAT_SECONDS = 15.0
+RECHECK_SECONDS = 60.0
 SUBSCRIBER_QUEUE_SIZE = 256
 SSE_RETRY_MS = 3000
 SSE_HEADERS = {
@@ -87,6 +90,7 @@ class LiveEvent:
 class Subscription:
     event_id: str
     loop: asyncio.AbstractEventLoop
+    owner: str = ""  # account id
     queue: asyncio.Queue[LiveEvent] = field(
         default_factory=lambda: asyncio.Queue(SUBSCRIBER_QUEUE_SIZE)
     )
@@ -115,9 +119,9 @@ class LiveEventHub:
         self._subs: dict[str, set[Subscription]] = {}
         self._lock = threading.Lock()
 
-    def subscribe(self, event_id: str) -> Subscription:
+    def subscribe(self, event_id: str, owner: str = "") -> Subscription:
         """Must be called from the asyncio loop that will consume the queue."""
-        sub = Subscription(event_id=_event_key(event_id), loop=asyncio.get_running_loop())
+        sub = Subscription(event_id=_event_key(event_id), loop=asyncio.get_running_loop(), owner=owner)
         with self._lock:
             self._subs.setdefault(sub.event_id, set()).add(sub)
         return sub
@@ -130,6 +134,11 @@ class LiveEventHub:
             subs.discard(sub)
             if not subs:
                 del self._subs[sub.event_id]
+
+    def owner_count(self, owner: str) -> int:
+        """Open streams of one account."""
+        with self._lock:
+            return sum(sub.owner == owner for subs in self._subs.values() for sub in subs)
 
     def subscriber_count(self, event_id: str | None = None) -> int:
         with self._lock:
@@ -178,20 +187,33 @@ async def sse_stream(
     is_disconnected: Callable[[], Awaitable[bool]],
     live_hub: LiveEventHub = hub,
     heartbeat_seconds: float = HEARTBEAT_SECONDS,
+    still_allowed: Callable[[], Awaitable[bool]] | None = None,
+    recheck_seconds: float = RECHECK_SECONDS,
+    redact: Callable[[LiveEvent], LiveEvent] | None = None,
+    owner: str = "",
 ) -> AsyncIterator[str]:
-    """Yield SSE frames for one subscriber and always unsubscribe on exit."""
-    sub = live_hub.subscribe(event_id)
+    """Yield SSE frames for one subscriber and always unsubscribe on exit.
+
+    still_allowed is asked again every recheck_seconds: a stream outlives the
+    request that authorized it, so a sign-out or expiry has to end it too.
+    """
+    sub = live_hub.subscribe(event_id, owner)
+    next_check = time.monotonic() + recheck_seconds
     try:
         yield f"retry: {SSE_RETRY_MS}\n: connected\n\n"
         while True:
             if await is_disconnected():
                 break
+            if still_allowed is not None and time.monotonic() >= next_check:
+                if not await still_allowed():
+                    break
+                next_check = time.monotonic() + recheck_seconds
             try:
                 event = await asyncio.wait_for(sub.queue.get(), timeout=heartbeat_seconds)
             except asyncio.TimeoutError:
                 yield HEARTBEAT_FRAME
                 continue
-            yield format_sse(event)
+            yield format_sse(redact(event) if redact else event)
     finally:
         live_hub.unsubscribe(sub)
 

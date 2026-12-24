@@ -886,6 +886,34 @@ CREATE CONSTRAINT TRIGGER trg_users_merchant_view_mode
     FOR EACH ROW EXECUTE FUNCTION public.enforce_merchant_view_mode();
 
 -- ----------------------------------------------------------------------------
+-- 14. SECURITY HARDENING (Phase 18, migration 016)
+-- rate_limits: shared counters behind every request limit (hashed keys only).
+-- deleted_photo_files: files removed while their R2 upload link still worked;
+-- they count toward the quota until the API has removed them a second time.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.rate_limits (
+    bucket TEXT PRIMARY KEY
+        CONSTRAINT chk_rate_limits_bucket CHECK (char_length(bucket) BETWEEN 1 AND 120),
+    hits INTEGER NOT NULL
+        CONSTRAINT chk_rate_limits_hits CHECK (hits >= 0),
+    expires_at TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_rate_limits_expires_at
+    ON public.rate_limits (expires_at);
+
+CREATE TABLE IF NOT EXISTS public.deleted_photo_files (
+    object_key TEXT PRIMARY KEY,
+    tenant_id UUID REFERENCES public.tenants (id) ON DELETE SET NULL,
+    size_bytes BIGINT NOT NULL
+        CONSTRAINT chk_deleted_photo_files_size CHECK (size_bytes > 0),
+    purge_after TIMESTAMPTZ NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_deleted_photo_files_purge_after
+    ON public.deleted_photo_files (purge_after);
+
+-- ----------------------------------------------------------------------------
 -- TRANSACTION ITEMS ARE IMMUTABLE RECEIPT SNAPSHOTS
 -- Voids flip transactions.status; line items are never edited. Deletes stay
 -- allowed so ON DELETE CASCADE from transactions/events keeps working, and the

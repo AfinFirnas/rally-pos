@@ -102,6 +102,17 @@ def announcement_row(**overrides: Any) -> dict[str, Any]:
     )
 
 
+def event_access(sql: str) -> Any:
+    """The event is live and the caller checked in; None for any other query."""
+    if sql.startswith("SELECT * FROM public.events"):
+        return [{"id": EVENT_ID, "status": "active"}]
+    if sql.startswith("SELECT EXISTS") and "public.event_participants" in sql:
+        return [{"joined": True}]
+    if sql.startswith("SELECT u.id") and "anonymous_leaderboard" in sql:
+        return []
+    return None
+
+
 def organizer_row() -> dict[str, Any]:
     return user_row(id=ORGANIZER_ID, username="ComifuroAdmin", roles=["buyer", "organizer"])
 
@@ -113,9 +124,9 @@ def organizer_row() -> dict[str, Any]:
 
 @pytest.mark.parametrize(
     "value",
-    [PNG, WEBP, "data:image/jpeg;base64,/9j/4AAQSkZJRg==", "https://cdn.example.com/a.webp", "/uploads/a.png"],
+    [PNG, WEBP, "data:image/jpeg;base64,/9j/4AAQSkZJRg==", "/uploads/a.png"],
 )
-def test_image_url_accepts_raster_data_urls_links_and_paths(value: str) -> None:
+def test_image_url_accepts_raster_data_urls_and_paths(value: str) -> None:
     assert normalize_image_url(f"  {value}  ") == value
 
 
@@ -130,6 +141,8 @@ def test_blank_image_url_means_no_image(value: str | None) -> None:
         "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
         "javascript:alert(1)",
         "//evil.example.com/x.png",
+        "/\\evil.example.com/x.png",
+        "https://tracker.example.com/who-is-here.png",
         "data:text/html;base64,PGgxPg==",
         "not a url",
         "data:image/png;base64,not base64!",
@@ -418,8 +431,8 @@ def create_handler(captured: list[tuple[str, tuple[Any, ...]]], fail_timer: bool
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
         if sql.startswith("DELETE FROM public.event_chat_messages m"):
             return []  # Phase 14 purge of finished meetups: nothing to delete
-        if sql.startswith("SELECT id FROM public.events"):
-            return [{"id": EVENT_ID}]
+        if (access := event_access(sql)) is not None:
+            return access
         if sql.startswith("INSERT INTO public.event_chat_messages"):
             if fail_timer and "expires_at" in sql:
                 return pg_errors.UndefinedColumn('column "expires_at" does not exist')
@@ -523,8 +536,8 @@ def test_list_meetups_purges_finished_and_never_returns_them(feed: str, ids: lis
     purges: list[tuple[Any, ...]] = []
 
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
-        if sql.startswith("SELECT id FROM public.events"):
-            return [{"id": EVENT_ID}]
+        if (access := event_access(sql)) is not None:
+            return access
         if sql.startswith("DELETE FROM public.event_chat_messages m"):
             assert "message_type = 'looking_for'" in sql and "m.event_id = %s" in sql
             purges.append(params)
@@ -535,7 +548,7 @@ def test_list_meetups_purges_finished_and_never_returns_them(feed: str, ids: lis
             return feed_rows()
         return no_db(sql, params)
 
-    res = list_event_meetups(EVENT_ID, feed, FakeConn(handler))  # type: ignore[arg-type]
+    res = list_event_meetups(EVENT_ID, feed, user_row(id=OTHER_ID), FakeConn(handler))  # type: ignore[arg-type]
     assert purges == [(EVENT_ID,)]
     assert [m.id for m in res.messages] == ids
     assert (res.active_count, res.ended_count) == ((1, 0) if feed != "ended" else (0, 0))
@@ -636,6 +649,8 @@ def test_interest_on_ended_meetup_deletes_it_and_is_409(row: dict[str, Any]) -> 
         if sql.startswith("DELETE FROM public.event_chat_messages WHERE id = %s"):
             deletes.append(params)
             return []
+        if (access := event_access(sql)) is not None:
+            return access
         return no_db(sql, params)
 
     with pytest.raises(HTTPException) as ctx:

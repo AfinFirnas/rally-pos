@@ -21,6 +21,8 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from helpers import fake_request  # noqa: E402
+
 TEST_DB_URL = os.getenv("RALLYPOS_TEST_DATABASE_URL", "").strip()
 SQL_DIR = BACKEND_DIR / "sql"
 MIGRATION_003 = SQL_DIR / "migrations" / "003_phase5_account_privacy.sql"
@@ -78,7 +80,7 @@ class Phase5AccountDbTests(unittest.TestCase):
         from app.schemas import RegisterRequest
 
         with self.request_conn() as conn:
-            res = register(RegisterRequest(email=email, username=username, password=password), conn)
+            res = register(RegisterRequest(email=email, username=username, password=password), fake_request(), conn)
         return self.load_user(res.user.id)
 
     def patch_me(self, user_id: str, **fields: Any):
@@ -92,8 +94,14 @@ class Phase5AccountDbTests(unittest.TestCase):
         from app.routers.leaderboard import get_event_leaderboard
 
         with self.request_conn() as conn:
-            res = get_event_leaderboard(ACTIVE_EVENT, conn)
-        return {e.user_id: e.username for e in res.entries}
+            res = get_event_leaderboard(ACTIVE_EVENT, None, conn)
+            conn_rows = conn.execute(
+                "SELECT id, user_id FROM public.event_participants WHERE event_id = %s", (ACTIVE_EVENT,)
+            ).fetchall()
+        owners = {str(r["id"]): str(r["user_id"]) for r in conn_rows}
+        # The public board never carries account ids.
+        self.assertFalse(set(owners.values()) & {e.user_id for e in res.entries})
+        return {owners[e.participant_id]: e.username for e in res.entries}
 
     # --------------------------------------------------------------- display name
     def test_rename_persists_and_session_user_sees_it(self) -> None:
@@ -156,10 +164,10 @@ class Phase5AccountDbTests(unittest.TestCase):
             )
 
         with self.request_conn() as conn:
-            res = login(LoginRequest(email="change.pw@test.id", password="new-pass-456"), conn)
+            res = login(LoginRequest(email="change.pw@test.id", password="new-pass-456"), fake_request(), conn)
         self.assertEqual(res.user.id, str(user["id"]))
         with self.request_conn() as conn, self.assertRaises(HTTPException) as ctx:
-            login(LoginRequest(email="change.pw@test.id", password="old-pass-123"), conn)
+            login(LoginRequest(email="change.pw@test.id", password="old-pass-123"), fake_request(), conn)
         self.assertEqual(ctx.exception.status_code, 401)
 
     def test_password_change_and_logout_end_sessions_in_the_database(self) -> None:

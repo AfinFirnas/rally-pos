@@ -17,10 +17,12 @@ from typing import Any
 from fastapi import HTTPException, status
 from psycopg import Connection, Cursor, DataError, errors as pg_errors
 
+from .. import limits, rate_limit
 from ..config import settings
 from ..digital.entitlements import grant_for_sale, unlocked_by_sale
 from ..events.repo import require_event
 from ..events.ticket_verification import verify_participant_pass
+from ..events.visibility import participant_for_booth
 from ..identity.roles import is_organizer
 from ..schemas import (
     EventParticipantOut,
@@ -79,12 +81,13 @@ def sale_notice(transaction_id: Any, booth_id: Any) -> dict[str, Any]:
 # ----------------------------------------------------------------------------
 # Ticket check before the sale (Phase 12)
 # ----------------------------------------------------------------------------
-def verify_checkout_visitor(conn: Connection[Row], payload: PosCheckoutRequest) -> None:
+def verify_checkout_visitor(conn: Connection[Row], payload: PosCheckoutRequest, current_user: Row) -> None:
     """Server-side ticket check for a sale attached to a visitor.
 
     Runs before the checkout transaction (no row locks are held during the
-    upstream call). Replays of an existing client_tx_id, walk-up sales and
-    events without verification are untouched.
+    upstream call). Replays of an existing client_tx_id, walk-up sales, events
+    without verification and booths the caller may not sell at are untouched:
+    the sale itself reports those.
     """
     normalized_qr = normalize_qr(payload.buyer_qr_code)
     if not normalized_qr:
@@ -98,10 +101,17 @@ def verify_checkout_visitor(conn: Connection[Row], payload: PosCheckoutRequest) 
                 )
                 if cur.fetchone():
                     return
+                booth_row = fetch_booth_with_owner(cur, payload.tenant_event_id)
+                if (
+                    not booth_row
+                    or str(booth_row["event_id"]) != str(uuid.UUID(payload.event_id))
+                    or not _may_sell_at(booth_row, current_user)
+                ):
+                    return
                 participant = sales_repo.fetch_participant_by_qr(
                     cur, event_id=payload.event_id, normalized_qr=normalized_qr
                 )
-    except DataError:
+    except (DataError, ValueError):
         return  # malformed ids: the checkout path reports them
     if not participant:
         return
@@ -116,6 +126,7 @@ def verify_checkout_visitor(conn: Connection[Row], payload: PosCheckoutRequest) 
                     return
     except pg_errors.UndefinedTable:
         pass
+    rate_limit.take(conn, limits.PASS_LOOKUP.key(current_user["id"]))
     _verification, outcome = verify_participant_pass(
         participant, event_id=event_id, trigger_source="pos_pass_scan", config=config
     )
@@ -144,7 +155,7 @@ def process_checkout(
     if existing_tx:
         if str(existing_tx["tenant_event_id"]) != str(booth["id"]):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=CLIENT_TX_ID_REUSED_MESSAGE)
-        return _replay_existing_transaction(cur, existing_tx, event), []
+        return _replay_existing_transaction(cur, existing_tx, event, current_user), []
 
     if event["status"] != "active":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=EVENT_NOT_ACTIVE_MESSAGE)
@@ -159,20 +170,32 @@ def process_checkout(
     if not participant:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=visitor_qr_not_registered(normalized_qr))
     return _process_visitor_sale(
-        cur, payload=payload, event=event, booth=booth, owner_user_id=owner_user_id, participant=participant
+        cur,
+        payload=payload,
+        event=event,
+        booth=booth,
+        owner_user_id=owner_user_id,
+        participant=participant,
+        current_user=current_user,
     )
+
+
+def _may_sell_at(booth_row: Row, current_user: Row) -> bool:
+    return is_organizer(current_user) or str(booth_row["owner_user_id"]) == str(current_user["id"])
 
 
 def _lock_own_booth(cur: Cursor[Row], booth_id: str, event: Row, current_user: Row) -> Row:
     booth_row = fetch_booth_with_owner(cur, booth_id, for_update=True)
     if not booth_row or str(booth_row["event_id"]) != str(event["id"]):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BOOTH_NOT_IN_EVENT_MESSAGE)
-    if not is_organizer(current_user) and str(booth_row["owner_user_id"]) != str(current_user["id"]):
+    if not _may_sell_at(booth_row, current_user):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_BOOTH_OWNER_MESSAGE)
     return booth_row
 
 
-def _replay_existing_transaction(cur: Cursor[Row], existing_tx: Row, event: Row) -> PosCheckoutResponse:
+def _replay_existing_transaction(
+    cur: Cursor[Row], existing_tx: Row, event: Row, current_user: Row
+) -> PosCheckoutResponse:
     has_visitor = existing_tx.get("participant_id") is not None
     participant = sales_repo.fetch_participant(cur, existing_tx["participant_id"]) if has_visitor else None
     cur.execute("SELECT * FROM public.tenant_events WHERE id = %s", (existing_tx["tenant_event_id"],))
@@ -189,7 +212,7 @@ def _replay_existing_transaction(cur: Cursor[Row], existing_tx: Row, event: Row)
     points: dict[str, int] = {}
     if participant:
         points = sales_repo.participant_points(cur, event=event, participant_id=participant["id"])
-        participant = sales_repo.with_points(participant, points)
+        participant = participant_for_booth(cur, sales_repo.with_points(participant, points), current_user)
     return PosCheckoutResponse(
         transaction=tx_out,
         participant=EventParticipantOut.model_validate(participant) if participant else None,
@@ -296,6 +319,7 @@ def _process_visitor_sale(
     booth: Row,
     owner_user_id: str,
     participant: Row,
+    current_user: Row,
 ) -> tuple[PosCheckoutResponse, Notices]:
     # Catalog prices come from tenant_items, never the client.
     priced_lines, order_total_idr = price_checkout_lines(
@@ -401,10 +425,11 @@ def _process_visitor_sale(
     sales_repo.add_visitor_lifetime_spend(cur, participant["user_id"], calc.actual_amount_idr, now)
     sales_repo.add_seller_lifetime_sales(cur, owner_user_id, calc.actual_amount_idr, now)
     points = sales_repo.participant_points(cur, event=event, participant_id=participant["id"])
+    seen_participant = participant_for_booth(cur, sales_repo.with_points(updated_participant, points), current_user)
 
     response = PosCheckoutResponse(
         transaction=TransactionOut.model_validate(new_tx),
-        participant=EventParticipantOut.model_validate(sales_repo.with_points(updated_participant, points)),
+        participant=EventParticipantOut.model_validate(seen_participant),
         points_awarded=points.get(tx_id, 0),
         tenant_event=TenantEventOut.model_validate(attach_total_buyers_one(cur, updated_booth)),
         unlocked_stamp=StampOut.model_validate(unlocked_stamp) if unlocked_stamp else None,

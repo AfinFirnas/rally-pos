@@ -20,6 +20,7 @@ from psycopg import Connection, Cursor, errors as pg_errors
 from ..digital.entitlements import grant_for_sale, revoke_for_sale, unlocked_by_sale
 from ..events.repo import fetch_event
 from ..events.ticket_verification import verify_participant_pass
+from ..events.visibility import participant_for_booth
 from ..identity.roles import is_organizer
 from ..schemas import (
     ClaimOrderResponse,
@@ -361,7 +362,9 @@ def revoke_walk_up_claim(cur: Cursor[Row], *, order_id: str, current_user: Row) 
     reissued = attach_transaction_items_one(cur, cur.fetchone())
     if updated_participant is not None:
         points = sales_repo.participant_points(cur, event=event, participant_id=updated_participant["id"])
-        updated_participant = sales_repo.with_points(updated_participant, points)
+        updated_participant = participant_for_booth(
+            cur, sales_repo.with_points(updated_participant, points), current_user
+        )
     cur.execute("SELECT * FROM public.tenant_events WHERE id = %s", (tx["tenant_event_id"],))
     booth = attach_total_buyers_one(cur, cur.fetchone())
 

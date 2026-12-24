@@ -29,8 +29,20 @@ py -3.11 -m venv .venv
 
 ```powershell
 python -m pip install --upgrade pip
-pip install -r requirements.txt
+pip install -r requirements.txt -c requirements.lock
 ```
+
+#### Dependencies
+
+`requirements.txt` sets the lowest versions without known vulnerabilities; `requirements.lock` pins the exact set the tests ran with, including indirect packages. Always install with `-c requirements.lock`, so a new machine gets the same versions. To update, install without the lock into a fresh environment, run the tests, and write the new versions into the lock:
+
+```powershell
+pip install --upgrade -r requirements.txt
+python -m pytest tests -q
+pip freeze
+```
+
+Check both sides now and then: `pip install pip-audit` and `pip-audit -r requirements.lock` here, `npm audit` in `frontend/`.
 
 ### 3. Configure Environment Variables
 
@@ -50,7 +62,7 @@ ALLOW_DEMO_LOGIN=1
 
 > **Security:** the server refuses to start with a missing, short (< 32 chars) or default `JWT_SECRET` unless `APP_ENV=development`. Demo sign-in (`POST /api/auth/demo`, including the seeded organizer) and the seeded `DEMO_HASH_*` accounts only work with `APP_ENV=development` **and** `ALLOW_DEMO_LOGIN=1`. In production set `APP_ENV=production`, a random `JWT_SECRET` (`python -c "import secrets; print(secrets.token_urlsafe(48))"`) and leave `ALLOW_DEMO_LOGIN` unset.
 
-> **Note:** When `http://localhost:5173` is configured in `CORS_ORIGINS`, the server also permits `http://localhost:3000`, `http://127.0.0.1:5173`, and `http://127.0.0.1:3000` for local Vite development flexibility.
+> **Note:** When `http://localhost:5173` is configured in `CORS_ORIGINS`, the server also permits `http://localhost:3000`, `http://127.0.0.1:5173`, and `http://127.0.0.1:3000` for local Vite development flexibility (only with `APP_ENV=development`). `*` is refused: list the exact addresses of the app.
 
 ### 4. Create PostgreSQL Database & Apply Schema + Seed Data
 
@@ -161,7 +173,7 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\008_event_sche
 
 Phase 12 adds `event_ticketing_configs` (one per event), `ticket_verification_logs` (masked codes only) and nullable holder-snapshot columns on `event_participants`. It is additive and idempotent; verification stays off for every event until an organizer enables it in `/admin` → **Ticket Verification**. Every POS pass scan, Claim Receipt and external-ticket check-in then does a fresh lookup (no caching) through the built-in KYUUCON 2026 adapter, a config-driven Custom REST adapter, or the offline Mock.
 
-Saved API keys and signing secrets are Fernet-encrypted with `TICKETING_MASTER_KEY` (see `.env.example`) and are never returned by the API. Without it, use the Mock provider or point the config at a `KYUUCON_*` / `TICKETING_*` env var. Back up first, then:
+Saved API keys and signing secrets are Fernet-encrypted with `TICKETING_MASTER_KEY` (see `.env.example`) and are never returned by the API. Without it, use the Mock provider (development only) or point the config at a `KYUUCON_*` / `TICKETING_*` env var. The sign-in secrets and the master key can never be used that way, and a key from the environment is only sent to KYUUCON itself or to a host listed in `TICKETING_ENV_KEY_HOSTS`. Changing the ticketing address asks for the key again. Back up first, then:
 
 ```powershell
 pg_dump -U postgres -d rallypos -Fc -f rallypos_before_009.dump
@@ -190,13 +202,26 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\015_phase17b_d
 
 It prints `Migration 015 verified: ...`. The files themselves are not in the database, see **Photo Pack Storage** below.
 
+#### Security hardening (migration 016)
+
+Phase 18 adds `rate_limits` (attempt counters shared by all API workers; only keyed hashes, no addresses or emails) and `deleted_photo_files` (deleted photos whose upload link still works on R2). It is additive and idempotent. Until it is applied, attempts are counted by each server process alone, and a restart forgets them. Back up first, then:
+
+```powershell
+pg_dump -U postgres -d rallypos -Fc -f rallypos_before_016.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\016_phase18_security_hardening.sql
+```
+
+It prints `Migration 016 verified: ...`.
+
 > **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
 
 ### 5. Start the Development Server
 
 ```powershell
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ```
+
+Only this computer can reach it. To test from a phone, use a network you trust (not the event's Wi-Fi), start it with `--host 0.0.0.0`, run the app with `npm run dev:lan`, and add the app's address (e.g. `http://192.168.1.20:3000`) to `CORS_ORIGINS`.
 
 Verify the server is running:
 
@@ -213,7 +238,49 @@ Expected response:
 }
 ```
 
-Interactive OpenAPI docs are available at `http://localhost:8000/docs`.
+Interactive OpenAPI docs are available at `http://localhost:8000/docs` (only with `APP_ENV=development`).
+
+---
+
+## Production Checklist
+
+**API**
+
+- [ ] `APP_ENV=production`, a random `JWT_SECRET` of 32+ characters, `TICKETING_MASTER_KEY` set, `ALLOW_DEMO_LOGIN` unset. Demo accounts and demo ticket codes from `seed.sql` do not belong in a production database.
+- [ ] `CORS_ORIGINS=https://pos.example.com` (the app, exactly) and `ALLOWED_HOSTS=api.example.com` (the API; include the name your health checks use).
+- [ ] TLS in front of the API. It sends `Strict-Transport-Security` in production, so browsers then insist on https.
+- [ ] Behind a reverse proxy, start uvicorn so that it sees real visitor addresses. Otherwise all visitors share one sign-in limit:
+
+  ```powershell
+  uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips "127.0.0.1" --no-server-header
+  ```
+
+  `--forwarded-allow-ips` is the address of **your proxy**, never `*`: with `*` anybody can invent an address and slip past the limits.
+- [ ] The database user owns only this database (no superuser), and PostgreSQL is not reachable from the internet.
+- [ ] Migrations up to 016 applied.
+- [ ] No event still has the old default Void PIN, which every booth could read on its own void screen. New events get a random one; for older events:
+
+  ```sql
+  SELECT id, name, status FROM public.events WHERE admin_void_pin = '123456';
+  UPDATE public.events SET admin_void_pin = 'a new PIN' WHERE id = '...';
+  ```
+
+**App (the files in `frontend/dist`)**
+
+`npm run build` writes a Content-Security-Policy into `index.html` that names your API (`VITE_API_BASE_URL`), so build once per environment. These headers have to come from the web server or hosting provider:
+
+```text
+Content-Security-Policy: frame-ancestors 'none'
+X-Frame-Options: DENY
+X-Content-Type-Options: nosniff
+Referrer-Policy: strict-origin-when-cross-origin
+Permissions-Policy: camera=(self), microphone=(), geolocation=(), payment=(), usb=()
+Strict-Transport-Security: max-age=31536000
+```
+
+`npm run preview` sends the same headers (without the last one) to try the built app locally. Never put `npm run dev` on a public address.
+
+**Photos on R2:** a private bucket, a token for that bucket only, and the CORS policy below, including `If-None-Match`.
 
 ---
 
@@ -232,7 +299,7 @@ Photo files never pass through a JSON endpoint. The API checks the limits and th
 | `MAX_STORAGE_BYTES` | `9500000000` | Ceiling for all brands together, below R2's 10 GB free tier |
 | `SIGNED_URL_TTL_SECONDS` | `300` | Lifetime of upload, preview and download links |
 
-1 MB is 1,000,000 bytes. Usage counts the master and preview size of every photo, including uploads that are still running; an upload that never finishes gives its space back after two hours, when the next upload starts.
+1 MB is 1,000,000 bytes. Usage counts the master and preview size of every photo, including uploads that are still running; an upload that never finishes gives its space back after two hours, when the next upload starts. An upload link creates a file once and never replaces one. R2 links cannot be withdrawn, so a photo deleted within minutes of its upload keeps counting until its link has expired.
 
 ### Production: Cloudflare R2
 
@@ -245,7 +312,7 @@ Photo files never pass through a JSON endpoint. The API checks the limits and th
   {
     "AllowedOrigins": ["https://your-rallypos-domain.example"],
     "AllowedMethods": ["GET", "PUT"],
-    "AllowedHeaders": ["Content-Type"],
+    "AllowedHeaders": ["Content-Type", "If-None-Match"],
     "MaxAgeSeconds": 3600
   }
 ]
@@ -263,7 +330,7 @@ In the frontend root (`frontend/` or repository root), set `.env`:
 VITE_API_BASE_URL=http://localhost:8000
 ```
 
-Start the frontend Vite dev server (`npm run dev`, typically on `http://localhost:5173` or `http://localhost:3000`). All requests from `apiClient.ts` will now route to FastAPI + PostgreSQL.
+Start the frontend Vite dev server (`npm run dev`, on `http://localhost:3000`; `npm run dev:lan` also opens it to your network). All requests from `apiClient.ts` will now route to FastAPI + PostgreSQL.
 
 ---
 
@@ -294,7 +361,11 @@ python -m unittest discover -s tests -v
 - **Atomic Checkout & Idempotency:** `POST /api/pos/checkout` runs inside a PostgreSQL transaction (`FOR UPDATE` row locks). An optional `Idempotency-Key` header is claimed and its response stored in that same transaction (replay = identical response, different body = `409`), and `client_tx_id` (`transaction_uuid` alias supported) still de-duplicates offline queue replays, so retries never double-charge or double-award stamps. A 10-second duplicate-scan cooldown per visitor + booth still applies.
 - **Server-Side Pricing:** catalog lines are priced from `tenant_items`; client unit prices and totals are never trusted.
 - **One Stamp per Visitor per Booth:** enforced by a unique index; concurrent inserts use `ON CONFLICT DO NOTHING`.
-- **PIN-Verified Reversals:** `POST /api/pos/reverse` verifies the event `admin_void_pin` in constant time (`hmac.compare_digest`), allows 5 wrong PINs per user per 60 seconds before answering `429`, restores `actual_spent_idr` and `leaderboard_idr`, and revokes stamps if remaining booth spend drops below `min_spend_for_stamp`.
+- **PIN-Verified Reversals:** `POST /api/pos/reverse` verifies the event `admin_void_pin` in constant time (`hmac.compare_digest`), allows 5 wrong PINs per user per 60 seconds and 20 per hour before answering `429`, counted for all API workers together, restores `actual_spent_idr` and `leaderboard_idr`, and revokes stamps if remaining booth spend drops below `min_spend_for_stamp`.
 - **Photo Packs (Phase 17b):** `/api/collection/*` needs an active entitlement for that album (or owning its booth); unpaid, revoked and unknown packs all answer the same `403`. Entitlements are written in the sale's or claim's own transaction and revoked by a void. Album titles, photo counts and previews never appear on public or visitor endpoints, and organizers see storage sizes only.
 - **Role-Based Access (Phase 2):** Every guard reads `user_role_assignments`: organizer endpoints need the global `organizer` role, booth endpoints `merchant` or `organizer`. A deferred constraint trigger keeps `active_view_mode = 'merchant'` limited to users holding the global `merchant` role.
-- **Single-Claim Tickets:** `POST /api/events/{event_id}/check-in` locks ticket codes (`TKT-DEMO-BYR`, `TKT-DEMO-SLR`, and organizer-generated batches) with `FOR UPDATE` and mints unique `EV-XXXXXX` Event Pass IDs.
+- **Single-Claim Tickets:** `POST /api/events/{event_id}/check-in` locks ticket codes (`TKT-DEMO-BYR`, `TKT-DEMO-SLR`, and organizer-generated batches) with `FOR UPDATE` and mints unique `EV-XXXXXX` Event Pass IDs. Wrong codes are limited per account and per address.
+- **Rate Limits (Phase 18):** sign-in, registration, password changes, SSO, ticket codes, Void PINs, claims, pass lookups and meetup posts are limited in `app/limits.py`. The `Retry-After` header says how long to wait.
+- **Who Sees What (Phase 18):** signed-out callers get the basic details of active events only; booths see their own sales and the visitors they served, without pass codes; people who chose Anonymous appear under a different random id per event. A booth menu needs a check-in.
+- **Outgoing Requests (Phase 18):** ticketing endpoints must be public `https://` addresses. The address is checked and then used for that very connection, redirects are not followed, and answers over 256 KB are refused.
+- **Responses (Phase 18):** security headers on every answer, request bodies up to 2 MB, and errors that never show a query, a path or the value that was sent.

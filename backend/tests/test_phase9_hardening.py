@@ -239,7 +239,7 @@ def test_stream_route_sets_proxy_safe_headers() -> None:
             return True
 
     async def scenario():
-        with mock.patch.object(live, "_authorize_stream", return_value={"id": "u"}) as auth:
+        with mock.patch.object(live, "_authorize_stream", return_value=live.StreamViewer("u")) as auth:
             response = await live.stream_event_updates(
                 EVENT_ID.upper(),
                 FakeRequest(),

@@ -16,10 +16,15 @@ from typing import TypeVar
 
 import httpx
 
+from .models import TicketingConfigError
+from .ssrf import private_hosts_allowed, resolve_public
+
 T = TypeVar("T")
 
 USER_AGENT = "RallyPOS-TicketVerification/1.0"
-_LIMITS = httpx.Limits(max_connections=50, max_keepalive_connections=20, keepalive_expiry=30.0)
+# No keep-alive: connections are opened to an IP address, and a reused one could
+# belong to another host name behind the same address.
+_LIMITS = httpx.Limits(max_connections=50, max_keepalive_connections=0)
 
 _shared_client: httpx.AsyncClient | None = None
 _shared_loop: asyncio.AbstractEventLoop | None = None
@@ -27,13 +32,39 @@ _transport_override: httpx.AsyncBaseTransport | None = None
 _lock = threading.Lock()
 
 
+class PublicAddressTransport(httpx.AsyncHTTPTransport):
+    """Connects to the very address that passed the SSRF check.
+
+    Checking a host name and then letting the socket layer resolve it again
+    leaves a gap for DNS rebinding. Host header, SNI and certificate checks
+    still use the host name.
+    """
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if private_hosts_allowed():
+            return await super().handle_async_request(request)
+        host = request.url.host
+        port = request.url.port or (443 if request.url.scheme == "https" else 80)
+        try:
+            address = (await resolve_public(host, port))[0]
+        except TicketingConfigError as exc:
+            raise httpx.ConnectError(str(exc), request=request) from exc
+        pinned = httpx.Request(
+            request.method,
+            request.url.copy_with(host=address),
+            headers=request.headers,
+            stream=request.stream,
+            extensions={**request.extensions, "sni_hostname": host},
+        )
+        return await super().handle_async_request(pinned)
+
+
 def _new_client() -> httpx.AsyncClient:
     return httpx.AsyncClient(
-        transport=_transport_override,
-        limits=_LIMITS,
+        transport=_transport_override or PublicAddressTransport(limits=_LIMITS, trust_env=False),
         follow_redirects=False,
         trust_env=False,
-        headers={"User-Agent": USER_AGENT},
+        headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"},
     )
 
 

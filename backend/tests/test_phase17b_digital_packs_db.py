@@ -16,6 +16,7 @@ import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest import mock
 
@@ -59,11 +60,10 @@ class Phase17bDbTests(unittest.TestCase):
 
         from app import live_events
         from app.database import get_db
-        from app.digital import storage
+        from app.digital import storage, uploads
         from app.identity.dependencies import get_current_user, get_optional_current_user
         from app.main import app
         from app.sales import checkout
-        from app.sales.void_pin import void_pin_limiter
 
         self.psycopg, self.dict_row, self.storage = psycopg, dict_row, storage
         with psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
@@ -75,11 +75,11 @@ class Phase17bDbTests(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        void_pin_limiter.reset()
         self.start(
             mock.patch.object(checkout, "settings", dataclasses.replace(checkout.settings, pos_cooldown_seconds=0))
         )
         self.start(mock.patch.object(live_events.hub, "publish", side_effect=lambda *a, **k: None))
+        self.start(mock.patch.object(uploads, "pool", SimpleNamespace(connection=self.request_conn)))
         self.limits(backend="local", local_dir=self.root)
 
         self.user_id: str | None = KITSUNE

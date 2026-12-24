@@ -115,6 +115,9 @@ def update_supporter_perk(
     supporter_id = _uuid_or_404(buyer_user_id, SUPPORTER_NOT_FOUND_MESSAGE)
     with conn.transaction():
         with conn.cursor() as cur:
-            if not supporters.is_supporter(cur, booth, scope, supporter_id):
+            user_id = supporters.find_supporter(cur, booth, scope, supporter_id)
+            if user_id is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=SUPPORTER_NOT_FOUND_MESSAGE)
-            return supporters.save_perk(cur, booth, scope, supporter_id, payload, datetime.now(timezone.utc))
+            return supporters.save_perk(
+                cur, booth, scope, user_id, supporter_id, payload, datetime.now(timezone.utc)
+            )

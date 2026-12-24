@@ -668,6 +668,10 @@ test('reordering, choosing a cover and deleting change the album; packs in use c
   assert.equal(reordered.photos[0].id, ids[11]);
   const covered = await digitalApi.updateAlbum(KITSUNE, FOX.id, { cover_photo_id: ids[3] });
   assert.equal(covered.album.cover_photo_id, ids[3]);
+
+  // Buyers paid for these photos.
+  await assert.rejects(digitalApi.deletePhoto(KITSUNE, FOX.id, ids[3]), httpError(409));
+  mutateLocalDataset((prev) => ({ next: { ...prev, digital_entitlements: [] }, result: null }));
   await digitalApi.deletePhoto(KITSUNE, FOX.id, ids[3]);
   const after = await digitalApi.getAlbum(KITSUNE, FOX.id);
   assert.equal(after.photos.length, 11);

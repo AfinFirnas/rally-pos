@@ -25,7 +25,7 @@ export { ScrollToTop } from './components/layout/RouteGuards';
 
 export const App: React.FC = () => (
   <AppProvider>
-    <BrowserRouter future={{ v7_startTransition: true, v7_relativeSplatPath: true }}>
+    <BrowserRouter>
       <ScrollToTop />
       <AppShell>
         <Routes>

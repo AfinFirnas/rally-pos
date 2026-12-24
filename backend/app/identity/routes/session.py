@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials
 from psycopg import Connection, Cursor, errors as pg_errors
 
+from ... import limits, rate_limit
 from ...config import settings
 from ...database import get_db
 from ...schemas import (
@@ -21,7 +22,7 @@ from ...schemas import (
 from .. import users_repo
 from ..dependencies import bearer_scheme, get_current_user
 from ..display_names import DISPLAY_NAME_TAKEN
-from ..passwords import hash_password, verify_password
+from ..passwords import hash_password, needs_rehash, verify_login_password
 from ..tokens import revoke_token
 from .common import EMAIL_TAKEN, conflict, conflict_from_unique_violation, session_response, user_envelope
 
@@ -37,32 +38,52 @@ DEMO_EXPLORER_EMAIL = "demo.explorer@rallypos.id"
 DEMO_EXPLORER_USERNAME = "DemoExplorer"
 DEMO_EXPLORER_PASSWORD_HASH = "DEMO_HASH_EXPLORER"
 
+# One text for every failure: it must not tell which emails have an account.
+LOGIN_FAILED_MESSAGE = "Incorrect email or password."
+LOGIN_FAILED_SSO_HINT = " If you use KYUUCON with RallyPOS, continue with KYUUCON instead."
+
 
 @router.post("/login", response_model=AuthResponse)
 def login(
     payload: LoginRequest,
+    request: Request,
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> AuthResponse:
-    with conn.cursor() as cur:
-        user = users_repo.find_by_email(cur, payload.email.strip())
+    email = payload.email.strip().lower()
+    address = rate_limit.client_ip(request)
+    from_here = limits.LOGIN_ACCOUNT_FROM_ADDRESS.key(email, address)
+    account = limits.LOGIN_ACCOUNT.key(email)
+    everyone_here = limits.LOGIN_ADDRESS.key(address)
+    rate_limit.take(conn, from_here, account, everyone_here, message=_login_locked_message)
 
-    if not user:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="No account found with that email. Try Demo Preview or Create Account.",
-        )
-    if not verify_password(payload.password, user.get("password_hash") or ""):
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Incorrect password.")
+    with conn.cursor() as cur:
+        user = users_repo.find_by_email(cur, email)
+    stored_hash = str(user.get("password_hash") or "") if user else None
+    if not verify_login_password(payload.password, stored_hash) or not user:
+        hint = LOGIN_FAILED_SSO_HINT if settings.kyuucon_sso.enabled else ""
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=LOGIN_FAILED_MESSAGE + hint)
+
+    rate_limit.clear(conn, from_here, account)
+    rate_limit.give_back(conn, everyone_here)
+    if needs_rehash(stored_hash or ""):
+        with conn.transaction(), conn.cursor() as cur:
+            users_repo.set_password_hash(cur, user["id"], hash_password(payload.password))
     return session_response(user)
+
+
+def _login_locked_message(retry_after: int) -> str:
+    return f"Too many sign-in attempts. Please try again in {rate_limit.wait_text(retry_after)}."
 
 
 @router.post("/register", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
 def register(
     payload: RegisterRequest,
+    request: Request,
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> AuthResponse:
-    email = payload.email.strip().lower()
-    username = payload.username  # trimmed + validated by RegisterRequest
+    rate_limit.take(conn, limits.REGISTER_ADDRESS.key(rate_limit.client_ip(request)))
+    email = payload.email  # both trimmed + validated by RegisterRequest
+    username = payload.username
     try:
         with conn.transaction():
             with conn.cursor() as cur:

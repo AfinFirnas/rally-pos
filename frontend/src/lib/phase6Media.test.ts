@@ -47,7 +47,8 @@ test('data URL byte length accounts for base64 padding', () => {
 test('accepted images mirror the API rule (no SVG, no protocol-relative, size cap)', () => {
   assert.equal(isAcceptableSquareImageUrl(WEBP), true);
   assert.equal(isAcceptableSquareImageUrl(PNG), true);
-  assert.equal(isAcceptableSquareImageUrl('https://cdn.example.com/a.webp'), true);
+  assert.equal(isAcceptableSquareImageUrl('https://cdn.example.com/a.webp'), false);
+  assert.equal(isAcceptableSquareImageUrl('/\\evil.example.com/a.webp'), false);
   assert.equal(isAcceptableSquareImageUrl('/uploads/a.png'), true);
   assert.equal(isAcceptableSquareImageUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
   assert.equal(isAcceptableSquareImageUrl('//evil.example.com/a.png'), false);

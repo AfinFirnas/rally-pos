@@ -15,8 +15,8 @@ from .common import (
 
 
 class SupporterOut(BaseModel):
-    """One supporter as the seller sees them. Anonymous visitors stay masked;
-    user_id only addresses the perk endpoint."""
+    """One supporter as the seller sees them. user_id only addresses the perk
+    endpoint: for anonymous visitors it is a stand-in, not their account id."""
 
     rank: int
     user_id: str

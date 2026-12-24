@@ -7,6 +7,7 @@ import {
   TICKETING_BADGE_LABELS,
   type CreateEventTicketingDraft,
 } from '../../../../lib/createEventTicketing';
+import { randomVoidPin } from '../../../../lib/voidPin';
 import { DEFAULT_MEETUP_LOCATIONS } from '../../../../types/types';
 import type { ClientDataset, Event } from '../../../../types/types';
 import { parseIdrInput } from '../../../sales/ledgerEngine';
@@ -38,7 +39,7 @@ export function useLifecycleTools({
   const [newEventDesc, setNewEventDesc] = useState('');
   const [newEventMinSpend, setNewEventMinSpend] = useState('20000');
   const [newEventScoring, setNewEventScoring] = useState<ScoringDraft>(() => scoringDraftFor());
-  const [newEventPin, setNewEventPin] = useState('123456');
+  const [newEventPin, setNewEventPin] = useState(randomVoidPin);
   const [newEventStartDate, setNewEventStartDate] = useState('');
   const [newEventEndDate, setNewEventEndDate] = useState('');
   const [newEventTime, setNewEventTime] = useState('');
@@ -140,6 +141,7 @@ export function useLifecycleTools({
       onEventCreated(newEvent.id);
       setTicketCtaEventId(newEvent.id);
       setNewEventName('');
+      setNewEventPin(randomVoidPin());
       setNewEventDesc('');
       setNewEventStartDate('');
       setNewEventEndDate('');

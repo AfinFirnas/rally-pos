@@ -141,6 +141,8 @@ class EventOut(ApiBaseModel):
     updated_at: IsoDatetime
     ticketing_provider_type: str | None = None
     ticketing_enabled: bool = False
+    # Visitors checked in; None where a response does not count them.
+    participants_count: int | None = None
 
 
 class TicketUidOut(ApiBaseModel):
@@ -162,6 +164,8 @@ class EventParticipantOut(ApiBaseModel):
     leaderboard_idr: int
     # Event leaderboard points; None where a response does not compute them.
     leaderboard_points: int | None = None
+    # Stamps collected at the event; None where a response does not count them.
+    stamps_count: int | None = None
     streak_expires_at: OptionalIsoDatetime = None
     created_at: IsoDatetime
     updated_at: IsoDatetime

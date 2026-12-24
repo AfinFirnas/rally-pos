@@ -7,6 +7,7 @@
 
 Usage is the sum of master + preview bytes in digital_album_photos, including
 uploads that are still running, so parallel uploads cannot overshoot a limit.
+Deleted photos whose upload link still works count as well (uploads.py).
 """
 
 from __future__ import annotations
@@ -48,6 +49,25 @@ def booth_full_message(*, left_bytes: int, quota_bytes: int) -> str:
     )
 
 
+def tracks_deleted_files(cur: Cursor[Row]) -> bool:
+    """False until migration 016 is applied."""
+    cur.execute("SELECT to_regclass('public.deleted_photo_files') IS NOT NULL AS ok")
+    return bool(cur.fetchone()["ok"])
+
+
+def _deleted_bytes(cur: Cursor[Row], tenant_id: Any = None) -> int:
+    if not tracks_deleted_files(cur):
+        return 0
+    cur.execute(
+        """
+        SELECT COALESCE(SUM(size_bytes), 0)::BIGINT AS used FROM public.deleted_photo_files
+        WHERE %(tenant)s::UUID IS NULL OR tenant_id = %(tenant)s
+        """,
+        {"tenant": tenant_id},
+    )
+    return int(cur.fetchone()["used"])
+
+
 def effective_quota_mb(brand: Row) -> int:
     override = brand.get("storage_quota_mb")
     return int(override) if override is not None else storage_settings().default_booth_quota_mb
@@ -63,12 +83,12 @@ def brand_used_bytes(cur: Cursor[Row], tenant_id: Any) -> int:
         """,
         (tenant_id,),
     )
-    return int(cur.fetchone()["used"])
+    return int(cur.fetchone()["used"]) + _deleted_bytes(cur, tenant_id)
 
 
 def total_used_bytes(cur: Cursor[Row]) -> int:
     cur.execute(f"SELECT {_BYTES_SUM} AS used FROM public.digital_album_photos p")
-    return int(cur.fetchone()["used"])
+    return int(cur.fetchone()["used"]) + _deleted_bytes(cur)
 
 
 def lock_reservations(cur: Cursor[Row]) -> None:

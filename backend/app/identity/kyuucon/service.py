@@ -3,16 +3,24 @@
 OAuth 2.0 + OpenID Connect, Authorization Code + PKCE (S256), RallyPOS as a
 CONFIDENTIAL client, RS256 id_tokens verified against KYUUCON's JWKS.
 
-    browser -> GET /api/auth/kyuucon/start
+    browser -> POST /api/auth/kyuucon/start (with this browser's secret)
             -> KYUUCON /oauth/authorize (state, code_challenge, nonce)
             -> GET /api/auth/kyuucon/callback?code&state
                server: consume state (single use, 5 min), POST /v1/oauth/token
                        with client_secret + code_verifier, verify id_token,
                        GET /v1/oauth/userinfo
             -> SPA /auth/kyuucon/complete#login_ticket=... | #onboarding_token=...
+            -> POST /session or /complete (with the same browser secret)
+
+Bound to one browser: a hash of the secret travels inside `state` and then in
+the ticket, and the ticket is worthless without the secret itself. Without it
+an attacker could send a victim the last link of the attacker's own sign-in
+and have them work (and sell) inside the attacker's account.
 
 Accounts are matched by KYUUCON `sub` ONLY. Email is used once, to link an
-existing account, and only when KYUUCON says it is verified.
+existing account, and only when KYUUCON says it is verified. Linking removes
+the account's password and ends its sessions: RallyPOS never checked who typed
+that email at registration, KYUUCON did.
 
 Mock mode (APP_ENV=development + KYUUCON_SSO_MODE=mock) replaces only the
 browser-facing authorize screen and KYUUCON's servers: the token, JWKS and
@@ -44,6 +52,7 @@ from psycopg import Connection, errors as pg_errors
 
 from ...config import KyuuconSsoSettings, settings
 from .. import users_repo
+from ..tokens import end_other_sessions
 from .errors import (
     MIGRATION_013_MISSING,
     ONBOARDING_INVALID_MESSAGE,
@@ -120,16 +129,36 @@ class LoginState:
     redirect_to: str
 
     @property
+    def browser_hash(self) -> str:
+        """Stored inside `state`: whatever KYUUCON echoes was looked up as a whole."""
+        return self.state.partition(".")[2]
+
+    @property
     def code_challenge(self) -> str:
         return code_challenge_s256(self.code_verifier)
 
 
+def browser_hash(browser_secret: str) -> str:
+    return code_challenge_s256(browser_secret)
+
+
+def require_same_browser(claims: dict[str, Any], browser_secret: str, message: str) -> None:
+    """401 unless this ticket belongs to a sign-in that this browser started."""
+    expected = str(claims.get("browser") or "")
+    if not expected or not hmac.compare_digest(browser_hash(browser_secret).encode(), expected.encode()):
+        raise SsoError(message, status_code=401)
+
+
 def create_login_state(
-    conn: Connection[dict[str, Any]], redirect_to: str | None, *, now: datetime | None = None
+    conn: Connection[dict[str, Any]],
+    redirect_to: str | None,
+    *,
+    browser_secret: str,
+    now: datetime | None = None,
 ) -> LoginState:
     now = now or datetime.now(timezone.utc)
     login = LoginState(
-        state=secrets.token_urlsafe(32),
+        state=f"{secrets.token_urlsafe(32)}.{browser_hash(browser_secret)}",
         code_verifier=generate_code_verifier(),
         nonce=secrets.token_urlsafe(24),
         redirect_to=safe_redirect_path(redirect_to),
@@ -302,7 +331,7 @@ def verify_id_token(
     except jwt.InvalidTokenError as exc:
         logger.warning("KYUUCON id_token rejected: %s", type(exc).__name__)
         raise SsoError(SSO_FAILED_MESSAGE, status_code=502) from exc
-    if not hmac.compare_digest(str(claims.get("nonce", "")), nonce):
+    if not hmac.compare_digest(str(claims.get("nonce", "")).encode(), nonce.encode()):
         logger.warning("KYUUCON id_token rejected: nonce mismatch")
         raise SsoError(SSO_FAILED_MESSAGE, status_code=502)
     return claims
@@ -387,10 +416,11 @@ def _ticket_key(purpose: str) -> bytes:
     return hmac.new(settings.jwt_secret.encode("utf-8"), f"kyuucon:{purpose}".encode(), hashlib.sha256).digest()
 
 
-def issue_onboarding_token(identity: KyuuconIdentity, *, now: datetime | None = None) -> str:
+def issue_onboarding_token(identity: KyuuconIdentity, *, browser: str, now: datetime | None = None) -> str:
     now = now or datetime.now(timezone.utc)
     payload = {
         "aud": ONBOARDING_AUDIENCE,
+        "browser": browser,
         "sub": identity.sub,
         "name": identity.name,
         "email": identity.email,
@@ -418,10 +448,11 @@ def decode_onboarding_token(token: str) -> dict[str, Any]:
     return claims
 
 
-def issue_login_ticket(user_id: Any, *, now: datetime | None = None) -> str:
+def issue_login_ticket(user_id: Any, *, browser: str, now: datetime | None = None) -> str:
     now = now or datetime.now(timezone.utc)
     payload = {
         "aud": LOGIN_TICKET_AUDIENCE,
+        "browser": browser,
         "sub": str(user_id),
         "jti": secrets.token_hex(12),
         "iat": int(now.timestamp()),
@@ -493,9 +524,11 @@ def synthetic_email(sub: str) -> str:
     return f"{local}@{SYNTHETIC_EMAIL_DOMAIN}"
 
 
-def resolve_account(conn: Connection[dict[str, Any]], identity: KyuuconIdentity) -> Resolution:
+def resolve_account(conn: Connection[dict[str, Any]], identity: KyuuconIdentity, *, browser: str) -> Resolution:
     """1. kyuucon_sub known -> that account (even if its email changed since).
     2. New sub + VERIFIED email of an account not yet linked -> link and sign in.
+       Its password stops working and every older session ends: whoever
+       registered the address first may not be its owner.
     3. Otherwise -> onboarding (pick a unique display name first).
     An unverified email that matches an account is never linked."""
     try:
@@ -505,8 +538,11 @@ def resolve_account(conn: Connection[dict[str, Any]], identity: KyuuconIdentity)
                 if user:
                     return Resolution(kind="session", user=user)
                 if identity.email and identity.email_verified:
-                    linked = users_repo.link_kyuucon_sub_to_email(cur, identity.sub, identity.email)
+                    linked = users_repo.link_kyuucon_sub_to_email(
+                        cur, identity.sub, identity.email, password_hash=KYUUCON_PASSWORD_SENTINEL
+                    )
                     if linked:
+                        end_other_sessions(conn, linked["id"], now=datetime.now(timezone.utc))
                         logger.info("Linked KYUUCON account to existing RallyPOS user %s", linked["id"])
                         return Resolution(kind="session", user=linked, linked_existing=True)
     except pg_errors.UndefinedColumn as exc:
@@ -519,7 +555,7 @@ def resolve_account(conn: Connection[dict[str, Any]], identity: KyuuconIdentity)
         if user:
             return Resolution(kind="session", user=user)
         raise SsoError(SSO_FAILED_MESSAGE, status_code=409)
-    return Resolution(kind="onboarding", onboarding_token=issue_onboarding_token(identity))
+    return Resolution(kind="onboarding", onboarding_token=issue_onboarding_token(identity, browser=browser))
 
 
 def email_for_new_account(cur: Any, claims: dict[str, Any]) -> str:

@@ -7,6 +7,7 @@
 // ============================================================================
 
 import { USER_IDS } from '../../db/seed';
+import { httpUrlOrNull } from '../../lib/safeUrl';
 import {
   DISPLAY_NAME_TAKEN,
   localDisplayNameAvailability,
@@ -31,8 +32,9 @@ import {
   setAuthToken,
   setLocalSessionUserId,
   storeSession,
+  getBrowserSecret,
 } from '../../services/api/authStorage';
-import { API_BASE_URL, ApiHttpError, requestWithFallback } from '../../services/api/http';
+import { ApiHttpError, requestWithFallback } from '../../services/api/http';
 import { cleanImageUrl } from '../../services/api/imageInput';
 import { createUuid, hydrateUser, loadLocalDataset, mutateLocalDataset } from '../../services/api/localStore';
 import type { DemoSeedDataset, User, UserRecord, ViewMode } from '../../types/types';
@@ -68,7 +70,8 @@ export interface ChangePasswordRequest {
 export const DEMO_PASSWORD_CHANGE_MESSAGE =
   'Password changes need Synced mode. Demo Mode accounts have no real password.';
 
-const NO_ACCOUNT_MESSAGE = 'No account found with that email. Try Demo Preview or Create Account.';
+/** The same text whether the email or the password is wrong, like the server. */
+const LOGIN_FAILED_MESSAGE = 'Incorrect email or password.';
 const EMAIL_TAKEN_MESSAGE = 'An account with this email already exists.';
 const KYUUCON_TICKET_INVALID_MESSAGE = 'This sign-in link has expired or was already used. Please sign in again.';
 const KYUUCON_ONBOARDING_EXPIRED_MESSAGE = 'Your KYUUCON sign-in expired. Please continue with KYUUCON again.';
@@ -181,12 +184,10 @@ export const identityApi = {
       () => {
         const dataset = loadLocalDataset();
         const matched = dataset.users.find((u) => u.email.toLowerCase() === normalizedEmail);
-        if (!matched) {
-          throw new Error(NO_ACCOUNT_MESSAGE);
-        }
-        const isSeededDemoUser = matched.password_hash.startsWith('DEMO_HASH_');
-        if (!isSeededDemoUser && matched.password_hash !== `DEMO_PW_${payload.password}`) {
-          throw new Error('Incorrect password.');
+        const passwordOk =
+          matched?.password_hash.startsWith('DEMO_HASH_') || matched?.password_hash === `DEMO_PW_${payload.password}`;
+        if (!matched || !passwordOk) {
+          throw new Error(LOGIN_FAILED_MESSAGE);
         }
         if (payload.password.length < 1) {
           throw new Error('Please enter your password.');
@@ -359,16 +360,25 @@ export const identityApi = {
     }
   },
 
-  /** Full-page navigation target that starts the OAuth + PKCE flow server-side. */
-  kyuuconStartUrl(redirectPath: string): string {
-    return `${API_BASE_URL}/api/auth/kyuucon/start?redirect=${encodeURIComponent(redirectPath)}`;
+  /** Start the OAuth + PKCE flow server-side. Returns KYUUCON's sign-in page to navigate to. */
+  async startKyuuconSignIn(redirectPath: string): Promise<string> {
+    const res = await requestWithFallback<{ authorize_url: string }>(
+      '/api/auth/kyuucon/start',
+      { method: 'POST', body: JSON.stringify({ browser_secret: getBrowserSecret(), redirect: redirectPath }) },
+      () => {
+        throw new ApiHttpError('KYUUCON sign-in needs a connection to RallyPOS. Please try again.', 503);
+      }
+    );
+    const url = httpUrlOrNull(res.authorize_url);
+    if (!url) throw new Error('KYUUCON sign-in failed. Please try again.');
+    return url;
   },
 
   /** Redeem the callback's single-use login ticket for a RallyPOS session. */
   async redeemKyuuconLoginTicket(loginTicket: string): Promise<AuthResponse> {
     const res = await requestWithFallback<AuthResponse>(
       '/api/auth/kyuucon/session',
-      { method: 'POST', body: JSON.stringify({ login_ticket: loginTicket }) },
+      { method: 'POST', body: JSON.stringify({ login_ticket: loginTicket, browser_secret: getBrowserSecret() }) },
       () => {
         throw new ApiHttpError(KYUUCON_TICKET_INVALID_MESSAGE, 401);
       }
@@ -383,7 +393,11 @@ export const identityApi = {
       '/api/auth/kyuucon/complete',
       {
         method: 'POST',
-        body: JSON.stringify({ onboarding_token: onboardingToken, display_name: cleanName }),
+        body: JSON.stringify({
+          onboarding_token: onboardingToken,
+          display_name: cleanName,
+          browser_secret: getBrowserSecret(),
+        }),
       },
       () =>
         mutateLocalDataset((prev) => {
@@ -424,7 +438,14 @@ export const identityApi = {
       }
       const users = resolution.linkSub
         ? prev.users.map((u) =>
-            u.id === resolution.userId ? { ...u, kyuucon_sub: account.sub, updated_at: new Date().toISOString() } : u
+            u.id === resolution.userId
+              ? {
+                  ...u,
+                  kyuucon_sub: account.sub,
+                  password_hash: KYUUCON_PASSWORD_SENTINEL,
+                  updated_at: new Date().toISOString(),
+                }
+              : u
           )
         : prev.users;
       const next = { ...prev, users };

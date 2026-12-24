@@ -50,6 +50,7 @@ Distinct buyers (`participant_id`) with at least one **completed** (non-voided) 
 ## 1. Authentication & Session
 
 ### `POST /api/auth/login`
+The answer is the same `401` for an unknown email and a wrong password. Repeated failures answer `429` with `Retry-After` (see *Request limits*).
 Authenticate a user with email and password.
 
 **Request Body:**
@@ -85,7 +86,7 @@ Authenticate a user with email and password.
 ```
 
 ### `POST /api/auth/register`
-Create a new Attendee account (defaults to `active_view_mode: "buyer"`).
+Create a new Attendee account (defaults to `active_view_mode: "buyer"`). Passwords need at least 8 characters (`422`).
 
 **Request Body:**
 ```json
@@ -218,6 +219,17 @@ Demo Mode does not change passwords: the client shows a "needs Synced mode" note
 ### `GET /api/events`
 Hydrate events directory, participant passes, booths, catalog items, stamps, transactions, ticket codes, meetup board messages, and public user profiles.
 
+What it contains depends on the caller (Phase 18); everything else is left out or blank:
+
+| Caller | Gets |
+| --- | --- |
+| Signed out | `events` that are active, nothing else |
+| Visitor | events that are not drafts and their booths; passes and meetups of events they checked in to; their own stamps and receipts; no menus and nobody else's `qr_code` or `email` |
+| Seller | the same, plus their own brand's menu, sales and stamps |
+| Organizer | everything, including `admin_void_pin` and ticket codes |
+
+People with `anonymous_leaderboard` appear as `"Anonymous"` to everyone but themselves and organizers. Their ids are replaced by ones that only work within that event.
+
 Optional `?event_id=<uuid>` scopes the response to one event (its rows, the brands/menus of its booths, and the users they reference); the Event Hub uses it for live refreshes. Unknown ids return `404`.
 
 Each `Event` includes `meetup_locations`; each `TenantEvent` includes server-computed `total_buyers`; each visible `Transaction` includes its receipt `items` (see *Shared Model Fields*). Non-organizers only receive their own transactions (as buyer or as booth owner), so clients must not derive `total_buyers` from `transactions`.
@@ -239,7 +251,7 @@ Each `Event` includes `meetup_locations`; each `TenantEvent` includes server-com
 ```
 
 ### `GET /api/events/:eventId/leaderboard`
-Fetch ranked public leaderboard standings for an event (privacy-safe: omits `actual_spent_idr`). Users with `anonymous_leaderboard = true` appear with `"username": "Anonymous"`; ranking is computed before masking.
+Fetch ranked public leaderboard standings for an event (privacy-safe: omits `actual_spent_idr`). Users with `anonymous_leaderboard = true` appear with `"username": "Anonymous"` and an id that is not their account id; ranking is computed before masking.
 
 Ranked by `points` (then stamps, then name). `leaderboard_idr` is still returned but no longer decides the rank.
 
@@ -288,6 +300,8 @@ Claim an Event Ticket Code (`TKT-...`), mint a cryptographic `EV-XXXXXX` QR pass
 `booth_number` is trimmed and upper-cased. If another booth in the **same event** already uses it (case-insensitive) the request fails with **`409 Conflict`** (`"Booth number \"A-01\" is already taken at this event. Choose a different booth number."`); the same number in a different event is fine. It is never silently reassigned. If omitted, the next free `E-NN` number is assigned.
 
 Legacy request keys `booth_name` and `booth_bio` are still accepted as aliases of `brand_name` / `brand_description`.
+
+New ticket codes have 8 random characters (`TKT-XXXXXXXX-SLR`); older, shorter ones keep working. Too many wrong codes answer `429` with `Retry-After` (see *Request limits*).
 
 **Request Body:**
 ```json
@@ -396,6 +410,8 @@ Partial update of a booth and its brand (booth owner or organizer). Omitted fiel
 
 - Brand-level (shared by **every** event): `brand_name` (min 2; legacy alias `booth_name`), `description`, `default_stamp_image_url`, `qris_payload`, `social_handle` (`""` / `null` clears it; migration 007).
 - Booth-level (this event only): `booth_number`, `stamp_image_url` (per-event artwork override; send `null` to clear it and fall back to the brand default).
+
+`description` holds at most 500 characters. Images are uploads (`data:image/...`) or files of the app itself (`/...`); links to other sites answer `422`.
 
 Returns `409 Conflict` if `booth_number` is already used by another booth in the same event (case-insensitive), or if the owner already has another brand with that `brand_name`.
 
@@ -507,7 +523,7 @@ Add an item to the brand's global menu (brand owner or organizer). It appears at
 ```
 
 ### `PATCH /api/tenants/:tenantId/items/:itemId`
-Partially update a menu item (`item_name`, `price_idr`, `is_active`, `sort_order`, `item_type`, `digital_album_id`). Switching back to `physical` detaches the photo pack. Past receipts keep their snapshot name and price.
+Partially update a menu item (`item_name`, `price_idr`, `is_active`, `sort_order`, `item_type`, `digital_album_id`). Switching back to `physical` detaches the photo pack. Past receipts keep their snapshot name and price. An item with `is_active: false` cannot be sold (`409` at checkout).
 
 **Response (`200 OK`):**
 ```json
@@ -617,7 +633,7 @@ Rules:
 ### `POST /api/pos/reverse`
 Void a transaction (Organizer PIN required for booth owners). Only `transactions.status` changes; the receipt `items` are kept unchanged for the audit trail. Photo packs unlocked by the sale are revoked at once (Phase 17b), unless another completed sale of the same visitor still covers them.
 
-The PIN is compared in constant time. After **5 wrong PINs within 60 seconds** a user gets `429` (`VOID_PIN_LOCKED: Too many incorrect Void PIN attempts. Try again in N seconds.`, plus `Retry-After`) until the oldest failure leaves the window. A wrong PIN is `403 INVALID_VOID_PIN: Invalid Organizer Admin PIN.`
+The PIN is compared in constant time. After **5 wrong PINs in a minute or 20 in an hour** a user gets `429` (`VOID_PIN_LOCKED: Too many incorrect Void PIN attempts. Try again in N seconds.` or `N minutes`, plus `Retry-After`). The count is shared by all API workers. A wrong PIN is `403 INVALID_VOID_PIN: Invalid Organizer Admin PIN.`
 
 **Request Body:**
 ```json
@@ -644,7 +660,7 @@ The PIN is compared in constant time. After **5 wrong PINs within 60 seconds** a
 ## 5. Meetups & Announcements
 
 ### `GET /api/events/:eventId/meetups`
-Fetch organizer announcements and verified attendee meetup posts for an event.
+Fetch organizer announcements and verified attendee meetup posts for an event. Callers who have not checked in only get the announcements.
 
 **Response (`200 OK`):**
 ```json
@@ -655,7 +671,7 @@ Fetch organizer announcements and verified attendee meetup posts for an event.
 ```
 
 ### `POST /api/events/:eventId/meetups`
-Publish either a structured cosplay/meetup request (`looking_for`) or an official organizer announcement (`admin_announcement`).
+Publish either a structured cosplay/meetup request (`looking_for`) or an official organizer announcement (`admin_announcement`). A request needs a check-in at that event (`403`).
 
 **Request Body (Meetup Request):**
 ```json
@@ -921,7 +937,7 @@ Blocked passes: `403` with a message starting `Ticket not verified: ` (`UNPAID`,
 | `GET` | `/api/events/{event_id}/ticketing` | public | `{ event_id, enabled, provider_type, provider_label }` |
 | `GET` | `/api/events/{event_id}/participants/lookup?code=EV-XXXXXX` | booth owner at the event, organizer | `{ participant, username, ticket_verification }`; always `200` for a known pass, `ticket_verification.allowed=false` when blocked (null when the event does not verify) |
 | `GET` | `/api/admin/events/{event_id}/ticketing-config` | organizer | masked: `has_api_key`, `api_key_hint` (`••••xxxx`), `has_signing_secret`, never plaintext |
-| `PUT` | `/api/admin/events/{event_id}/ticketing-config` | organizer | SSRF-checked URL; new `api_key` / `signing_secret` are encrypted (write-only); `clear_api_key` / `clear_signing_secret` remove them |
+| `PUT` | `/api/admin/events/{event_id}/ticketing-config` | organizer | SSRF-checked URL; new `api_key` / `signing_secret` are encrypted (write-only); `clear_api_key` / `clear_signing_secret` remove them. Changing `endpoint_url` needs the secrets again (`422`). `secret_env_key` only works for KYUUCON's host and those in `TICKETING_ENV_KEY_HOSTS` |
 | `POST` | `/api/admin/events/{event_id}/ticketing-config/test` | organizer | `{ ticket_code, config? }` → `valid`, `status`, holder/pass preview, `http_status`, `latency_ms`, `upstream_request_id`, quota headers |
 | `GET` | `/api/admin/events/{event_id}/ticketing-config/logs` | organizer | latest 20 masked verification logs |
 
@@ -949,7 +965,7 @@ A photo pack (album) belongs to the brand and is sold through a `digital` or `bu
 | `GET` | `/api/organizer/storage` | organizer | `{ used_bytes, max_bytes, default_quota_mb, brands }` |
 | `PATCH` | `/api/organizer/storage/brands/{tenant_id}` | organizer | `{ storage_quota_mb }`; `null` goes back to `DEFAULT_BOOTH_QUOTA_MB` |
 
-`/api/collection` answers `403` alike for a pack that is unknown, unpaid or revoked. Organizers have no access to photos.
+`/api/collection` answers `403` alike for a pack that is unknown, unpaid or revoked. Organizers have no access to photos. A photo in a pack that somebody bought, or can still claim, cannot be deleted (`409`).
 
 **Uploading a photo.** The browser makes the WebP preview (max 1600 px) and sends the exact sizes first:
 ```json
@@ -966,11 +982,28 @@ A photo pack (album) belongs to the brand and is sold through a `digital` or `bu
 ```json
 {
   "photo_id": "photo-uuid",
-  "master_upload": { "url": "https://...", "method": "PUT", "headers": { "Content-Type": "image/jpeg" }, "expires_at": "..." },
-  "preview_upload": { "url": "https://...", "method": "PUT", "headers": { "Content-Type": "image/webp" }, "expires_at": "..." }
+  "master_upload": { "url": "https://...", "method": "PUT", "headers": { "Content-Type": "image/jpeg", "If-None-Match": "*" }, "expires_at": "..." },
+  "preview_upload": { "url": "https://...", "method": "PUT", "headers": { "Content-Type": "image/webp", "If-None-Match": "*" }, "expires_at": "..." }
 }
 ```
-`PUT` both files with exactly those headers, then call `complete`. Limits: `422` not JPG / PNG / WebP, `413` over `MAX_PHOTO_UPLOAD_MB`, `409` album full (`MAX_PHOTOS_PER_ALBUM`) or booth quota full, `507` all booths together at `MAX_STORAGE_BYTES`.
+`PUT` both files with exactly those headers, then call `complete`. Each link stores one file, once: a second `PUT` answers `412` (the first one arrived), and `403` once the photo is confirmed or deleted. Limits: `422` not JPG / PNG / WebP, `413` over `MAX_PHOTO_UPLOAD_MB`, `409` album full (`MAX_PHOTOS_PER_ALBUM`) or booth quota full, `507` all booths together at `MAX_STORAGE_BYTES`.
+
+---
+
+## 6d. Request limits (Phase 18)
+
+Over a limit the API answers `429` with `Retry-After` (seconds) and a message to show as it is. The numbers live in `backend/app/limits.py`.
+
+| What | Per account | Per network address |
+| --- | --- | --- |
+| Failed sign-ins | 10 in 5 minutes from one address, 50 in 30 minutes from anywhere | 300 in 5 minutes |
+| New accounts | - | 120 in 10 minutes |
+| Wrong ticket codes | 10 in 10 minutes | 200 in 10 minutes |
+| Wrong Void PINs | 5 in a minute, 20 in an hour | - |
+| Check-ins / receipt claims | 30 in 10 minutes / 30 in 5 minutes | - |
+| Meetup posts | 10 in 10 minutes | - |
+
+Request bodies over 2 MB answer `413`; photos go to the upload links above.
 
 ---
 
@@ -1001,3 +1034,5 @@ data: {"id":"4f1c...","type":"order.created","event_id":"event-uuid","at":"2026-
 | `meetup.updated` | `message_id` | interest toggled |
 
 Payloads carry ids only (no amounts or names); clients refetch through the normal privacy-aware endpoints. Notices are broadcast only after the write commits. The hub is in-process: run a single API worker, or put a shared broker behind it before scaling out.
+
+One account may hold 10 open streams (`429` after that). A stream ends within a minute after its session does.

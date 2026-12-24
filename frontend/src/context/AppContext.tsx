@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { eventsApi } from '../features/events/eventsApi';
 import { organizerApi } from '../features/events/organizerApi';
 import type { EventScoringInput } from '../features/events/scoringDraft';
-import { normalizeDisplayName } from '../features/identity/accountSettings';
+import { NEW_PASSWORD_MIN_LENGTH, normalizeDisplayName } from '../features/identity/accountSettings';
 import {
   identityApi,
   type DemoPresetRole,
@@ -39,6 +39,7 @@ import type {
 } from '../types/types';
 import {
   classifyOfflineSyncError,
+  emptyDataset,
   mergeBootstrapDataset,
   upsertUserInDataset,
 } from './appContextHelpers';
@@ -249,8 +250,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         throw new Error('Please enter a valid email address.');
       }
       const cleanUsername = normalizeDisplayName(username);
-      if (password.length < 6) {
-        throw new Error('Password must be at least 6 characters.');
+      if (password.length < NEW_PASSWORD_MIN_LENGTH) {
+        throw new Error(`Password must be at least ${NEW_PASSWORD_MIN_LENGTH} characters.`);
       }
       const { user } = await identityApi.register({
         email: normalizedEmail,
@@ -298,8 +299,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [adoptSignedInUser]
   );
 
-  const beginKyuuconSignIn = useCallback((redirectPath: string): void => {
-    window.location.assign(identityApi.kyuuconStartUrl(redirectPath));
+  const beginKyuuconSignIn = useCallback(async (redirectPath: string): Promise<void> => {
+    window.location.assign(await identityApi.startKyuuconSignIn(redirectPath));
   }, []);
 
   const completeKyuuconLoginTicket = useCallback(
@@ -332,7 +333,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     await identityApi.logout();
     persistSessionUser(null);
     setActiveEventId(null);
-  }, [persistSessionUser, setActiveEventId]);
+    if (!isRemoteApiConfigured || apiClient.isFallbackActive()) return;
+    // Nothing the signed-out account could see stays in memory.
+    setDataset(emptyDataset());
+    await refreshDataset().catch(() => undefined);
+  }, [persistSessionUser, refreshDataset, setActiveEventId]);
 
   const switchViewMode = useCallback(
     async (mode: ViewMode): Promise<void> => {

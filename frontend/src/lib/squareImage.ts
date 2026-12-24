@@ -47,17 +47,17 @@ export function dataUrlByteLength(dataUrl: string): number {
 }
 
 /**
- * The same rule the API applies to avatars and item images: raster data URLs,
- * http(s) links or site-relative paths, under the server size cap. SVG data
- * URLs are rejected (they are only used for the built-in stamp presets).
+ * The same rule the API applies to avatars and item images: raster data URLs
+ * or site-relative paths, under the server size cap. Links to other sites are
+ * rejected (they would tell that site who looks at the picture), and so are SVG
+ * data URLs (they are only used for the built-in stamp presets).
  */
 export function isAcceptableSquareImageUrl(value: string): boolean {
   const v = value.trim();
   if (!v || v.length > SERVER_MAX_IMAGE_URL_LENGTH) return false;
   return (
     /^data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/]+={0,2}$/.test(v) ||
-    /^https?:\/\/[^\s"'<>]+$/i.test(v) ||
-    /^\/(?!\/)[^\s"'<>]*$/.test(v)
+    /^\/(?![/\\])[^\s"'<>\\]*$/.test(v)
   );
 }
 

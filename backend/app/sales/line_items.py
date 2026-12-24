@@ -76,6 +76,12 @@ def _is_uuid(value: str) -> bool:
 
 
 FOREIGN_ITEMS_MESSAGE = "Checkout items must come from this booth's own menu."
+
+
+def hidden_item_message(item_name: str) -> str:
+    return f'"{item_name}" is no longer on sale. Remove it from the cart and try again.'
+
+
 ZERO_TOTAL_MESSAGE = "Checkout total must be greater than zero."
 
 
@@ -108,7 +114,7 @@ def price_checkout_lines(
             album_column = ", digital_album_id" if digital_tables_present(cur) else ""
             cur.execute(
                 f"""
-                SELECT id, tenant_id, item_name, price_idr{album_column}
+                SELECT id, tenant_id, item_name, price_idr, is_active{album_column}
                 FROM public.tenant_items
                 WHERE id = ANY(%s::UUID[])
                 """,
@@ -117,6 +123,11 @@ def price_checkout_lines(
             catalog = {str(r["id"]): r for r in cur.fetchall()}
             if any(str(catalog.get(cid, {}).get("tenant_id")) != str(brand_id) for cid in catalog_ids):
                 raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=FOREIGN_ITEMS_MESSAGE)
+            for item in catalog.values():
+                if not item["is_active"]:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT, detail=hidden_item_message(item["item_name"])
+                    )
 
         priced = []
         for line in line_list:

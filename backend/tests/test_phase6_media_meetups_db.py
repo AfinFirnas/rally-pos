@@ -106,8 +106,12 @@ class Phase6MediaMeetupsDbTests(unittest.TestCase):
         from app.routers.leaderboard import get_event_leaderboard
 
         with self.request_conn() as conn:
-            res = get_event_leaderboard(ACTIVE_EVENT, conn)
-        return {e.user_id: e for e in res.entries}
+            res = get_event_leaderboard(ACTIVE_EVENT, None, conn)
+            rows = conn.execute(
+                "SELECT id, user_id FROM public.event_participants WHERE event_id = %s", (ACTIVE_EVENT,)
+            ).fetchall()
+        owners = {str(r["id"]): str(r["user_id"]) for r in rows}
+        return {owners[e.participant_id]: e for e in res.entries}
 
     def post_meetup(self, user_id: str, **fields: Any):
         from app.routers.meetups import create_meetup_message
@@ -135,7 +139,7 @@ class Phase6MediaMeetupsDbTests(unittest.TestCase):
         from app.routers.meetups import list_event_meetups
 
         with self.request_conn() as conn:
-            return list_event_meetups(ACTIVE_EVENT, status, conn)  # type: ignore[arg-type]
+            return list_event_meetups(ACTIVE_EVENT, status, self.load_user(BUYER_ID), conn)  # type: ignore[arg-type]
 
     def assert_http(self, status_code: int, fn: Any, *args: Any, **kwargs: Any) -> Any:
         from fastapi import HTTPException

@@ -1,9 +1,11 @@
-"""Public event reads: the events bootstrap and one event's detail."""
+"""Event reads: the events bootstrap and one event's detail.
+
+What each caller gets is decided in ../visibility.py."""
 
 from __future__ import annotations
 
 import uuid
-from collections import defaultdict
+from collections import Counter, defaultdict
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Query
@@ -11,7 +13,7 @@ from psycopg import Connection, Cursor
 
 from ...database import get_db
 from ...identity.dependencies import get_optional_current_user
-from ...identity.roles import attach_roles
+from ...identity.roles import attach_roles, is_organizer
 from ...schemas import (
     EventChatMessageOut,
     EventDetailResponse,
@@ -33,11 +35,17 @@ from ...sales.scoring import score_participants, scoring_rules
 from ..repo import SELECTED_EVENT_NOT_FOUND, event_not_found, require_event
 from ..ticketing_config import attach_ticketing_badge, ticketing_badges
 from ..visibility import (
-    booth_event_ids_for_viewer,
+    anonymous_user_ids,
+    has_joined_event,
+    joined_event_ids,
     menu_items_for_viewer,
+    owned_booth_rows,
+    sanitize_booth_for_viewer,
+    sanitize_brand_for_viewer,
     sanitize_event_for_viewer,
+    sanitize_meetup_for_viewer,
     sanitize_participant_for_viewer,
-    sanitize_user_for_viewer,
+    users_for_viewer,
     visible_tickets,
     visible_transactions,
 )
@@ -84,15 +92,69 @@ def _fetch_menu_items(cur: Cursor[Row], brand_ids: list[str] | None) -> list[Row
     return cur.fetchall()
 
 
-def _attach_points(participant_rows: list[Row], event_rows: list[Row], tx_rows: list[Row]) -> list[Row]:
-    """Each pass with its leaderboard points, scored by its own event's rules."""
+def _attach_standing(
+    participant_rows: list[Row], event_rows: list[Row], tx_rows: list[Row], stamp_rows: list[Row]
+) -> list[Row]:
+    """Each pass with what the leaderboard ranks it by: its points, scored by
+    its own event's rules, and its number of stamps."""
     tx_by_event: dict[str, list[Row]] = defaultdict(list)
     for tx in tx_rows:
         tx_by_event[str(tx["event_id"])].append(tx)
     points: dict[str, int] = {}
     for event in event_rows:
         points.update(score_participants(tx_by_event[str(event["id"])], scoring_rules(event)))
-    return [{**p, "leaderboard_points": points.get(str(p["id"]), 0)} for p in participant_rows]
+    stamps = Counter(str(s["participant_id"]) for s in stamp_rows)
+    return [
+        {**p, "leaderboard_points": points.get(str(p["id"]), 0), "stamps_count": stamps[str(p["id"])]}
+        for p in participant_rows
+    ]
+
+
+def _with_visitor_counts(cur: Cursor[Row], event_rows: list[Row]) -> list[Row]:
+    """How many visitors checked in: public, unlike who they are."""
+    cur.execute(
+        """
+        SELECT event_id, COUNT(*)::INT AS visitors
+        FROM public.event_participants
+        WHERE event_id = ANY(%s::UUID[])
+        GROUP BY event_id
+        """,
+        ([str(e["id"]) for e in event_rows],),
+    )
+    visitors = {str(row["event_id"]): row["visitors"] for row in cur.fetchall()}
+    return [{**e, "participants_count": visitors.get(str(e["id"]), 0)} for e in event_rows]
+
+
+def _signed_out_bootstrap(conn: Connection[Row], scope_id: str | None) -> EventsBootstrapResponse:
+    """Signed-out callers: the basics of the active events and nothing else."""
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT * FROM public.events
+            WHERE status = 'active' AND (%(id)s::UUID IS NULL OR id = %(id)s::UUID)
+            ORDER BY created_at DESC
+            """,
+            {"id": scope_id},
+        )
+        event_rows = _with_visitor_counts(cur, cur.fetchall())
+    if scope_id is not None and not event_rows:
+        raise event_not_found()
+    badges = ticketing_badges(conn)
+    return EventsBootstrapResponse(
+        events=[
+            EventOut.model_validate(attach_ticketing_badge(sanitize_event_for_viewer(e, None), badges))
+            for e in event_rows
+        ],
+        participants=[],
+        tenants=[],
+        tenant_events=[],
+        tenant_items=[],
+        stamps=[],
+        transactions=[],
+        ticket_uids=[],
+        meetups=[],
+        users=[],
+    )
 
 
 @router.get("", response_model=EventsBootstrapResponse)
@@ -110,6 +172,10 @@ def list_events_bootstrap(
     ] = None,
 ) -> EventsBootstrapResponse:
     scope_id = _parse_scope(event_id)
+    if viewer is None:
+        return _signed_out_bootstrap(conn, scope_id)
+    organizer = is_organizer(viewer)
+    viewer_id = str(viewer["id"])
 
     def scoped(table_sql: str, order_sql: str, column: str = "event_id") -> list[Row]:
         if scope_id is None:
@@ -119,51 +185,74 @@ def list_events_bootstrap(
         return cur.fetchall()
 
     with conn.cursor() as cur:
-        events_rows = scoped("public.events", "created_at DESC", column="id")
-        if scope_id is not None and not events_rows:
-            raise event_not_found()
-
+        event_rows = scoped("public.events", "created_at DESC", column="id")
         participant_rows = scoped("public.event_participants", "created_at ASC")
         tenant_event_rows = attach_total_buyers(cur, scoped("public.tenant_events", "booth_number ASC"))
         tenant_rows = _fetch_brands(
             cur, None if scope_id is None else sorted({str(te["tenant_id"]) for te in tenant_event_rows})
         )
+        own_booths = owned_booth_rows(tenant_rows, tenant_event_rows, viewer)
+        own_booth_ids = {str(te["id"]) for te in own_booths}
+        joined = joined_event_ids(participant_rows, own_booths, viewer)
+
+        # Drafts are the organizers' business until they go live.
+        if not organizer:
+            event_rows = [e for e in event_rows if e["status"] != "draft" or str(e["id"]) in joined]
+        if scope_id is not None and not event_rows:
+            raise event_not_found()
+        event_rows = _with_visitor_counts(cur, event_rows)
+
+        stamp_rows = scoped("public.stamps", "unlocked_at ASC")
+        tx_rows = scoped("public.transactions", "created_at DESC")
+        # From every sale and stamp, before the viewer filters below: standings are public.
+        participant_rows = _attach_standing(participant_rows, event_rows, tx_rows, stamp_rows)
+        ticket_rows = visible_tickets(scoped("public.ticket_uids", "created_at DESC"), viewer)
+        meetup_rows = scoped("public.event_chat_messages", "is_pinned DESC, created_at DESC")
+
+        visible_txs = visible_transactions(
+            tx_rows, viewer=viewer, participant_rows=participant_rows, own_booth_ids=own_booth_ids
+        )
+        if not organizer:
+            shown_events = {str(e["id"]) for e in event_rows}
+            tenant_event_rows = [te for te in tenant_event_rows if str(te["event_id"]) in shown_events]
+            shown_brands = {str(te["tenant_id"]) for te in tenant_event_rows}
+            tenant_rows = [
+                t for t in tenant_rows if str(t["id"]) in shown_brands or str(t["owner_user_id"]) == viewer_id
+            ]
+            participant_rows = [p for p in participant_rows if str(p["event_id"]) in joined]
+            own_passes = {str(p["id"]) for p in participant_rows if str(p["user_id"]) == viewer_id}
+            stamp_rows = [
+                s
+                for s in stamp_rows
+                if str(s["participant_id"]) in own_passes or str(s["tenant_event_id"]) in own_booth_ids
+            ]
+            meetup_rows = [
+                m
+                for m in meetup_rows
+                if str(m["event_id"]) in joined
+                or (m["message_type"] == "admin_announcement" and str(m["event_id"]) in shown_events)
+            ]
+
         item_rows = menu_items_for_viewer(
             _fetch_menu_items(cur, None if scope_id is None else [str(t["id"]) for t in tenant_rows]),
             tenant_rows,
             viewer,
         )
-        stamp_rows = scoped("public.stamps", "unlocked_at ASC")
-        tx_rows = scoped("public.transactions", "created_at DESC")
-        # From every sale, before the viewer filter below: points are public.
-        participant_rows = _attach_points(participant_rows, events_rows, tx_rows)
-        ticket_rows = scoped("public.ticket_uids", "created_at DESC")
-        meetup_rows = scoped("public.event_chat_messages", "is_pinned DESC, created_at DESC")
 
         # Only users the returned rows reference (never the whole user table).
-        related_ids = (
-            {str(p["user_id"]) for p in participant_rows}
-            | {str(t["owner_user_id"]) for t in tenant_rows}
-            | {str(m["sender_user_id"]) for m in meetup_rows}
-            | ({str(viewer["id"])} if viewer else set())
-        )
+        seen_in: dict[str, set[str]] = defaultdict(set)
+        for row, column in [(p, "user_id") for p in participant_rows] + [(m, "sender_user_id") for m in meetup_rows]:
+            seen_in[str(row[column])].add(str(row["event_id"]))
+        related_ids = {viewer_id, *seen_in}
+        if organizer:
+            related_ids |= {str(t["owner_user_id"]) for t in tenant_rows}
         cur.execute(
             "SELECT * FROM public.users WHERE id = ANY(%s::UUID[]) ORDER BY created_at ASC",
             (sorted(related_ids),),
         )
         user_rows = attach_roles(cur, cur.fetchall())
-
-        viewer_booth_event_ids = booth_event_ids_for_viewer(tenant_rows, tenant_event_rows, viewer)
-        visible_txs = attach_transaction_items(
-            cur,
-            visible_transactions(
-                tx_rows,
-                viewer=viewer,
-                participant_rows=participant_rows,
-                brand_rows=tenant_rows,
-                tenant_event_rows=tenant_event_rows,
-            ),
-        )
+        anonymous = anonymous_user_ids(user_rows)
+        visible_txs = attach_transaction_items(cur, visible_txs)
 
     # Phase 15: provider badge per event (public info, as GET .../ticketing).
     badges = ticketing_badges(conn)
@@ -171,20 +260,27 @@ def list_events_bootstrap(
     return EventsBootstrapResponse(
         events=[
             EventOut.model_validate(attach_ticketing_badge(sanitize_event_for_viewer(e, viewer), badges))
-            for e in events_rows
+            for e in event_rows
         ],
         participants=[
-            EventParticipantOut.model_validate(sanitize_participant_for_viewer(p, viewer, viewer_booth_event_ids))
+            EventParticipantOut.model_validate(
+                sanitize_participant_for_viewer(p, viewer, anonymous=str(p["user_id"]) in anonymous)
+            )
             for p in participant_rows
         ],
-        tenants=[TenantOut.model_validate(t) for t in tenant_rows],
-        tenant_events=[TenantEventOut.model_validate(te) for te in tenant_event_rows],
+        tenants=[TenantOut.model_validate(sanitize_brand_for_viewer(t, viewer)) for t in tenant_rows],
+        tenant_events=[
+            TenantEventOut.model_validate(sanitize_booth_for_viewer(te, viewer, own_booth_ids))
+            for te in tenant_event_rows
+        ],
         tenant_items=[TenantItemOut.model_validate(i) for i in item_rows],
         stamps=[StampOut.model_validate(s) for s in stamp_rows],
         transactions=[TransactionOut.model_validate(tx) for tx in visible_txs],
-        ticket_uids=[TicketUidOut.model_validate(t) for t in visible_tickets(ticket_rows, viewer)],
-        meetups=[EventChatMessageOut.model_validate(m) for m in meetup_rows],
-        users=[UserOut.model_validate(sanitize_user_for_viewer(u, viewer)) for u in user_rows],
+        ticket_uids=[TicketUidOut.model_validate(t) for t in ticket_rows],
+        meetups=[
+            EventChatMessageOut.model_validate(sanitize_meetup_for_viewer(m, viewer, anonymous)) for m in meetup_rows
+        ],
+        users=[UserOut.model_validate(u) for u in users_for_viewer(user_rows, seen_in, viewer)],
     )
 
 
@@ -194,51 +290,54 @@ def get_event_detail(
     viewer: dict[str, Any] | None = Depends(get_optional_current_user),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> EventDetailResponse:
+    scope_id = _parse_scope(event_id)
     with conn.cursor() as cur:
-        event = require_event(cur, event_id, detail=SELECTED_EVENT_NOT_FOUND)
+        event = require_event(cur, scope_id, detail=SELECTED_EVENT_NOT_FOUND)
+        hidden = event["status"] != "active" if viewer is None else event["status"] == "draft"
+        if hidden and not has_joined_event(cur, scope_id, viewer):
+            raise event_not_found(SELECTED_EVENT_NOT_FOUND)
+        [event] = _with_visitor_counts(cur, [event])
 
-        cur.execute(
-            "SELECT * FROM public.tenant_events WHERE event_id = %s ORDER BY booth_number ASC",
-            (event_id,),
-        )
-        tenant_events = attach_total_buyers(cur, cur.fetchall())
-
-        brand_ids = sorted({str(te["tenant_id"]) for te in tenant_events})
+        tenant_events: list[Row] = []
         brands: list[Row] = []
         items: list[Row] = []
-        if brand_ids:
-            brands = _fetch_brands(cur, brand_ids)
-            items = menu_items_for_viewer(_fetch_menu_items(cur, brand_ids), brands, viewer)
-
-        cur.execute(
-            "SELECT COUNT(*)::INT AS cnt FROM public.event_participants WHERE event_id = %s",
-            (event_id,),
-        )
-        participants_count = int(cur.fetchone()["cnt"])
-
         my_participant = None
         my_tenant_event = None
         my_tenant = None
         if viewer is not None:
             cur.execute(
+                "SELECT * FROM public.tenant_events WHERE event_id = %s ORDER BY booth_number ASC",
+                (scope_id,),
+            )
+            tenant_events = attach_total_buyers(cur, cur.fetchall())
+            brand_ids = sorted({str(te["tenant_id"]) for te in tenant_events})
+            if brand_ids:
+                brands = _fetch_brands(cur, brand_ids)
+                items = menu_items_for_viewer(_fetch_menu_items(cur, brand_ids), brands, viewer)
+
+            cur.execute(
                 "SELECT * FROM public.event_participants WHERE event_id = %s AND user_id = %s",
-                (event_id, viewer["id"]),
+                (scope_id, viewer["id"]),
             )
             my_participant = cur.fetchone()
             if my_participant:
                 points = participant_points(cur, event=event, participant_id=my_participant["id"])
                 my_participant = with_points(my_participant, points)
-            my_tenant_event = fetch_user_booth(cur, event_id=event_id, user_id=str(viewer["id"]))
+            my_tenant_event = fetch_user_booth(cur, event_id=scope_id, user_id=str(viewer["id"]))
             if my_tenant_event:
                 my_tenant_event = attach_total_buyers_one(cur, my_tenant_event)
                 my_tenant = fetch_brand(cur, my_tenant_event["tenant_id"])
+        own_booth_ids = {str(te["id"]) for te in owned_booth_rows(brands, tenant_events, viewer)}
 
     return EventDetailResponse(
         event=EventOut.model_validate(sanitize_event_for_viewer(event, viewer)),
-        tenants=[TenantOut.model_validate(t) for t in brands],
-        tenant_events=[TenantEventOut.model_validate(te) for te in tenant_events],
+        tenants=[TenantOut.model_validate(sanitize_brand_for_viewer(t, viewer)) for t in brands],
+        tenant_events=[
+            TenantEventOut.model_validate(sanitize_booth_for_viewer(te, viewer, own_booth_ids))
+            for te in tenant_events
+        ],
         tenant_items=[TenantItemOut.model_validate(i) for i in items],
-        participants_count=participants_count,
+        participants_count=event["participants_count"],
         my_participant=EventParticipantOut.model_validate(my_participant) if my_participant else None,
         my_tenant=TenantOut.model_validate(my_tenant) if my_tenant else None,
         my_tenant_event=TenantEventOut.model_validate(my_tenant_event) if my_tenant_event else None,

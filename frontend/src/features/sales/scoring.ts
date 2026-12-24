@@ -169,7 +169,7 @@ export function buildLeaderboardEntries(
       points: p.leaderboard_points ?? computed.get(p.id) ?? 0,
       leaderboard_idr: p.leaderboard_idr,
       streak_expires_at: p.streak_expires_at,
-      stamps_count: stampCounts.get(p.id) ?? 0,
+      stamps_count: p.stamps_count ?? stampCounts.get(p.id) ?? 0,
       rank_position: 0,
     }));
 }

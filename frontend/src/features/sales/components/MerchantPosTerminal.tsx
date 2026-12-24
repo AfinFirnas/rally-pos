@@ -68,7 +68,7 @@ import { resolveCheckoutAttempt, type PendingCheckout } from '../checkoutIdempot
 import { voidErrorForDisplay } from '../voidPinGuard';
 import { soundFeedback } from '../../../lib/soundFeedback';
 import { readPreference, usePosPreference } from '../../../lib/posPreferences';
-import { isOutOfStockError } from '../../../services/apiClient';
+import { apiClient, isOutOfStockError } from '../../../services/apiClient';
 import { claimsApi } from '../claimsApi';
 import { posApi } from '../posApi';
 import { eventsApi } from '../../events/eventsApi';
@@ -180,7 +180,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   dataset,
   onDatasetChange,
 }) => {
-  const { currentUser } = useApp();
+  const { currentUser, isDemoMode } = useApp();
 
   // Keranjang (cart) is the only source of the charge amount. The keypad edits
   // a separate draft that joins the cart solely via "+ Add Custom".
@@ -330,9 +330,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     cartReceiptRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
+  // Names of scanned visitors this device had not loaded yet.
+  const [scannedNames, setScannedNames] = useState<ReadonlyMap<string, string>>(new Map());
   const userNameMap = useMemo(
-    () => new Map(dataset.users.map((u) => [u.id, u.username])),
-    [dataset.users]
+    () => new Map([...scannedNames, ...dataset.users.map((u) => [u.id, u.username] as const)]),
+    [dataset.users, scannedNames]
   );
 
   const eventParticipants = useMemo(
@@ -543,8 +545,35 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     async (rawQrOrId: string) => {
       setLookupError(null);
       const extracted = extractEventQrCode(rawQrOrId);
+      const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+      const hasServer = apiClient.isRemoteConfigured() && !apiClient.isFallbackActive();
 
-      if (ticketingEnabled) {
+      const finishSelection = async (participant: EventParticipant, name: string | undefined) => {
+        setSelectedParticipantId(participant.id);
+        setManualQuery('');
+        // Check immediate cooldown status on scan
+        const check = validateAntiFraudAndCooldown({
+          participantId: participant.id,
+          tenantEventId: booth.id,
+          actualAmountIdr: Math.max(1, cartTotal),
+          recentParticipantTransactions: dataset.transactions.filter(
+            (tx) => tx.event_id === event.id && tx.participant_id === participant.id
+          ),
+        });
+        if (!check.cooldownBlocked) {
+          await soundFeedback.playTapTick();
+          return;
+        }
+        await soundFeedback.playCooldownBuzz();
+        triggerBorderFlash('crimson');
+        setLastReceiptBanner({
+          type: 'error',
+          title: '3-Minute Cooldown Active',
+          detail: `Wait ${formatSecondsMmSs(check.remainingCooldownSeconds)} before re-scanning ${name ?? 'this visitor'}.`,
+        });
+      };
+
+      if (ticketingEnabled || (hasServer && isOnline)) {
         // Server-side lookup: resolves the pass AND verifies the ticket live.
         setVerifyingPass(true);
         try {
@@ -553,6 +582,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             ...prev,
             event_participants: upsertById(prev.event_participants, res.participant),
           }));
+          setScannedNames((prev) => new Map(prev).set(res.participant.user_id, res.username));
           const verification = res.ticket_verification;
           if (verification && !verification.allowed) {
             await soundFeedback.playErrorTone();
@@ -567,9 +597,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           setPassVerification(
             verification ? { participantId: res.participant.id, verification } : null
           );
-          setSelectedParticipantId(res.participant.id);
-          setManualQuery('');
-          await soundFeedback.playTapTick();
+          await finishSelection(res.participant, res.username);
         } catch (err) {
           await soundFeedback.playErrorTone();
           triggerBorderFlash('crimson');
@@ -586,6 +614,30 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           (extracted !== null && p.qr_code.toUpperCase() === extracted)
       );
 
+      if (!matchByCode && extracted && hasServer) {
+        // Offline: this device does not hold visitors' pass codes. Keep the
+        // scanned one; the server checks it when the queued sale syncs.
+        const stamp = new Date().toISOString();
+        const scanned: EventParticipant = {
+          id: createUuid(),
+          event_id: event.id,
+          user_id: createUuid(),
+          qr_code: extracted,
+          actual_spent_idr: 0,
+          leaderboard_idr: 0,
+          streak_expires_at: null,
+          created_at: stamp,
+          updated_at: stamp,
+        };
+        onDatasetChange((prev) => ({
+          ...prev,
+          event_participants: upsertById(prev.event_participants, scanned),
+        }));
+        setScannedNames((prev) => new Map(prev).set(scanned.user_id, extracted));
+        await finishSelection(scanned, extracted);
+        return;
+      }
+
       if (!matchByCode) {
         await soundFeedback.playErrorTone();
         triggerBorderFlash('crimson');
@@ -595,31 +647,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         return;
       }
 
-      setSelectedParticipantId(matchByCode.id);
-      setManualQuery('');
-
-      // Check immediate cooldown status on scan
-      const recentTxs = dataset.transactions.filter(
-        (tx) => tx.event_id === event.id && tx.participant_id === matchByCode.id
-      );
-      const check = validateAntiFraudAndCooldown({
-        participantId: matchByCode.id,
-        tenantEventId: booth.id,
-        actualAmountIdr: Math.max(1, cartTotal),
-        recentParticipantTransactions: recentTxs,
-      });
-
-      if (check.cooldownBlocked) {
-        await soundFeedback.playCooldownBuzz();
-        triggerBorderFlash('crimson');
-        setLastReceiptBanner({
-          type: 'error',
-          title: '3-Minute Cooldown Active',
-          detail: `Wait ${formatSecondsMmSs(check.remainingCooldownSeconds)} before re-scanning ${userNameMap.get(matchByCode.user_id) ?? matchByCode.qr_code}.`,
-        });
-      } else {
-        await soundFeedback.playTapTick();
-      }
+      await finishSelection(matchByCode, userNameMap.get(matchByCode.user_id));
     },
     [
       ticketingEnabled,
@@ -999,7 +1027,9 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       );
       pendingCheckoutRef.current = attempt;
       const clientTxId = attempt.clientTxId;
-      const buyerName = userNameMap.get(selectedParticipant.user_id) ?? selectedParticipant.qr_code;
+      const buyerName = userNameMap.get(selectedParticipant.user_id) ?? 'Visitor';
+      // Visitors picked by name have no pass code here; the server takes their pass id.
+      const buyerCode = selectedParticipant.qr_code || selectedParticipant.id;
       const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
 
       // Offline Queue Path: venue Wi-Fi dropped -> store in IndexedDB immediately
@@ -1009,7 +1039,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           eventId: event.id,
           tenantEventId: booth.id,
           participantId: selectedParticipant.id,
-          buyerQrCode: selectedParticipant.qr_code,
+          buyerQrCode: buyerCode,
           buyerUsernameHint: buyerName,
           actualAmountIdr: calc.actualAmountIdr,
           leaderboardAmountIdr: calc.leaderboardAmountIdr,
@@ -1038,7 +1068,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           client_tx_id: clientTxId,
           event_id: event.id,
           tenant_event_id: booth.id,
-          buyer_qr_code: selectedParticipant.qr_code,
+          buyer_qr_code: buyerCode,
           actual_amount_idr: chargeIdr,
           items: checkoutItems,
         },
@@ -1721,9 +1751,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   <p className="truncate text-sm font-bold text-ink">
                     <QrCode className="mr-1 inline h-3.5 w-3.5 text-ink-muted" />
                     {selectedParticipantUsername}{' '}
-                    <span className="font-mono text-xs font-medium text-ink-muted">
-                      ({selectedParticipant.qr_code})
-                    </span>
+                    {selectedParticipant.qr_code && (
+                      <span className="font-mono text-xs font-medium text-ink-muted">
+                        ({selectedParticipant.qr_code})
+                      </span>
+                    )}
                   </p>
                   {selectedBuyerGuardrail?.cooldownBlocked ? (
                     <p className="flex items-center gap-1 text-[11px] font-semibold text-danger">
@@ -1764,7 +1796,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                       e.preventDefault();
                       const typed = manualQuery.trim();
                       if (searchCandidates.length === 1) {
-                        void selectBuyerByCodeOrId(searchCandidates[0].qr_code);
+                        void selectBuyerByCodeOrId(searchCandidates[0].id);
                       } else if (typed && extractEventQrCode(typed)) {
                         // A full pass code (also one not synced to this device yet).
                         void selectBuyerByCodeOrId(typed);
@@ -1781,7 +1813,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                         <button
                           key={cand.id}
                           type="button"
-                          onClick={() => void selectBuyerByCodeOrId(cand.qr_code)}
+                          onClick={() => void selectBuyerByCodeOrId(cand.id)}
                           className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-raised"
                         >
                           <span className="font-semibold text-ink">
@@ -2159,7 +2191,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               const isUnclaimedWalkUp = tx.participant_id === null;
               const isClaimedWalkUp = Boolean(tx.claimed_at) && !isUnclaimedWalkUp;
               const buyerLabel = part
-                ? userNameMap.get(part.user_id) ?? part.qr_code
+                ? userNameMap.get(part.user_id) ?? 'Visitor'
                 : isUnclaimedWalkUp
                   ? WALK_UP_LABEL
                   : 'Visitor';
@@ -2193,7 +2225,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                       >
                         {buyerLabel}
                       </span>
-                      {part && (
+                      {part?.qr_code && (
                         <span className="max-w-full truncate rounded border border-line bg-raised px-1 font-mono text-[10px] text-ink-dim sm:border-0 sm:bg-transparent sm:px-0">
                           {part.qr_code}
                         </span>
@@ -2561,7 +2593,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   required
                   value={voidPinInput}
                   onChange={(e) => setVoidPinInput(e.target.value)}
-                  placeholder="Enter Admin PIN (Demo: 123456)"
+                  placeholder={isDemoMode ? 'Enter Admin PIN (Demo: 123456)' : 'Ask the organizer for the PIN'}
                   className="tm-input w-full px-3.5 py-2.5 font-mono text-sm"
                 />
               </div>

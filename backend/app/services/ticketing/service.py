@@ -100,9 +100,21 @@ def default_config_row(event_id: str) -> dict[str, Any]:
     }
 
 
+def lookup_target(provider_type: str, endpoint_url: str, custom: dict[str, Any] | None) -> str | None:
+    """The address that receives the API key with this config (None: nothing is sent)."""
+    if provider_type == "mock":
+        return None
+    if provider_type == "custom_rest" and custom and custom.get("url_template"):
+        return str(custom["url_template"])
+    return endpoint_url
+
+
 def row_to_config(row: dict[str, Any]) -> TicketingConfig:
     """Decrypt secrets into an in-memory config (raises SecretDecryptError)."""
-    api_key = decrypt_secret(row.get("api_key_encrypted")) or read_env_secret(row.get("secret_env_key"))
+    api_key = decrypt_secret(row.get("api_key_encrypted")) or read_env_secret(
+        row.get("secret_env_key"),
+        lookup_target(row["provider_type"], row["endpoint_url"], row.get("custom_adapter_config")),
+    )
     return TicketingConfig(
         event_id=str(row["event_id"]),
         enabled=bool(row["enabled"]),

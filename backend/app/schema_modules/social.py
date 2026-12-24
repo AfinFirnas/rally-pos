@@ -6,6 +6,8 @@ from pydantic import BaseModel, Field, model_validator
 
 from ..meetup_timers import MEETUP_DURATION_MAX_MINUTES, MEETUP_DURATION_MIN_MINUTES
 from .common import (
+    ANNOUNCEMENT_MAX_LENGTH,
+    MEETUP_TEXT_MAX_LENGTH,
     ApiBaseModel,
     ChatMessageType,
     ChatSenderRole,
@@ -56,11 +58,11 @@ class MeetupDeletedResponse(BaseModel):
 
 class CreateMeetupRequest(BaseModel):
     message_type: ChatMessageType
-    announcement_text: str | None = None
+    announcement_text: str | None = Field(default=None, max_length=ANNOUNCEMENT_MAX_LENGTH)
     is_pinned: bool = False
-    target_character: str | None = None
-    target_location: str | None = None
-    target_activity: str | None = None
+    target_character: str | None = Field(default=None, max_length=MEETUP_TEXT_MAX_LENGTH)
+    target_location: str | None = Field(default=None, max_length=MEETUP_TEXT_MAX_LENGTH)
+    target_activity: str | None = Field(default=None, max_length=MEETUP_TEXT_MAX_LENGTH)
     sender_role: ChatSenderRole | None = None
     duration_minutes: int | None = Field(
         default=None,

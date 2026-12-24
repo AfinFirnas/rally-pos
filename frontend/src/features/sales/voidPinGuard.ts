@@ -1,5 +1,5 @@
 /**
- * Demo Mode mirror of backend app/void_guard.py: constant-time Void PIN
+ * Demo Mode mirror of backend app/sales/void_pin.py: constant-time Void PIN
  * comparison and a per-user sliding window over FAILED attempts
  * (5 failures per 60 seconds -> 429 until the oldest leaves the window).
  */

@@ -30,6 +30,18 @@ SOCIAL_HANDLE_MAX_LENGTH = 120
 EVENT_TIME_MAX_LENGTH = 60
 VENUE_LOCATION_MAX_LENGTH = 160
 MAX_STOCK_QTY = 1_000_000
+MAX_SORT_ORDER = 1_000_000
+# One item. A cart of 100 lines of 999 pieces still fits BIGINT.
+MAX_PRICE_IDR = 999_999_999
+MAX_SALE_IDR = 99_999_999_999
+BRAND_DESCRIPTION_MAX_LENGTH = 500
+EVENT_DESCRIPTION_MAX_LENGTH = 5_000
+TICKET_CODE_MAX_LENGTH = 64
+MAX_TICKETS_PER_IMPORT = 5_000
+MAX_VENUE_NAMES = 100
+VENUE_NAME_MAX_LENGTH = 80
+ANNOUNCEMENT_MAX_LENGTH = 2_000
+MEETUP_TEXT_MAX_LENGTH = 200
 # Scoring settings (PostgreSQL INTEGER columns, well below its limit).
 MAX_STAMP_BONUS_POINTS = 1_000_000
 MAX_SCORING_IDR = 1_000_000_000
@@ -86,12 +98,16 @@ def normalize_meetup_locations(values: list[str]) -> list[str]:
         location = raw.strip()
         if not location:
             raise ValueError("Meetup locations cannot be empty.")
+        if len(location) > VENUE_NAME_MAX_LENGTH:
+            raise ValueError(f"Meetup locations must be at most {VENUE_NAME_MAX_LENGTH} characters.")
         key = location.casefold()
         if key not in seen:
             seen.add(key)
             cleaned.append(location)
     if not cleaned:
         raise ValueError("At least one meetup location is required.")
+    if len(cleaned) > MAX_VENUE_NAMES:
+        raise ValueError(f"An event can have at most {MAX_VENUE_NAMES} meetup locations.")
     return cleaned
 
 

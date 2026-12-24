@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from psycopg import Connection, errors as pg_errors
 
+from ... import limits, rate_limit
 from ...database import get_db
 from ...media import MIGRATION_004_MISSING
 from ...schemas import (
@@ -140,8 +141,11 @@ def change_password(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="This account signs in with Google or KYUUCON and has no password to change.",
         )
+    attempts = limits.CHANGE_PASSWORD.key(current_user["id"])
+    rate_limit.take(conn, attempts)
     if not verify_password(payload.current_password, stored_hash):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Current password is incorrect.")
+    rate_limit.clear(conn, attempts)
     try:
         validate_new_password(payload.current_password, payload.new_password)
     except ValueError as exc:

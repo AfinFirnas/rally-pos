@@ -6,6 +6,8 @@ Retry policy (KYUUCON 2026 spec):
   * 502/503/504 and network errors / timeouts get at most ONE retry, after a
     short random jitter, and only while the time budget (2 x timeout) allows.
   * Redirects are never followed (SSRF: a 30x is treated as an upstream error).
+  * At most MAX_RESPONSE_BYTES of an answer are read; a longer or compressed
+    one counts as unreadable, so an endpoint cannot fill the server's memory.
 """
 
 from __future__ import annotations
@@ -103,6 +105,18 @@ def quota_fields(resp: UpstreamResponse) -> dict[str, Any]:
     }
 
 
+async def _read_capped(response: httpx.Response) -> bytes | None:
+    """The body, or None when it is larger than an answer may be."""
+    if response.headers.get("content-encoding", "identity").strip().lower() not in {"", "identity"}:
+        return None
+    content = bytearray()
+    async for chunk in response.aiter_bytes():
+        content += chunk
+        if len(content) > MAX_RESPONSE_BYTES:
+            return None
+    return bytes(content)
+
+
 async def send_with_retry(
     client: httpx.AsyncClient,
     build_request: Callable[[float], httpx.Request],
@@ -125,8 +139,11 @@ async def send_with_retry(
         remaining = deadline - time.monotonic()
         per_attempt = max(0.05, min(timeout_s, remaining))
         try:
-            response = await client.send(build_request(per_attempt), follow_redirects=False)
-            content = await response.aread()
+            response = await client.send(build_request(per_attempt), follow_redirects=False, stream=True)
+            try:
+                content = await _read_capped(response)
+            finally:
+                await response.aclose()
         except httpx.TimeoutException:
             last_error = "timeout"
             status_code = None
@@ -136,7 +153,7 @@ async def send_with_retry(
         else:
             status_code = response.status_code
             body: Any = None
-            if content and len(content) <= MAX_RESPONSE_BYTES:
+            if content:
                 try:
                     body = json.loads(content)
                 except ValueError:

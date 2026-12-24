@@ -68,7 +68,6 @@ class Phase17aDbTests(unittest.TestCase):
     def setUp(self) -> None:
         from app import live_events
         from app.sales import checkout
-        from app.sales.void_pin import void_pin_limiter
 
         with self.psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
             conn.execute("DROP SCHEMA IF EXISTS public CASCADE")
@@ -79,7 +78,6 @@ class Phase17aDbTests(unittest.TestCase):
             conn.execute("UPDATE public.tenants SET supporter_board_visibility = DEFAULT")
             conn.execute("DELETE FROM public.booth_supporter_perks")
 
-        void_pin_limiter.reset()
         for patcher in (
             mock.patch.object(
                 checkout, "settings", dataclasses.replace(checkout.settings, pos_cooldown_seconds=0)
@@ -168,10 +166,10 @@ class Phase17aDbTests(unittest.TestCase):
         from app.routers.leaderboard import get_event_leaderboard
 
         with self.request_conn() as conn:
-            return get_event_leaderboard(event_id, conn).entries
+            return get_event_leaderboard(event_id, None, conn).entries
 
     def entry(self, visitor: dict[str, str]):
-        return next(e for e in self.leaderboard() if e.user_id == visitor["user_id"])
+        return next(e for e in self.leaderboard() if e.participant_id == visitor["id"])
 
     def supporters(self, scope: str = "event", *, booth: str = KITSUNE_BOOTH, user_id: str = KITSUNE_ID):
         from app.sales.routes.supporters import get_booth_supporters
@@ -236,7 +234,9 @@ class Phase17aDbTests(unittest.TestCase):
         self.assertEqual((whale_entry.points, explorer_entry.points), (150, 390))
         self.assertLess(explorer_entry.rank_position, whale_entry.rank_position)
         # The old order would have put the big spender first by a factor of 100.
-        self.assertGreater(whale_entry.leaderboard_idr, explorer_entry.leaderboard_idr)
+        self.assertGreater(big.participant.leaderboard_idr, visits[-1].participant.leaderboard_idr)
+        # Nobody's Rupiah totals are on the public board.
+        self.assertEqual((whale_entry.leaderboard_idr, explorer_entry.leaderboard_idr), (0, 0))
         board = self.leaderboard()
         self.assertEqual([e.rank_position for e in board], list(range(1, len(board) + 1)))
         self.assertEqual([e.points for e in board], sorted((e.points for e in board), reverse=True))
@@ -323,14 +323,14 @@ class Phase17aDbTests(unittest.TestCase):
     def test_bootstrap_points_match_the_leaderboard_for_every_viewer(self) -> None:
         from app.events.routes.directory import get_event_detail, list_events_bootstrap
 
-        board = {e.participant_id: e.points for e in self.leaderboard()}
-        for viewer in (self.load_user(RIZKY), None):
+        board = {e.participant_id: (e.points, e.stamps_count) for e in self.leaderboard()}
+        for user_id in (RIZKY, KITSUNE_ID, ORGANIZER_ID):
             with self.request_conn() as conn:
-                boot = list_events_bootstrap(viewer, conn, ACTIVE_EVENT)
-            self.assertEqual({p.id: p.leaderboard_points for p in boot.participants}, board)
+                boot = list_events_bootstrap(self.load_user(user_id), conn, ACTIVE_EVENT)
+            self.assertEqual({p.id: (p.leaderboard_points, p.stamps_count) for p in boot.participants}, board)
         with self.request_conn() as conn:
             detail = get_event_detail(ACTIVE_EVENT, self.load_user(RIZKY), conn)
-        self.assertEqual(detail.my_participant.leaderboard_points, board[detail.my_participant.id])
+        self.assertEqual(detail.my_participant.leaderboard_points, board[detail.my_participant.id][0])
 
     # ------------------------------------------------------------------ supporter boards
     def test_event_and_all_time_scopes(self) -> None:
@@ -371,7 +371,13 @@ class Phase17aDbTests(unittest.TestCase):
 
         for scope in ("event", "all_time"):
             row = self.supporters(scope).supporters[0]
-            self.assertEqual(row.user_id, secret["user_id"])
+            # A stand-in id, not the account, and it still addresses their perk.
+            self.assertNotEqual(row.user_id, secret["user_id"])
+            perk = self.set_perk(row.user_id, {"perk_claimed": True}, scope=scope)
+            self.assertEqual((perk.user_id, perk.perk_claimed), (row.user_id, True))
+            self.assertTrue(self.supporters(scope).supporters[0].perk_claimed)
+            with self.assert_http(404):
+                self.set_perk(secret["user_id"], {"perk_claimed": True}, scope=scope)
             self.assertEqual((row.display_name, row.avatar_url, row.is_anonymous), ("Anonymous Supporter #1", None, True))
         organizer_view = self.supporters(user_id=ORGANIZER_ID).supporters[0]
         self.assertEqual(organizer_view.display_name, "Anonymous Supporter #1")

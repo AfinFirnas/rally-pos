@@ -75,7 +75,7 @@ export const DigitalPackManager: React.FC<DigitalPackManagerProps> = ({
             label="Your booth's photo storage"
             usedBytes={usage.used_bytes}
             limitBytes={usage.quota_bytes}
-            note="Shared by all your events. Deleting photos frees space at once; the organizer can give you more."
+            note="Shared by all your events. Deleting photos frees space, sometimes after a few minutes; the organizer can give you more."
           />
         </div>
       )}

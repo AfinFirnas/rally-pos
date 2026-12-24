@@ -22,6 +22,7 @@ import { soundFeedback } from '../../../lib/soundFeedback';
 type Stage =
   | { kind: 'loading' }
   | { kind: 'error'; message: string }
+  | { kind: 'linked' }
   | { kind: 'onboarding'; token: string; claims: KyuuconOnboardingClaims | null };
 
 /**
@@ -58,7 +59,7 @@ export const KyuuconCompletePage: React.FC = () => {
       setStage({ kind: 'error', message: fragment.error });
     } else if (fragment.loginTicket) {
       completeKyuuconLoginTicket(fragment.loginTicket)
-        .then(() => navigate(next, { replace: true }))
+        .then(() => (fragment.linked ? setStage({ kind: 'linked' }) : navigate(next, { replace: true })))
         .catch((err: unknown) =>
           setStage({ kind: 'error', message: err instanceof Error ? err.message : 'KYUUCON sign-in failed.' })
         );
@@ -104,7 +105,11 @@ export const KyuuconCompletePage: React.FC = () => {
           <div>
             <p className="text-[11px] font-semibold uppercase tracking-wider text-ink-muted">KYUUCON Account</p>
             <h1 className="text-lg font-semibold text-ink">
-              {stage.kind === 'onboarding' ? 'Finish KYUUCON Sign-In' : 'Signing you in'}
+              {stage.kind === 'onboarding'
+                ? 'Finish KYUUCON Sign-In'
+                : stage.kind === 'linked'
+                  ? 'KYUUCON is connected'
+                  : 'Signing you in'}
             </h1>
           </div>
         </div>
@@ -128,6 +133,23 @@ export const KyuuconCompletePage: React.FC = () => {
             <Link to="/auth" className="tm-btn-primary min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm">
               Back to Sign In
             </Link>
+          </div>
+        )}
+
+        {stage.kind === 'linked' && (
+          <div className="mt-5 space-y-4">
+            <p role="status" className="text-sm text-ink-muted">
+              This KYUUCON account now signs you in to your existing RallyPOS account. To keep it safe, the old
+              RallyPOS password no longer works and your other devices were signed out.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigate(nextPath, { replace: true })}
+              className="tm-btn-primary min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
+            >
+              <span>Continue to RallyPOS</span>
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </button>
           </div>
         )}
 

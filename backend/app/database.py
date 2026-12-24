@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Iterator
 from contextlib import ExitStack
 from typing import Any
@@ -10,6 +11,10 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 from .config import settings
+
+logger = logging.getLogger(__name__)
+
+DATABASE_UNAVAILABLE_MESSAGE = "RallyPOS cannot reach its database right now. Please try again in a moment."
 
 _POOL_MIN_SIZE = 1
 _POOL_MAX_SIZE = 10
@@ -42,9 +47,11 @@ def get_db() -> Iterator[Connection[dict[str, Any]]]:
         try:
             conn = stack.enter_context(pool.connection(timeout=_ACQUIRE_TIMEOUT_SECONDS))
         except Exception as exc:
+            # The reason can name the host, user and database: for the log only.
+            logger.error("Database connection unavailable: %s", exc)
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail=f"Database connection unavailable: {exc}",
+                detail=DATABASE_UNAVAILABLE_MESSAGE,
             ) from exc
         yield conn
 

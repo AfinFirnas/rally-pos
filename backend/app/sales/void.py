@@ -1,22 +1,25 @@
 """POS void: reverse one sale with the event's Organizer Admin PIN.
 
 Booth owners always need the PIN; organizers only when they type one. Wrong
-PINs count toward a per-user lockout (void_pin.void_pin_limiter).
+PINs count toward a per-user lockout that every API worker shares.
 
 Lock order matches checkout: transaction row -> booth row -> visitor pass.
 """
 
 from __future__ import annotations
 
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import HTTPException, status
-from psycopg import Cursor
+from psycopg import Connection, Cursor
 
+from .. import limits, rate_limit
 from ..digital.entitlements import revoke_for_sale
 from ..events.repo import require_event
+from ..events.visibility import participant_for_booth
 from ..identity.roles import is_organizer
 from ..schemas import EventParticipantOut, PosReverseResponse, TenantEventOut, TransactionOut
 from . import sales_repo
@@ -25,12 +28,17 @@ from .checkout import stock_out
 from .line_items import attach_transaction_items_one
 from .rules import evaluate_void_reversal
 from .stock import restore_stock
-from .void_pin import INVALID_VOID_PIN_MESSAGE, void_pin_limiter, void_pin_locked_message, void_pin_matches
+from .void_pin import INVALID_VOID_PIN_MESSAGE, void_pin_locked_message, void_pin_matches
 
 Row = dict[str, Any]
 
 TRANSACTION_NOT_FOUND_MESSAGE = "Transaction not found."
 NO_VOID_PERMISSION_MESSAGE = "You do not have permission to void this transaction."
+
+
+class InvalidVoidPin(HTTPException):
+    def __init__(self) -> None:
+        super().__init__(status_code=status.HTTP_403_FORBIDDEN, detail=INVALID_VOID_PIN_MESSAGE)
 
 
 @dataclass(frozen=True)
@@ -39,7 +47,7 @@ class PinCheck:
 
     provided_pin: str
     required: bool
-    limiter_key: str
+    user_id: str
 
     @classmethod
     def for_request(cls, admin_void_pin: str | None, current_user: Row) -> "PinCheck":
@@ -47,27 +55,27 @@ class PinCheck:
         return cls(
             provided_pin=provided,
             required=bool(provided) or not is_organizer(current_user),
-            limiter_key=str(current_user["id"]),
+            user_id=str(current_user["id"]),
         )
 
-    def raise_if_locked_out(self) -> None:
+    def limit_guesses(self, conn: Connection[Row]) -> AbstractContextManager[None]:
+        """Wrap the whole void in this, outside its transaction. The attempt
+        counts before the PIN is compared, so parallel guesses gain nothing."""
         if not self.required:
-            return
-        retry_after = void_pin_limiter.retry_after(self.limiter_key)
-        if retry_after is not None:
-            raise HTTPException(
-                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                detail=void_pin_locked_message(retry_after),
-                headers={"Retry-After": str(retry_after)},
-            )
+            return nullcontext()
+        return rate_limit.count_failures(
+            conn,
+            limits.VOID_PIN.key(self.user_id),
+            limits.VOID_PIN_HOURLY.key(self.user_id),
+            is_failure=lambda exc: isinstance(exc, InvalidVoidPin),
+            message=void_pin_locked_message,
+        )
 
     def verify(self, expected_pin: str | None) -> None:
         if not self.required:
             return
         if not void_pin_matches(self.provided_pin, expected_pin):
-            void_pin_limiter.record_failure(self.limiter_key)
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=INVALID_VOID_PIN_MESSAGE)
-        void_pin_limiter.reset(self.limiter_key)
+            raise InvalidVoidPin()
 
 
 def reverse_sale(cur: Cursor[Row], *, transaction_id: str, current_user: Row, pin: PinCheck) -> tuple[PosReverseResponse, Row]:
@@ -157,7 +165,9 @@ def reverse_sale(cur: Cursor[Row], *, transaction_id: str, current_user: Row, pi
     if participant is not None:
         sales_repo.remove_visitor_lifetime_spend(cur, participant["user_id"], reversal.deduct_actual_idr, now)
         points = sales_repo.participant_points(cur, event=event, participant_id=participant["id"])
-        updated_participant = sales_repo.with_points(updated_participant, points)
+        updated_participant = participant_for_booth(
+            cur, sales_repo.with_points(updated_participant, points), current_user
+        )
     sales_repo.remove_seller_lifetime_sales(cur, owner_user_id, reversal.deduct_actual_idr, now)
 
     response = PosReverseResponse(

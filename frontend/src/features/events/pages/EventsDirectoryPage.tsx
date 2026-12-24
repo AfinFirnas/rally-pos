@@ -78,9 +78,8 @@ export const EventsDirectoryPage: React.FC = () => {
     const booth = getBoothForEvent(ev.id);
     const isJoined = Boolean(participant || booth);
     const eventBooths = dataset.tenant_events.filter((te) => te.event_id === ev.id);
-    const eventAttendees = dataset.event_participants.filter(
-      (p) => p.event_id === ev.id
-    );
+    const visitorCount =
+      ev.participants_count ?? dataset.event_participants.filter((p) => p.event_id === ev.id).length;
     const participantStamps = participant
       ? dataset.stamps.filter(
           (s) => s.event_id === ev.id && s.participant_id === participant.id
@@ -135,7 +134,7 @@ export const EventsDirectoryPage: React.FC = () => {
                 <Users className="h-3.5 w-3.5" />
                 Visitors
               </span>
-              <p className="mt-0.5 font-semibold text-ink">{eventAttendees.length}</p>
+              <p className="mt-0.5 font-semibold text-ink">{visitorCount}</p>
             </div>
             <div>
               <span className="flex items-center gap-1 text-ink-dim">

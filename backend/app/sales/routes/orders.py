@@ -7,6 +7,7 @@ from typing import Any
 from fastapi import APIRouter, Depends
 from psycopg import Connection
 
+from ... import limits, rate_limit
 from ...database import get_db
 from ...identity.dependencies import get_current_user, require_booth
 from ...live_events import commit_and_publish
@@ -33,6 +34,7 @@ def claim_order(
     is looked up first: 403 if it is rejected, 503 if the provider is down
     (strict policy). Neither consumes the token.
     """
+    rate_limit.take(conn, limits.CLAIM_USER.key(current_user["id"]))
     token = payload.claim_token.strip()
     ticket_verification = verify_claimant_ticket(conn, token=token, user_id=str(current_user["id"]))
 

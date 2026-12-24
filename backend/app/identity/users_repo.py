@@ -162,12 +162,13 @@ def set_tokens_valid_after(cur: Cursor[Row], user_id: Any, cutoff: datetime) -> 
     )
 
 
-def link_kyuucon_sub_to_email(cur: Cursor[Row], sub: str, email: str) -> Row | None:
-    """Bind `sub` to the oldest account with this email that has no KYUUCON link yet."""
+def link_kyuucon_sub_to_email(cur: Cursor[Row], sub: str, email: str, *, password_hash: str) -> Row | None:
+    """Bind `sub` to the oldest account with this email that has no KYUUCON
+    link yet, and replace its password with `password_hash` (a sentinel)."""
     cur.execute(
         """
         UPDATE public.users
-        SET kyuucon_sub = %s, updated_at = NOW()
+        SET kyuucon_sub = %s, password_hash = %s, updated_at = NOW()
         WHERE id = (
             SELECT id FROM public.users
             WHERE LOWER(email) = %s AND kyuucon_sub IS NULL
@@ -177,6 +178,6 @@ def link_kyuucon_sub_to_email(cur: Cursor[Row], sub: str, email: str) -> Row | N
         )
         RETURNING *
         """,
-        (sub, email),
+        (sub, password_hash, email),
     )
     return cur.fetchone()

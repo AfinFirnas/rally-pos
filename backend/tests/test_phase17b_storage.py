@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from pydantic import ValidationError
 
 from app.digital import storage
+from app.digital.routes import local_files
 from app.main import app
 from app.schema_modules.digital import CreateAlbumPhotoRequest, clean_photo_filename
 
@@ -36,6 +37,9 @@ class LocalStorageTests(unittest.TestCase):
         self.use_storage(backend="local", local_dir=self.root)
         self.client = TestClient(app)
         self.provider = storage.local_storage()
+        # Which photos still wait for their file is the database's answer.
+        self.awaiting = mock.patch.object(local_files, "is_awaiting_upload", return_value=True).start()
+        self.addCleanup(mock.patch.stopall)
 
     def use_storage(self, **changes) -> None:
         settings = dataclasses.replace(
@@ -128,6 +132,21 @@ class LocalStorageTests(unittest.TestCase):
         self.assertIsNone(self.provider.inspect(key))
         self.assertEqual([p for p in self.root.rglob("*") if p.is_file()], [])
 
+    def test_an_upload_link_never_replaces_a_file(self) -> None:
+        key = new_key()
+        self.assertEqual(self.upload(key, JPEG).status_code, 200)
+        self.assertEqual(self.upload(key, b"\xff\xd8\xff" + b"!" * 61).status_code, 412)
+        self.assertEqual(self.provider.path_for(key).read_bytes(), JPEG)
+
+    def test_an_upload_link_dies_with_its_photo(self) -> None:
+        key = new_key()
+        self.awaiting.return_value = False
+        self.assertEqual(self.upload(key, JPEG).status_code, 403)
+        # Deleted while the file was still arriving.
+        self.awaiting.side_effect = [True, False]
+        self.assertEqual(self.upload(key, JPEG).status_code, 403)
+        self.assertEqual([p for p in self.root.rglob("*") if p.is_file()], [])
+
     def test_a_stream_that_lies_about_its_length_is_not_stored(self) -> None:
         import asyncio
 
@@ -211,11 +230,11 @@ class R2StorageTests(unittest.TestCase):
         parts, query = urlsplit(signed.url), parse_qs(urlsplit(signed.url).query)
         self.assertEqual(parts.netloc, "acct123.r2.cloudflarestorage.com")
         self.assertEqual(parts.path, f"/rallypos-packs/{self.key}")
-        self.assertEqual(query["X-Amz-SignedHeaders"], ["content-length;content-type;host"])
+        self.assertEqual(query["X-Amz-SignedHeaders"], ["content-length;content-type;host;if-none-match"])
         self.assertEqual(query["X-Amz-Expires"], ["300"])
         self.assertNotIn("checksum", signed.url.lower())
         self.assertNotIn("secret-key", signed.url)
-        self.assertEqual(signed.headers, {"Content-Type": "image/jpeg"})
+        self.assertEqual(signed.headers, {"Content-Type": "image/jpeg", "If-None-Match": "*"})
 
     def test_presigned_get_sets_the_download_name(self) -> None:
         saved = self.provider.signed_download(self.key, content_type="image/jpeg", download_name="fox.jpg")

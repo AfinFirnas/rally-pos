@@ -97,7 +97,7 @@ export interface AppContextValue {
   loginWithEmail: (payload: LoginPayload) => Promise<User>;
   loginWithGoogle: () => Promise<void>;
   loginWithDemoAccount: (preset?: DemoPresetRole) => Promise<User>;
-  beginKyuuconSignIn: (redirectPath: string) => void;
+  beginKyuuconSignIn: (redirectPath: string) => Promise<void>;
   completeKyuuconLoginTicket: (loginTicket: string) => Promise<User>;
   finishKyuuconOnboarding: (onboardingToken: string, displayName: string) => Promise<User>;
   demoKyuuconSignIn: (

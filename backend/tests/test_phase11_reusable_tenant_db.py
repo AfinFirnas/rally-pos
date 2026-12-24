@@ -22,6 +22,8 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from helpers import fake_request  # noqa: E402
+
 TEST_DB_URL = os.getenv("RALLYPOS_TEST_DATABASE_URL", "").strip()
 SQL_DIR = BACKEND_DIR / "sql"
 MIGRATION_007 = SQL_DIR / "migrations" / "007_phase11_reusable_tenant.sql"
@@ -133,7 +135,7 @@ class Phase11ReusableTenantDbTests(unittest.TestCase):
 
         payload = LinkBoothRequest.model_validate({"uid_code": code, "booth_number": booth_number, **extra})
         with self.request_conn() as conn:
-            return link_booth(event_id, payload, self.load_user(user_id), conn)
+            return link_booth(event_id, payload, fake_request(), self.load_user(user_id), conn)
 
     def assert_http(self, status_code: int, fn, *args: Any, **kwargs: Any) -> str:
         from fastapi import HTTPException

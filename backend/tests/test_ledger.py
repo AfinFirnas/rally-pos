@@ -226,8 +226,8 @@ class LedgerTests(unittest.TestCase):
         seen: set[str] = set()
         tkt_buyer = generate_ticket_code("buyer", seen)
         tkt_merchant = generate_ticket_code("merchant", seen)
-        self.assertTrue(re.match(r"^TKT-[A-Z0-9]{4}-BYR$", tkt_buyer))
-        self.assertTrue(re.match(r"^TKT-[A-Z0-9]{4}-SLR$", tkt_merchant))
+        self.assertTrue(re.match(r"^TKT-[A-Z0-9]{8}-BYR$", tkt_buyer))
+        self.assertTrue(re.match(r"^TKT-[A-Z0-9]{8}-SLR$", tkt_merchant))
 
 
 if __name__ == "__main__":

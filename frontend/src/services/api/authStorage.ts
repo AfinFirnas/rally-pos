@@ -5,6 +5,7 @@
 
 const AUTH_TOKEN_KEY = 'rallypos_auth_token_v1';
 const DEMO_SESSION_USER_ID_KEY = 'rallypos_demo_session_user_id_v1';
+const SSO_BROWSER_SECRET_KEY = 'rallypos_sso_browser_v1';
 
 function readKey(key: string): string | null {
   if (typeof window === 'undefined') return null;
@@ -53,6 +54,19 @@ export function storeSession(session: { token: string; user: { id: string } }): 
 export function clearSession(): void {
   setAuthToken(null);
   setLocalSessionUserId(null);
+}
+
+/**
+ * A random value only this browser knows. KYUUCON sign-in sends it at the start
+ * and again at the end, so a sign-in link made in another browser is refused.
+ */
+export function getBrowserSecret(): string {
+  const stored = readKey(SSO_BROWSER_SECRET_KEY);
+  if (stored && /^[A-Za-z0-9_-]{32,128}$/.test(stored)) return stored;
+  const bytes = crypto.getRandomValues(new Uint8Array(32));
+  const secret = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+  writeKey(SSO_BROWSER_SECRET_KEY, secret);
+  return secret;
 }
 
 /** The Demo Mode user a local mutation acts for; throws when nobody is signed in. */

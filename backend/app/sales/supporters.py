@@ -19,7 +19,7 @@ from typing import Any
 
 from psycopg import Cursor, errors as pg_errors
 
-from ..identity.privacy import is_anonymous_on_leaderboard
+from ..identity.privacy import is_anonymous_on_leaderboard, opaque_id
 from ..schemas import (
     PublicSupporterOut,
     PublicSupportersResponse,
@@ -101,6 +101,14 @@ def _safe_identity(row: Row) -> Row:
     }
 
 
+def _supporter_id(row: Row, booth: Row) -> str:
+    """The id that addresses a supporter on this brand's boards. An anonymous
+    visitor gets a stand-in: their account id also appears elsewhere."""
+    if is_anonymous_on_leaderboard(row):
+        return opaque_id(f"supporter:{booth['tenant_id']}", row["user_id"])
+    return str(row["user_id"])
+
+
 def _perks_by_user(cur: Cursor[Row], booth: Row, scope: SupporterScope) -> dict[str, Row]:
     try:
         cur.execute(
@@ -124,7 +132,7 @@ def list_supporters(cur: Cursor[Row], booth: Row, scope: SupporterScope) -> list
         supporters.append(
             SupporterOut(
                 rank=row["rank"],
-                user_id=str(row["user_id"]),
+                user_id=_supporter_id(row, booth),
                 total_spend_idr=row["total_spend_idr"],
                 transaction_count=row["transaction_count"],
                 items_count=row["items_count"],
@@ -176,8 +184,12 @@ def save_visibility(cur: Cursor[Row], tenant_id: Any, visibility: str, now: date
         raise migration_014_missing() from exc
 
 
-def is_supporter(cur: Cursor[Row], booth: Row, scope: SupporterScope, user_id: str) -> bool:
-    return any(str(row["user_id"]) == user_id for row in _ranked_rows(cur, booth, scope))
+def find_supporter(cur: Cursor[Row], booth: Row, scope: SupporterScope, supporter_id: str) -> str | None:
+    """The account behind a supporter id of this board, if there is one."""
+    for row in _ranked_rows(cur, booth, scope):
+        if _supporter_id(row, booth) == supporter_id:
+            return str(row["user_id"])
+    return None
 
 
 def save_perk(
@@ -185,6 +197,7 @@ def save_perk(
     booth: Row,
     scope: SupporterScope,
     user_id: str,
+    supporter_id: str,
     payload: UpdateSupporterPerkRequest,
     now: datetime,
 ) -> SupporterPerkOut:
@@ -226,7 +239,7 @@ def save_perk(
         raise migration_014_missing() from exc
     row = cur.fetchone()
     return SupporterPerkOut(
-        user_id=str(row["buyer_user_id"]),
+        user_id=supporter_id,
         scope=scope,
         perk_claimed=row["perk_claimed"],
         perk_note=row["perk_note"],

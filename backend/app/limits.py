@@ -1,0 +1,42 @@
+"""Every request limit in one place.
+
+At an event hundreds of people share one Wi-Fi address, so the per-address
+limits are generous and only stop floods. The strict ones are per account.
+Limits marked "failures" are given back when the attempt succeeds.
+"""
+
+from __future__ import annotations
+
+from .rate_limit import RateLimit
+
+MINUTE = 60
+HOUR = 60 * MINUTE
+
+# Sign-in (failures)
+LOGIN_ACCOUNT_FROM_ADDRESS = RateLimit("login-pair", 10, 5 * MINUTE)
+LOGIN_ACCOUNT = RateLimit("login-account", 50, 30 * MINUTE)
+LOGIN_ADDRESS = RateLimit("login-address", 300, 5 * MINUTE)
+CHANGE_PASSWORD = RateLimit("change-password", 8, 10 * MINUTE)
+
+# Account creation and single sign-on (every request)
+REGISTER_ADDRESS = RateLimit("register-address", 120, 10 * MINUTE)
+SSO_START_ADDRESS = RateLimit("sso-start-address", 300, 5 * MINUTE)
+
+# Void PIN (failures). The PIN is short, so a slow guesser is stopped as well.
+VOID_PIN = RateLimit("void-pin", 5, MINUTE)
+VOID_PIN_HOURLY = RateLimit("void-pin-hour", 20, HOUR)
+
+# Event Ticket Codes and external tickets (failures)
+TICKET_CODE_USER = RateLimit("ticket-code-user", 10, 10 * MINUTE)
+TICKET_CODE_ADDRESS = RateLimit("ticket-code-address", 200, 10 * MINUTE)
+# Requests that may ask the ticket provider, per account (every request).
+# Behind them is somebody else's quota: KYUUCON locks a client that floods it.
+CHECK_IN_USER = RateLimit("check-in", 30, 10 * MINUTE)
+CLAIM_USER = RateLimit("claim", 30, 5 * MINUTE)
+PASS_LOOKUP = RateLimit("pass-lookup", 120, MINUTE)
+# Visitor pass lookups that find nobody (failures).
+PASS_LOOKUP_MISS = RateLimit("pass-lookup-miss", 30, 5 * MINUTE)
+
+# Meetups (every request)
+MEETUP_POST = RateLimit("meetup-post", 10, 10 * MINUTE)
+MEETUP_INTEREST = RateLimit("meetup-interest", 60, MINUTE)

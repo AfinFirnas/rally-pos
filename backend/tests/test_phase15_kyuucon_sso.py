@@ -71,7 +71,8 @@ class TicketTests(unittest.TestCase):
         from fastapi import HTTPException
 
         token = issue_onboarding_token(
-            KyuuconIdentity(sub="ks_abc", name="Akira Kazama", email="a@k.example", email_verified=True)
+            KyuuconIdentity(sub="ks_abc", name="Akira Kazama", email="a@k.example", email_verified=True),
+            browser="b",
         )
         claims = decode_onboarding_token(token)
         self.assertEqual(claims["sub"], "ks_abc")
@@ -95,10 +96,10 @@ class TicketTests(unittest.TestCase):
         )
 
         ident = KyuuconIdentity(sub="ks_abc", name=None, email=None, email_verified=False)
-        old = issue_onboarding_token(ident, now=datetime.now(timezone.utc) - timedelta(hours=6, minutes=1))
+        old = issue_onboarding_token(ident, browser="b", now=datetime.now(timezone.utc) - timedelta(hours=6, minutes=1))
         with self.assertRaises(SsoError):
             decode_onboarding_token(old)
-        good = issue_onboarding_token(ident)
+        good = issue_onboarding_token(ident, browser="b")
         head, body, sig = good.split(".")
         with self.assertRaises(SsoError):
             decode_onboarding_token(f"{head}.{body}.{sig[:-2]}AA")
@@ -106,7 +107,7 @@ class TicketTests(unittest.TestCase):
     def test_login_ticket_short_lived(self) -> None:
         from app.identity.kyuucon.service import decode_login_ticket, issue_login_ticket
 
-        claims = decode_login_ticket(issue_login_ticket("20000000-0000-4000-8000-000000000201"))
+        claims = decode_login_ticket(issue_login_ticket("20000000-0000-4000-8000-000000000201", browser="b"))
         self.assertLessEqual(claims["exp"] - claims["iat"], 120)
 
 

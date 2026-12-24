@@ -6,8 +6,10 @@ from fastapi import APIRouter, Depends
 from psycopg import Connection
 
 from ..database import get_db
-from ..events.repo import require_event
+from ..events.repo import event_not_found, require_event
+from ..identity.dependencies import get_optional_current_user
 from ..identity.privacy import anonymize_leaderboard_entries, is_anonymous_on_leaderboard
+from ..identity.roles import is_organizer
 from ..sales.rules import compute_leaderboard_standing
 from ..sales.scoring import score_participants, scoring_rules
 from ..schemas import LeaderboardEntryOut, LeaderboardResponse
@@ -52,10 +54,13 @@ _SCORED_SALES_QUERY = """
 @router.get("/{event_id}/leaderboard", response_model=LeaderboardResponse)
 def get_event_leaderboard(
     event_id: str,
+    viewer: dict[str, Any] | None = Depends(get_optional_current_user),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> LeaderboardResponse:
     with conn.cursor() as cur:
         event = require_event(cur, event_id)
+        if event["status"] == "draft" and not is_organizer(viewer):
+            raise event_not_found()
         cur.execute(_SCORED_SALES_QUERY, (event_id,))
         points = score_participants(cur.fetchall(), scoring_rules(event))
         cur.execute(_LEADERBOARD_QUERY, (event_id, event_id))
@@ -67,6 +72,7 @@ def get_event_leaderboard(
     ranked = anonymize_leaderboard_entries(
         compute_leaderboard_standing(raw_rows),
         anonymous_user_ids,
+        viewer_id=str(viewer["id"]) if viewer else None,
     )
     return LeaderboardResponse(
         event_id=event_id,
