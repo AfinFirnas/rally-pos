@@ -213,7 +213,9 @@ class ClaimOrderRequest(BaseModel):
 
 
 class ClaimOrderResponse(BaseModel):
-    """A claimed walk-up receipt as returned to the visitor."""
+    """A claimed walk-up receipt as returned to the visitor.
+
+    joined_event: this claim also created their pass (open events)."""
 
     transaction: TransactionOut
     participant: EventParticipantOut
@@ -229,6 +231,7 @@ class ClaimOrderResponse(BaseModel):
     hidden_bounty_triggered: bool = False
     hidden_bounty_bonus_idr: int = 0
     newly_claimed: bool = True
+    joined_event: bool = False
     ticket_verification: TicketVerificationOut | None = None
     unlocked_albums: list[UnlockedAlbumOut] = Field(default_factory=list)
 

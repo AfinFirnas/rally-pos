@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { EventCheckInModal } from '../../events/components/EventCheckInModal';
+import { useJoinSync } from '../../events/useJoinSync';
 import { TransactionItemsList } from '../components/TransactionItemsList';
 import { formatIdr } from '../ledgerEngine';
 import { formatPoints } from '../scoring';
@@ -49,6 +50,7 @@ function eventNameFromCheckIn(message: string): string | null {
 export const ClaimReceiptPage: React.FC = () => {
   const { token = '' } = useParams<{ token: string }>();
   const { currentUser, dataset, updateDataset } = useApp();
+  const syncAfterClaim = useJoinSync();
   const [state, setState] = useState<ClaimState>({ kind: 'loading' });
   const [checkInOpen, setCheckInOpen] = useState(false);
   const attemptedRef = useRef<string | null>(null);
@@ -58,15 +60,17 @@ export const ClaimReceiptPage: React.FC = () => {
     setState({ kind: 'loading' });
     try {
       const res = await claimsApi.claimOrder(token, currentUser.id);
-      updateDataset((prev) => ({
-        ...prev,
-        transactions: upsertById(prev.transactions, res.transaction),
-        event_participants: upsertById(prev.event_participants, res.participant),
-        stamps:
-          res.unlocked_stamp && !prev.stamps.some((s) => s.id === res.unlocked_stamp!.id)
-            ? [...prev.stamps, res.unlocked_stamp]
-            : prev.stamps,
-      }));
+      syncAfterClaim(res.event_id, Boolean(res.joined_event), () =>
+        updateDataset((prev) => ({
+          ...prev,
+          transactions: upsertById(prev.transactions, res.transaction),
+          event_participants: upsertById(prev.event_participants, res.participant),
+          stamps:
+            res.unlocked_stamp && !prev.stamps.some((s) => s.id === res.unlocked_stamp!.id)
+              ? [...prev.stamps, res.unlocked_stamp]
+              : prev.stamps,
+        }))
+      );
       setState({ kind: 'success', res });
       if (res.newly_claimed) {
         if (res.hidden_bounty_triggered) await soundFeedback.playBountyFanfare(false);
@@ -93,7 +97,7 @@ export const ClaimReceiptPage: React.FC = () => {
       }
       setState({ kind: 'error', status, message });
     }
-  }, [currentUser, token, updateDataset]);
+  }, [currentUser, token, updateDataset, syncAfterClaim]);
 
   // One POST per token (StrictMode double-mount safe).
   useEffect(() => {
@@ -253,6 +257,12 @@ const ClaimSuccess: React.FC<{ res: ClaimOrderResponse }> = ({ res }) => {
           {res.brand_name} · Booth {res.booth_number} · {res.event_name}
         </p>
       </div>
+
+      {res.joined_event && (
+        <p className="rounded-xl border border-line bg-raised px-3 py-2 text-sm text-ink">
+          Welcome to {res.event_name}! This purchase started your stamp passport, no ticket code needed.
+        </p>
+      )}
 
       <div className="rounded-xl border border-line bg-recess p-3">
         <div className="flex items-baseline justify-between gap-3">

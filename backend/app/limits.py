@@ -37,6 +37,11 @@ PASS_LOOKUP = RateLimit("pass-lookup", 120, MINUTE)
 # Visitor pass lookups that find nobody (failures).
 PASS_LOOKUP_MISS = RateLimit("pass-lookup-miss", 30, 5 * MINUTE)
 
+# Fanmeet pages (every request). The public one reloads itself every 30 seconds
+# on every phone around the booth, so its limit only stops floods.
+FANMEET_ADDRESS = RateLimit("fanmeet-address", 3_000, MINUTE)
+FANMEET_STANDING = RateLimit("fanmeet-standing", 120, MINUTE)
+
 # Meetups (every request)
 MEETUP_POST = RateLimit("meetup-post", 10, 10 * MINUTE)
 MEETUP_INTEREST = RateLimit("meetup-interest", 60, MINUTE)

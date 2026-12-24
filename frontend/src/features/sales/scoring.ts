@@ -148,12 +148,14 @@ export function buildLeaderboardEntries(
   usernameOf: (userId: string) => string
 ): LeaderboardEntry[] {
   const event = data.events.find((e) => e.id === eventId);
-  const computed = event
-    ? scoreParticipants(
-        data.transactions.filter((tx) => tx.event_id === eventId),
-        scoringRules(event)
-      )
-    : new Map<string, number>();
+  const sales = data.transactions.filter((tx) => tx.event_id === eventId);
+  const computed = event ? scoreParticipants(sales, scoringRules(event)) : new Map<string, number>();
+  const firstPurchases = new Map<string, number>();
+  for (const tx of sales) {
+    if (tx.participant_id === null || tx.status !== 'completed') continue;
+    const at = Date.parse(tx.created_at);
+    firstPurchases.set(tx.participant_id, Math.min(at, firstPurchases.get(tx.participant_id) ?? at));
+  }
   const stampCounts = new Map<string, number>();
   for (const stamp of data.stamps) {
     if (stamp.event_id !== eventId) continue;
@@ -170,6 +172,7 @@ export function buildLeaderboardEntries(
       leaderboard_idr: p.leaderboard_idr,
       streak_expires_at: p.streak_expires_at,
       stamps_count: p.stamps_count ?? stampCounts.get(p.id) ?? 0,
+      first_purchase_ms: firstPurchases.get(p.id) ?? null,
       rank_position: 0,
     }));
 }

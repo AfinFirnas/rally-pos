@@ -17,6 +17,7 @@ from .common import (
     ApiBaseModel,
     ChatMessageType,
     ChatSenderRole,
+    CheckInMode,
     CoercedFloat,
     DEFAULT_MEETUP_LOCATIONS,
     EventStatus,
@@ -59,6 +60,8 @@ class UserOut(ApiBaseModel):
     avatar_url: str | None = None
     has_password: bool = True
     kyuucon_linked: bool = False
+    # Permanent User QR (migration 017): the account's own, "" for everybody else's.
+    user_qr_code: str = ""
     created_at: IsoDatetime
     updated_at: IsoDatetime
 
@@ -125,6 +128,8 @@ class EventOut(ApiBaseModel):
     spend_point_step: int = DEFAULT_SPEND_POINT_STEP
     max_pointable_spend_per_booth: int | None = DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH
     admin_void_pin: str = ""
+    # Ticket-only until migration 017 adds the setting.
+    check_in_mode: CheckInMode = "ticket_required"
     cold_bounty_multiplier: CoercedFloat
     hidden_bounty_bonus_idr: int
     venue_zones: list[str] = Field(default_factory=list)
@@ -141,7 +146,7 @@ class EventOut(ApiBaseModel):
     updated_at: IsoDatetime
     ticketing_provider_type: str | None = None
     ticketing_enabled: bool = False
-    # Visitors checked in; None where a response does not count them.
+    # Visitors who joined; None where a response does not count them.
     participants_count: int | None = None
 
 
@@ -173,6 +178,8 @@ class EventParticipantOut(ApiBaseModel):
     holder_name: str | None = None
     ticket_tier: str | None = None
     last_verified_at: OptionalIsoDatetime = None
+    # The pass is backed by a ticket; None where the viewer may not know.
+    is_verified_attendee: bool | None = None
 
     @model_validator(mode="before")
     @classmethod

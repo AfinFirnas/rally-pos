@@ -15,6 +15,8 @@ interface StampPassportSectionProps {
   eventBooths: readonly EventBooth[];
   filteredBooths: readonly EventBooth[];
   stampedBoothIds: ReadonlySet<string>;
+  /** false = not in this open event yet: the first purchase brings Stamp #1. */
+  joined: boolean;
   checkInStamp: EventStamp | null;
   albumFilter: AlbumFilter;
   nowMs: number;
@@ -27,6 +29,7 @@ export const StampPassportSection: React.FC<StampPassportSectionProps> = ({
   eventBooths,
   filteredBooths,
   stampedBoothIds,
+  joined,
   checkInStamp,
   albumFilter,
   nowMs,
@@ -43,7 +46,7 @@ export const StampPassportSection: React.FC<StampPassportSectionProps> = ({
     { id: 'bounty', label: 'Gold Boost' },
   ];
 
-  const showCheckInCard = albumFilter === 'all' || albumFilter === 'unlocked';
+  const showCheckInCard = albumFilter === 'all' || albumFilter === (joined ? 'unlocked' : 'remaining');
 
   return (
     <section className="relative overflow-hidden rounded-2xl border border-line bg-surface/95 p-4 shadow-xl sm:p-6">
@@ -82,7 +85,7 @@ export const StampPassportSection: React.FC<StampPassportSectionProps> = ({
       </div>
 
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-        {showCheckInCard && <CheckInStampCard checkInStamp={checkInStamp} />}
+        {showCheckInCard && (joined ? <CheckInStampCard checkInStamp={checkInStamp} /> : <FirstPurchaseCard />)}
 
         {filteredBooths.map((booth) => {
           const unlocked = stampedBoothIds.has(booth.id);
@@ -163,6 +166,23 @@ export const StampPassportSection: React.FC<StampPassportSectionProps> = ({
     </section>
   );
 };
+
+/** Stamp #1 before the visitor joined an open event. */
+const FirstPurchaseCard: React.FC = () => (
+  <div className="flex flex-col items-center justify-between rounded-2xl border border-line bg-recess/70 p-3 text-center">
+    <div className="flex w-full items-center justify-between text-[11px] font-semibold">
+      <span className="font-mono text-ink-soft">#01</span>
+      <span className="text-ink-dim">Locked</span>
+    </div>
+    <div className="my-2.5 flex aspect-square w-full max-w-[96px] items-center justify-center rounded-2xl border-2 border-dashed border-line-strong text-ink-muted">
+      <Lock className="h-6 w-6" aria-hidden="true" />
+    </div>
+    <div className="w-full">
+      <p className="truncate text-xs font-bold text-ink sm:text-sm">Event Check-In</p>
+      <p className="mt-0.5 truncate text-[11px] text-ink-muted">First purchase</p>
+    </div>
+  </div>
+);
 
 const CheckInStampCard: React.FC<{ checkInStamp: EventStamp | null }> = ({ checkInStamp }) => (
   <div className="flex flex-col items-center justify-between rounded-2xl border border-accent-400/60 bg-surface bg-gradient-to-b from-accent-950/60 to-recess p-3 text-center">

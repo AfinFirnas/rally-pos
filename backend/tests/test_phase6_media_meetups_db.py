@@ -366,7 +366,6 @@ class Phase6MediaMeetupsDbTests(unittest.TestCase):
         )
         try:
             # The API keeps working: reads fall back, timer-less posts still go out.
-            self.assertTrue(self.leaderboard())
             self.assertIsNone(self.load_user(BUYER_ID).get("avatar_url"))
             legacy_post = self.post_meetup(BUYER_ID, duration_minutes=15)
             self.assertIsNone(legacy_post.expires_at)

@@ -127,7 +127,7 @@ export const BoothDetailsModal: React.FC<BoothDetailsModalProps> = ({
           )}
         </dl>
 
-        <BoothTopSupporters boothId={booth.id} />
+        <BoothTopSupporters eventId={event.id} boothId={booth.id} />
 
         <p className="mt-3 flex items-center gap-1.5 text-[11px] text-ink-muted">
           <Store className="h-3.5 w-3.5 shrink-0" />

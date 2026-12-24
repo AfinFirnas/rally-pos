@@ -366,6 +366,10 @@ class Phase10WalkUpDbTests(unittest.TestCase):
         )
 
     def test_claim_without_event_pass_requires_check_in_and_keeps_token(self) -> None:
+        self.run_sql("UPDATE public.events SET check_in_mode = 'ticket_required' WHERE id = %s", (ACTIVE_EVENT,))
+        self.addCleanup(
+            self.run_sql, "UPDATE public.events SET check_in_mode = 'open' WHERE id = %s", (ACTIVE_EVENT,)
+        )
         stranger = self.new_user(checked_in=False)
         sale = self.walk_up()
         detail = self.assert_http(428, self.claim, sale.claim_token, stranger["user_id"])

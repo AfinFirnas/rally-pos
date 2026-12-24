@@ -213,6 +213,19 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\016_phase18_se
 
 It prints `Migration 016 verified: ...`.
 
+#### Ticketless events & fanmeet boards (migration 017)
+
+Phase 19 adds `events.check_in_mode` (`open` / `ticket_required`), a permanent `users.user_qr_code`, the fanmeet goal and tiers on `tenants`, the `top20` visibility, and two rollup tables, `booth_supporter_standings` and `event_user_standings`, filled from the existing completed sales. Existing events become `open`, except those with external ticket verification, which stay `ticket_required`. No sale, stamp or total changes.
+
+Update the API first, then run the migration. Until it has run, selling works as before, events stay ticket-only, and leaderboards and fanmeet pages answer `503`. It needs migration 016, runs in one transaction and is idempotent: if an older API version sold something afterwards, run the file again to rebuild the rollups. Back up first, then:
+
+```powershell
+pg_dump -U postgres -d rallypos -Fc -f rallypos_before_017.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\017_phase19_ticketless_and_fanmeet.sql
+```
+
+It prints `Migration 017 verified: ...`.
+
 > **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
 
 ### 5. Start the Development Server
@@ -257,7 +270,7 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs` (only wit
 
   `--forwarded-allow-ips` is the address of **your proxy**, never `*`: with `*` anybody can invent an address and slip past the limits.
 - [ ] The database user owns only this database (no superuser), and PostgreSQL is not reachable from the internet.
-- [ ] Migrations up to 016 applied.
+- [ ] Migrations up to 017 applied.
 - [ ] No event still has the old default Void PIN, which every booth could read on its own void screen. New events get a random one; for older events:
 
   ```sql
@@ -362,6 +375,8 @@ python -m unittest discover -s tests -v
 - **Server-Side Pricing:** catalog lines are priced from `tenant_items`; client unit prices and totals are never trusted.
 - **One Stamp per Visitor per Booth:** enforced by a unique index; concurrent inserts use `ON CONFLICT DO NOTHING`.
 - **PIN-Verified Reversals:** `POST /api/pos/reverse` verifies the event `admin_void_pin` in constant time (`hmac.compare_digest`), allows 5 wrong PINs per user per 60 seconds and 20 per hour before answering `429`, counted for all API workers together, restores `actual_spent_idr` and `leaderboard_idr`, and revokes stamps if remaining booth spend drops below `min_spend_for_stamp`.
+- **Ticketless Events (Phase 19):** at an `open` event the first confirmed sale or claimed receipt creates the visitor's pass in its own transaction. Visitors can never report spend themselves: only a booth's sale or a single-use Claim QR (locked with `FOR UPDATE`) counts. The User QR is returned to its owner only.
+- **Standings (Phase 19):** `services/standings_service.py` recomputes the rows of the one affected visitor from their completed sales inside every sale, claim, revoke and void. Nothing is added or subtracted, so totals cannot drift. Fanmeet pages are public, use fixed column lists, and return no counts, totals or names while a booth keeps its board private.
 - **Photo Packs (Phase 17b):** `/api/collection/*` needs an active entitlement for that album (or owning its booth); unpaid, revoked and unknown packs all answer the same `403`. Entitlements are written in the sale's or claim's own transaction and revoked by a void. Album titles, photo counts and previews never appear on public or visitor endpoints, and organizers see storage sizes only.
 - **Role-Based Access (Phase 2):** Every guard reads `user_role_assignments`: organizer endpoints need the global `organizer` role, booth endpoints `merchant` or `organizer`. A deferred constraint trigger keeps `active_view_mode = 'merchant'` limited to users holding the global `merchant` role.
 - **Single-Claim Tickets:** `POST /api/events/{event_id}/check-in` locks ticket codes (`TKT-DEMO-BYR`, `TKT-DEMO-SLR`, and organizer-generated batches) with `FOR UPDATE` and mints unique `EV-XXXXXX` Event Pass IDs. Wrong codes are limited per account and per address.

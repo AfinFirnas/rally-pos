@@ -118,6 +118,8 @@ export interface ClaimOrderResponse {
   hidden_bounty_bonus_idr: number;
   /** false when the same visitor re-opens a receipt they already claimed. */
   newly_claimed: boolean;
+  /** This claim also created the visitor's pass (open events). */
+  joined_event?: boolean;
   /** Phase 12: the fresh ticket lookup done before the claim. */
   ticket_verification?: TicketVerification | null;
   /** Phase 17b: photo packs on this receipt, now in the visitor's My Collection. */

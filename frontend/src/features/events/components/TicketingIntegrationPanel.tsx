@@ -13,6 +13,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { useApp } from '../../../context/AppContext';
 import { ticketingApi } from '../ticketingApi';
 import {
   DEFAULT_TIMEOUT_MS,
@@ -53,6 +54,7 @@ function formatWhen(iso: string): string {
 }
 
 export const TicketingIntegrationPanel: React.FC<{ event: Event }> = ({ event }) => {
+  const { refreshEventScope } = useApp();
   const [saved, setSaved] = useState<TicketingConfigView | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -187,10 +189,14 @@ export const TicketingIntegrationPanel: React.FC<{ event: Event }> = ({ event })
     try {
       const next = await ticketingApi.saveTicketingConfig(event.id, input);
       applySaved(next);
+      // The provider badge changed, and switching verification on closes an open event.
+      void refreshEventScope(event.id).catch(() => undefined);
       setPassInput('');
       setNotice(
         next.enabled
-          ? `Live ticket verification is ON for ${event.name} (${PROVIDER_LABELS[next.provider_type]}).`
+          ? `Live ticket verification is ON for ${event.name} (${PROVIDER_LABELS[next.provider_type]}).${
+              saved?.enabled ? '' : ' Visitors now need a ticket; change that in Multi-Event Lifecycle.'
+            }`
           : `Ticketing settings saved. Verification is OFF for ${event.name}.`
       );
     } catch (err) {

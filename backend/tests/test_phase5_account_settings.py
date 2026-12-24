@@ -376,8 +376,8 @@ def lb_row(user_id: str, username: str, idr: int, stamps: int, **extra: Any) -> 
 
 def test_anonymizing_happens_after_ranking() -> None:
     rows = [
-        lb_row("u1", "Zed", 100, 1, anonymous_leaderboard=True),
-        lb_row("u2", "Amy", 100, 1, anonymous_leaderboard=False),
+        lb_row("u1", "Zed", 100, 1, anonymous_leaderboard=True, first_tx_at="2026-12-05T02:00:00Z"),
+        lb_row("u2", "Amy", 100, 1, anonymous_leaderboard=False, first_tx_at="2026-12-05T01:00:00Z"),
         lb_row("u3", "Top", 500, 0),  # no flag at all: pre-migration row
     ]
     anonymous = {r["user_id"] for r in rows if is_anonymous_on_leaderboard(r)}
@@ -386,7 +386,7 @@ def test_anonymizing_happens_after_ranking() -> None:
     assert [(e["participant_id"], e["username"], e["rank_position"]) for e in ranked] == [
         ("p-u3", "Top", 1),
         ("p-u2", "Amy", 2),
-        ("p-u1", ANONYMOUS_HANDLE, 3),  # tie-break still used the real handle
+        ("p-u1", ANONYMOUS_HANDLE, 3),  # same points: the later first purchase
     ]
     # Only the viewer's own account id and Rupiah total are on the board.
     assert [e["user_id"] in {"u1", "u2", "u3"} for e in ranked] == [False, True, False]
@@ -395,24 +395,21 @@ def test_anonymizing_happens_after_ranking() -> None:
 
 def test_leaderboard_endpoint_masks_opted_out_handles() -> None:
     rows = [
-        lb_row("u1", "SecretFan", 300, 2, anonymous_leaderboard=True),
-        lb_row("u2", "OpenFan", 200, 1, anonymous_leaderboard=False),
+        lb_row("u1", "SecretFan", 150, 2, anonymous_leaderboard=True),
+        lb_row("u2", "OpenFan", 110, 1, anonymous_leaderboard=False),
     ]
 
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
         if sql.startswith("SELECT * FROM public.events"):
             return [{"id": EVENT_ID, "status": "active", "min_stamp_spend_idr": 20_000}]
-        if "FROM public.transactions" in sql:
-            return [
-                {"id": f"tx-{i}", "participant_id": pid, "tenant_event_id": "b1", "actual_amount_idr": amount,
-                 "multiplier_applied": 1, "hidden_bounty_bonus_idr": 0, "status": "completed",
-                 "created_at": f"2026-12-05T0{i}:00:00Z"}
-                for i, (pid, amount) in enumerate([("p-u1", 100_000), ("p-u2", 20_000)])
-            ]
-        if "FROM public.event_participants" in sql:
-            assert "to_jsonb(u) ->> 'anonymous_leaderboard'" in sql
-            assert "actual_spent_idr" not in sql
+        if "to_regclass" in sql:
+            return [{"present": True}]
+        if "FROM public.event_user_standings" in sql:
+            assert "total_spend_idr" not in sql
             return rows
+        if "FROM public.event_participants" in sql:
+            assert "actual_spent_idr" not in sql
+            return []
         return no_db(sql, params)
 
     res = get_event_leaderboard(EVENT_ID, None, FakeConn(handler))  # type: ignore[arg-type]

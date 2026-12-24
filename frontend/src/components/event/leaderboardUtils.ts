@@ -35,6 +35,17 @@ export function getPodiumStyles(rank: number): PodiumStyle {
   return PODIUM_STYLES[3];
 }
 
+const PODIUM_TINTS: Record<number, string> = {
+  1: 'border-gold/60 tint-gold',
+  2: 'border-line-strong tint-silver',
+  3: 'border-flame-700/60 tint-bronze',
+};
+
+/** Card border and tint without the event podium's layout classes. */
+export function getPodiumTint(rank: number): string {
+  return PODIUM_TINTS[rank] ?? 'border-line';
+}
+
 /** Orders top-3 entries for the sm+ Olympic podium (#2 | #1 | #3). */
 export function orderPodiumEntries(top3: readonly LeaderboardEntry[]): LeaderboardEntry[] {
   const r1 = top3.find((e) => e.rank_position === 1);

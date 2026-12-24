@@ -54,8 +54,12 @@ class TicketVerificationOut(BaseModel):
 
 
 class ParticipantLookupResponse(BaseModel):
-    participant: EventParticipantOut
+    """A scanned visitor. participant is None for a User QR whose owner has not
+    joined this open event yet: joins_on_sale, the first sale creates the pass."""
+
+    participant: EventParticipantOut | None = None
     username: str
+    joins_on_sale: bool = False
     ticket_verification: TicketVerificationOut | None = None
 
 

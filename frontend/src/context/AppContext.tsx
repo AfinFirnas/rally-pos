@@ -26,6 +26,7 @@ import {
   setLocalSessionUserId,
 } from '../services/apiClient';
 import type {
+  CheckInMode,
   ClientDataset,
   Event,
   EventBooth,
@@ -116,9 +117,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const refreshEventScope = useCallback(async (eventId: string) => {
     const res = await eventsApi.getEventScope(eventId);
-    if (apiClient.isFallbackActive()) return;
+    if (apiClient.isFallbackActive()) {
+      // Demo Mode's server is the local store. A dropped connection keeps the live data.
+      if (isDemoMode) setDataset(loadClientDataset());
+      return;
+    }
     setDataset((prev) => mergeEventScope(prev, eventId, res));
-  }, []);
+  }, [isDemoMode]);
 
   const refreshEventMeetups = useCallback(async (eventId: string) => {
     const res = await apiClient.getEventMeetups(eventId);
@@ -399,6 +404,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [updateDataset]
   );
 
+  const updateEventCheckInMode = useCallback(
+    async (eventId: string, mode: CheckInMode): Promise<Event> => {
+      const { event } = await organizerApi.updateEventCheckInMode(eventId, mode);
+      setIsFallbackMode(apiClient.isFallbackActive());
+      updateDataset((prev) => ({
+        ...prev,
+        events: prev.events.map((item) => (item.id === eventId ? event : item)),
+      }));
+      return event;
+    },
+    [updateDataset]
+  );
+
   const updateEventScoring = useCallback(
     async (eventId: string, scoring: EventScoringInput): Promise<Event> => {
       const { event } = await organizerApi.updateEventScoring(eventId, scoring);
@@ -590,6 +608,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changePassword,
       createEvent,
       updateEventMeetupLocations,
+      updateEventCheckInMode,
       updateEventScoring,
       createTenantProfile,
       joinEventAsBooth,
@@ -630,6 +649,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       changePassword,
       createEvent,
       updateEventMeetupLocations,
+      updateEventCheckInMode,
       updateEventScoring,
       createTenantProfile,
       joinEventAsBooth,

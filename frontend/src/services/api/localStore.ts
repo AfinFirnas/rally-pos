@@ -98,9 +98,11 @@ export function loadLocalDataset(): DemoSeedDataset {
     const transactions = (parsed.transactions ?? []).map(normalizeTransaction);
     const current: StoredDataset = {
       ...parsed,
-      events: parsed.events.map((e) => normalizeEventMeetupLocations(backfillDemoEventSchedule(e))),
+      events: parsed.events.map((e) =>
+        normalizeEventMeetupLocations(backfillDemoCheckInMode(backfillDemoEventSchedule(e)))
+      ),
       transactions,
-      tenants: parsed.tenants.map(backfillDemoSupporterBoard),
+      tenants: parsed.tenants.map(backfillDemoFanmeet),
       // Demo points are always recomputed from the sales (scoring.ts); drop any
       // server total that was saved while the backend was reachable.
       event_participants: parsed.event_participants.map(({ leaderboard_points: _server, ...p }) => p),
@@ -206,12 +208,26 @@ export function backfillDemoEventSchedule(event: Event): Event {
   return next;
 }
 
-/** Demo stores saved before Phase 17a get the seed brand's supporter board setting. */
-function backfillDemoSupporterBoard(tenant: Tenant): Tenant {
-  const seeded = SEED_TENANT_BY_ID.get(tenant.id)?.supporter_board_visibility;
-  return tenant.supporter_board_visibility === undefined && seeded
-    ? { ...tenant, supporter_board_visibility: seeded }
-    : tenant;
+/** Demo stores saved before Phase 19: like migration 017, only verified events stay ticket-only. */
+function backfillDemoCheckInMode(event: Event): Event {
+  if (event.check_in_mode !== undefined) return event;
+  return { ...event, check_in_mode: event.ticketing_enabled ? 'ticket_required' : 'open' };
+}
+
+/** Demo stores saved before Phase 17a / 19 get the seed brand's supporter board and fanmeet goal. */
+function backfillDemoFanmeet(tenant: Tenant): Tenant {
+  const seeded = SEED_TENANT_BY_ID.get(tenant.id);
+  if (!seeded) return tenant;
+  const next = { ...tenant };
+  if (next.supporter_board_visibility === undefined) {
+    next.supporter_board_visibility = seeded.supporter_board_visibility;
+  }
+  if (next.fanmeet_goal_target_idr === undefined) {
+    next.fanmeet_goal_target_idr = seeded.fanmeet_goal_target_idr ?? null;
+    next.fanmeet_goal_label = seeded.fanmeet_goal_label ?? null;
+    next.supporter_tiers = seeded.supporter_tiers ?? null;
+  }
+  return next;
 }
 
 export function normalizeEventMeetupLocations(event: Event): Event {

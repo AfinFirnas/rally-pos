@@ -1,8 +1,8 @@
-"""Top Supporters: who spent the most Rupiah at a booth, and their perks.
+"""Top Supporters as the seller sees them: the whole board and its perks.
 
-Ranks by plain, non-voided spend (no multipliers, no points): highest total
-first, ties to whoever bought first. Unclaimed walk-up sales have no visitor
-and are left out until they are claimed.
+Ranks by plain, non-voided spend (no multipliers, no points), from the rollup
+in repositories/standings_repository.py. Unclaimed walk-up sales have no
+visitor and are left out until they are claimed.
 
     event      this booth's sales at its event
     all_time   the sales of every booth of the same brand, at any event. A
@@ -10,6 +10,7 @@ and are left out until they are claimed.
                shows that event.
 
 Visitors who chose to be anonymous are masked for everyone, the seller too.
+What the public sees of the board is in services/fanmeet_service.py.
 """
 
 from __future__ import annotations
@@ -19,7 +20,9 @@ from typing import Any
 
 from psycopg import Cursor, errors as pg_errors
 
-from ..identity.privacy import is_anonymous_on_leaderboard, opaque_id
+from ..domain.fanmeet_rules import PUBLIC_BOARD_SIZE, public_identity, resolve_tier, supporter_tiers
+from ..identity.privacy import opaque_id
+from ..repositories import standings_repository as standings
 from ..schemas import (
     PublicSupporterOut,
     PublicSupportersResponse,
@@ -28,85 +31,32 @@ from ..schemas import (
     SupporterScope,
     UpdateSupporterPerkRequest,
 )
+from ..services.fanmeet_service import board_for
 from .access import migration_014_missing
 
 Row = dict[str, Any]
 
-PRIVATE_BOARD = "private"
-PUBLIC_BOARD_SIZE = {"top3": 3, "top10": 10}
-
-# anonymous_leaderboard and avatar_url are read via to_jsonb(u): databases
-# without migrations 003/004 have no such columns.
-_RANKED_SQL = """
-    WITH spend AS (
-        SELECT
-            ep.user_id,
-            SUM(tx.actual_amount_idr)::BIGINT AS total_spend_idr,
-            COUNT(*)::INT AS transaction_count,
-            COALESCE(SUM(lines.quantity), 0)::INT AS items_count,
-            MIN(tx.created_at) AS first_visit_at,
-            MAX(tx.created_at) AS last_visit_at
-        FROM public.transactions tx
-        JOIN public.event_participants ep ON ep.id = tx.participant_id
-        JOIN public.tenant_events te ON te.id = tx.tenant_event_id
-        LEFT JOIN LATERAL (
-            SELECT SUM(ti.quantity) AS quantity
-            FROM public.transaction_items ti
-            WHERE ti.transaction_id = tx.id
-        ) lines ON TRUE
-        WHERE tx.status = 'completed'
-          AND te.tenant_id = %(tenant_id)s
-          AND (%(event_id)s::UUID IS NULL OR te.event_id = %(event_id)s::UUID)
-        GROUP BY ep.user_id
-    )
-    SELECT
-        spend.*,
-        ROW_NUMBER() OVER (
-            ORDER BY spend.total_spend_idr DESC, spend.first_visit_at ASC, spend.user_id ASC
-        )::INT AS rank,
-        u.username,
-        COALESCE((to_jsonb(u) ->> 'anonymous_leaderboard')::BOOLEAN, FALSE) AS anonymous_leaderboard,
-        to_jsonb(u) ->> 'avatar_url' AS avatar_url
-    FROM spend
-    JOIN public.users u ON u.id = spend.user_id
-    ORDER BY rank
-"""
-
 
 def _scope_event_id(booth: Row, scope: SupporterScope) -> str | None:
-    """The perk / sales scope: this booth's event, or None for All-Time."""
+    """The perk scope: this booth's event, or None for All-Time."""
     return str(booth["event_id"]) if scope == "event" else None
 
 
-def _ranked_rows(cur: Cursor[Row], booth: Row, scope: SupporterScope) -> list[Row]:
-    cur.execute(
-        _RANKED_SQL,
-        {"tenant_id": str(booth["tenant_id"]), "event_id": _scope_event_id(booth, scope)},
-    )
-    return cur.fetchall()
-
-
-def _safe_identity(row: Row) -> Row:
+def _identity(row: Row) -> Row:
     """Display name and photo, masked for visitors who opted out."""
-    if is_anonymous_on_leaderboard(row):
-        return {
-            "display_name": f"Anonymous Supporter #{row['rank']}",
-            "avatar_url": None,
-            "is_anonymous": True,
-        }
-    return {
-        "display_name": str(row["username"]),
-        "avatar_url": row["avatar_url"] or None,
-        "is_anonymous": False,
-    }
+    return vars(
+        public_identity(
+            rank=row["rank"],
+            username=row["username"],
+            avatar_url=row["avatar_url"],
+            is_anonymous=row["anonymous_leaderboard"],
+        )
+    )
 
 
-def _supporter_id(row: Row, booth: Row) -> str:
-    """The id that addresses a supporter on this brand's boards. An anonymous
-    visitor gets a stand-in: their account id also appears elsewhere."""
-    if is_anonymous_on_leaderboard(row):
-        return opaque_id(f"supporter:{booth['tenant_id']}", row["user_id"])
-    return str(row["user_id"])
+def _anonymous_supporter_id(booth: Row, user_id: Any) -> str:
+    """Stands in for an anonymous visitor's account id, which also appears elsewhere."""
+    return opaque_id(f"supporter:{booth['tenant_id']}", user_id)
 
 
 def _perks_by_user(cur: Cursor[Row], booth: Row, scope: SupporterScope) -> dict[str, Row]:
@@ -123,41 +73,43 @@ def _perks_by_user(cur: Cursor[Row], booth: Row, scope: SupporterScope) -> dict[
     return {str(row["buyer_user_id"]): row for row in cur.fetchall()}
 
 
-def list_supporters(cur: Cursor[Row], booth: Row, scope: SupporterScope) -> list[SupporterOut]:
-    """The whole board for the seller, with perk status."""
+def list_supporters(cur: Cursor[Row], booth: Row, brand: Row, scope: SupporterScope) -> list[SupporterOut]:
+    """The whole board for the seller, with tiers and perk status."""
     perks = _perks_by_user(cur, booth, scope)
+    tiers = supporter_tiers(brand.get("supporter_tiers"))
     supporters: list[SupporterOut] = []
-    for row in _ranked_rows(cur, booth, scope):
+    for row in standings.top_supporters(cur, board_for(booth, scope, brand_id=brand["id"])):
         perk = perks.get(str(row["user_id"]), {})
+        tier = resolve_tier(row["total_spend_idr"], tiers)
         supporters.append(
             SupporterOut(
                 rank=row["rank"],
-                user_id=_supporter_id(row, booth),
+                user_id=(
+                    _anonymous_supporter_id(booth, row["user_id"])
+                    if row["anonymous_leaderboard"]
+                    else str(row["user_id"])
+                ),
                 total_spend_idr=row["total_spend_idr"],
                 transaction_count=row["transaction_count"],
                 items_count=row["items_count"],
-                last_visit_at=row["last_visit_at"],
+                last_visit_at=row["last_tx_at"],
+                tier=tier.name if tier else None,
                 perk_claimed=bool(perk.get("perk_claimed", False)),
                 perk_note=perk.get("perk_note"),
-                **_safe_identity(row),
+                **_identity(row),
             )
         )
     return supporters
 
 
-def board_visibility(brand: Row | None) -> str:
-    """Private until the seller opts in (and before migration 014)."""
-    return str((brand or {}).get("supporter_board_visibility") or PRIVATE_BOARD)
-
-
 def public_board(cur: Cursor[Row], booth: Row, visibility: str, viewer_id: str) -> PublicSupportersResponse:
-    """This event's top N for checked-in visitors: nothing at all when private."""
-    size = PUBLIC_BOARD_SIZE.get(visibility)
-    if size is None:
-        return PublicSupportersResponse(visibility=PRIVATE_BOARD, supporters=[])
+    """This event's top N: nothing at all when private."""
+    size = PUBLIC_BOARD_SIZE[visibility]
+    if size == 0:
+        return PublicSupportersResponse(visibility=visibility, supporters=[])
     supporters = []
-    for row in _ranked_rows(cur, booth, "event")[:size]:
-        identity = _safe_identity(row)
+    for row in standings.top_supporters(cur, board_for(booth, "event", brand_id=booth["tenant_id"]), limit=size):
+        identity = _identity(row)
         supporters.append(
             PublicSupporterOut(
                 rank=row["rank"],
@@ -170,26 +122,17 @@ def public_board(cur: Cursor[Row], booth: Row, visibility: str, viewer_id: str) 
     return PublicSupportersResponse(visibility=visibility, supporters=supporters)
 
 
-def save_visibility(cur: Cursor[Row], tenant_id: Any, visibility: str, now: datetime) -> None:
-    try:
-        cur.execute(
-            """
-            UPDATE public.tenants
-            SET supporter_board_visibility = %s, updated_at = %s
-            WHERE id = %s
-            """,
-            (visibility, now, tenant_id),
-        )
-    except pg_errors.UndefinedColumn as exc:
-        raise migration_014_missing() from exc
-
-
 def find_supporter(cur: Cursor[Row], booth: Row, scope: SupporterScope, supporter_id: str) -> str | None:
     """The account behind a supporter id of this board, if there is one."""
-    for row in _ranked_rows(cur, booth, scope):
-        if _supporter_id(row, booth) == supporter_id:
-            return str(row["user_id"])
-    return None
+    board = board_for(booth, scope, brand_id=booth["tenant_id"])
+    anonymous = standings.anonymous_supporter_ids(cur, board)
+    for user_id in anonymous:
+        if _anonymous_supporter_id(booth, user_id) == supporter_id:
+            return user_id
+    # An anonymous visitor's real id is no supporter id.
+    if supporter_id in anonymous or standings.find_supporter(cur, board, supporter_id) is None:
+        return None
+    return supporter_id
 
 
 def save_perk(

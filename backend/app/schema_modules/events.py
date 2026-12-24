@@ -7,6 +7,7 @@ from pydantic import AliasChoices, BaseModel, Field, field_validator, model_vali
 
 from .common import (
     BRAND_DESCRIPTION_MAX_LENGTH,
+    CheckInMode,
     DEFAULT_MEETUP_LOCATIONS,
     EVENT_DESCRIPTION_MAX_LENGTH,
     EVENT_TIME_MAX_LENGTH,
@@ -191,6 +192,8 @@ class CreateEventRequest(EventScheduleFields):
         default=DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH, ge=0, le=MAX_SCORING_IDR
     )
     admin_void_pin: str = Field(min_length=4, max_length=32)
+    # Left out: ticket-only when the event verifies tickets, else open.
+    check_in_mode: CheckInMode | None = None
     cold_bounty_multiplier: float = Field(default=1.5, ge=1.0, le=5.0)
     hidden_bounty_bonus_idr: int = Field(default=25000, ge=0, le=MAX_SCORING_IDR)
     venue_zones: list[Annotated[str, Field(max_length=VENUE_NAME_MAX_LENGTH)]] | None = Field(
@@ -216,9 +219,10 @@ class UpdateEventRequest(EventScheduleFields):
     """Partial update: omitted fields leave stored values unchanged.
 
     `max_pointable_spend_per_booth: null` removes the cap; null for the other
-    two scoring fields means unchanged.
+    two scoring fields and for check_in_mode means unchanged.
     """
 
+    check_in_mode: CheckInMode | None = None
     meetup_locations: list[str] | None = None
     stamp_bonus_points: int | None = Field(default=None, ge=0, le=MAX_STAMP_BONUS_POINTS)
     spend_point_step: int | None = Field(default=None, gt=0, le=MAX_SCORING_IDR)

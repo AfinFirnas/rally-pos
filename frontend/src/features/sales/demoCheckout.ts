@@ -3,7 +3,8 @@
  *
  *   replay    the client_tx_id already exists (offline queue retry): return it as it is
  *   walk-up   no visitor QR: book the sale on the booth, hand out a Claim Receipt token
- *   visitor   a scanned pass: Dual-IDR credit, streak, Hidden Bounty and booth stamp now
+ *   visitor   a scanned pass or User QR: Dual-IDR credit, streak, Hidden Bounty and booth
+ *             stamp now; at an open event the sale also creates the visitor's pass
  */
 import { calculateDualIdrCheckout, validateAntiFraudAndCooldown } from './ledgerEngine';
 import { upsertById } from '../../lib/booths';
@@ -12,8 +13,10 @@ import { CLAIM_TTL_SECONDS } from './walkUp';
 import { ApiHttpError } from '../../services/api/http';
 import { createUuid, withoutClaimToken } from '../../services/api/localStore';
 import { demoGrantForSale, demoUnlockedBySale } from '../digital/demoEntitlements';
+import { isOpenEvent } from '../events/attendance';
+import { enrollVisitor, findPassByCode } from '../events/demoAttendance';
 import { demoEnabledTicketingConfig, demoVerifyPass } from '../events/demoTicketing';
-import { visitorQrNotRegisteredMessage } from '../events/eventContracts';
+import { ticketNeededMessage, visitorQrNotRegisteredMessage } from '../events/eventContracts';
 import { hasRecentAllowedScan, loadDemoTicketingStore } from '../events/ticketVerification';
 import {
   adjustLifetimeTotals,
@@ -55,25 +58,32 @@ export function demoCheckout(prev: DemoSeedDataset, payload: PosCheckoutRequest)
   const normalizedQr = (payload.buyer_qr_code ?? '').trim().toUpperCase();
   if (!normalizedQr) return walkUpSale(prev, payload, { event, booth, brand });
 
-  recheckTicket(prev, event, normalizedQr);
-  const participant = prev.event_participants.find(
-    (p) => p.event_id === payload.event_id && p.qr_code.toUpperCase() === normalizedQr
-  );
-  if (!participant) {
-    throw new ApiHttpError(visitorQrNotRegisteredMessage(normalizedQr), 404);
+  const { next, participant } = visitorPass(prev, event, normalizedQr);
+  return visitorSale(next, payload, { event, booth, brand, participant });
+}
+
+/** The scanned visitor's pass, created when this sale is their way into an open event. */
+function visitorPass(
+  prev: DemoSeedDataset,
+  event: Event,
+  normalizedQr: string
+): { next: DemoSeedDataset; participant: EventParticipant } {
+  const { pass, user } = findPassByCode(prev, event.id, normalizedQr);
+  if (pass) {
+    if (!isOpenEvent(event)) recheckTicket(event, pass);
+    return { next: prev, participant: pass };
   }
-  return visitorSale(prev, payload, { event, booth, brand, participant });
+  if (!user) throw new ApiHttpError(visitorQrNotRegisteredMessage(normalizedQr), 404);
+  if (!isOpenEvent(event)) throw new ApiHttpError(ticketNeededMessage(event.name), 403);
+  return enrollVisitor(prev, event.id, user.id, new Date().toISOString());
 }
 
 /**
  * Phase 12: a verified event re-checks the visitor's ticket unless a POS pass
  * scan let them through in the last 10 minutes.
  */
-function recheckTicket(prev: DemoSeedDataset, event: Event, normalizedQr: string): void {
-  const pass = prev.event_participants.find(
-    (p) => p.event_id === event.id && p.qr_code.toUpperCase() === normalizedQr
-  );
-  if (pass && demoEnabledTicketingConfig(event.id) && !hasRecentAllowedScan(loadDemoTicketingStore().logs, pass.id)) {
+function recheckTicket(event: Event, pass: EventParticipant): void {
+  if (demoEnabledTicketingConfig(event.id) && !hasRecentAllowedScan(loadDemoTicketingStore().logs, pass.id)) {
     demoVerifyPass(pass, 'pos_pass_scan', true);
   }
 }

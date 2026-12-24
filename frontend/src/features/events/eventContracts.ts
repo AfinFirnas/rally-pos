@@ -7,6 +7,7 @@ import type { EventScheduleInput } from './eventSchedule';
 import type { EventScoringInput } from './scoringDraft';
 import type { TicketingConfigInput, TicketVerification } from './ticketVerification';
 import type {
+  CheckInMode,
   Event,
   EventChatMessage,
   EventParticipant,
@@ -74,11 +75,14 @@ export interface LinkBoothResponse {
   ticket_uid?: TicketUid;
 }
 
-/** GET /api/events/{id}/participants/lookup: POS pass scan. */
+/** GET /api/events/{id}/participants/lookup: POS scan of a pass or a User QR. */
 export interface ParticipantLookupResponse {
-  participant: EventParticipant;
+  /** null for a User QR whose owner has not joined this open event yet. */
+  participant: EventParticipant | null;
   username: string;
-  /** null when the event does not verify tickets. */
+  /** The sale itself creates the pass. Missing on APIs before migration 017. */
+  joins_on_sale?: boolean;
+  /** null when the event does not verify tickets, or lets everybody in. */
   ticket_verification: TicketVerification | null;
 }
 
@@ -91,6 +95,8 @@ export type CreateEventRequest = {
   hidden_bounty_bonus_idr?: number;
   venue_zones?: string[];
   meetup_locations?: string[];
+  /** Omitted: ticket_required when ticket verification is on, else open. */
+  check_in_mode?: CheckInMode;
   /** Phase 15: optional 3rd-party ticketing API, saved with the event. */
   ticketing_verification?: TicketingConfigInput | null;
 } & EventScheduleInput & Partial<EventScoringInput>;
@@ -125,6 +131,13 @@ export const BOOTH_NOT_PROVISIONED_MESSAGE = 'Tenant booth could not be provisio
 
 export function visitorQrNotRegisteredMessage(normalizedQr: string): string {
   return `Visitor QR "${normalizedQr}" is not registered in this event.`;
+}
+
+export function ticketNeededMessage(eventName: string): string {
+  return (
+    `This visitor has not checked in to ${eventName} yet. ` +
+    'The event needs a ticket: ask them to check in first, or sell as Walk-Up.'
+  );
 }
 
 export function boothNumberTakenMessage(boothNumber: string): string {

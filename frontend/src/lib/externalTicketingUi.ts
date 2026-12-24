@@ -50,6 +50,8 @@ export function eventTicketCta(input: {
   ticketCount: number;
   boothCodeCount: number;
   justCreated: boolean;
+  /** Open entry: only booths need a code. */
+  openEntry?: boolean;
 }): EventTicketCta {
   if (input.archived) return { kind: 'none' };
   if (input.providerName) {
@@ -61,6 +63,13 @@ export function eventTicketCta(input: {
     };
   }
   if (!input.justCreated && input.ticketCount > 0) return { kind: 'none' };
+  if (input.openEntry && input.ticketCount === 0) {
+    return {
+      kind: 'local',
+      message: 'No Event Ticket Codes yet. Booths need one to join; visitors do not.',
+      buttonLabel: 'Generate Ticket Codes',
+    };
+  }
   return {
     kind: 'local',
     message:

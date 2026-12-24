@@ -1,9 +1,30 @@
 import React, { useEffect } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
-import { Check, Copy, Maximize2, ScanLine, X } from 'lucide-react';
+import { BadgeCheck, Check, Copy, Maximize2, ScanLine, X } from 'lucide-react';
+
+/** The event's pass code, or the account's permanent User QR (open events). */
+export type VisitorQrKind = 'pass' | 'user';
+
+const QR_TEXT: Record<VisitorQrKind, { hint: string; label: string; copy: string; copied: string }> = {
+  pass: {
+    hint: 'Show at booths',
+    label: 'Your Event Pass ID',
+    copy: 'Copy Event Pass ID',
+    copied: 'Copied Pass ID',
+  },
+  user: {
+    hint: 'Same code at every event',
+    label: 'Your User QR',
+    copy: 'Copy User QR code',
+    copied: 'Copied User QR code',
+  },
+};
 
 interface VisitorQrCardProps {
+  kind: VisitorQrKind;
   qrCode: string;
+  /** Checked in with a ticket. */
+  verified: boolean;
   copiedQr: boolean;
   onCopyQr: () => void;
   onOpenEnlargedQr: () => void;
@@ -11,7 +32,9 @@ interface VisitorQrCardProps {
 }
 
 export const VisitorQrCard: React.FC<VisitorQrCardProps> = ({
+  kind,
   qrCode,
+  verified,
   copiedQr,
   onCopyQr,
   onOpenEnlargedQr,
@@ -39,11 +62,21 @@ export const VisitorQrCard: React.FC<VisitorQrCardProps> = ({
           <span className="hidden text-ink-dim sm:inline" aria-hidden="true">
             &middot;
           </span>
-          <span className="hidden text-ink-muted sm:inline">Show at booths</span>
+          <span className="hidden text-ink-muted sm:inline">{QR_TEXT[kind].hint}</span>
+          {verified && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-accent-soft px-2 py-0.5 text-[11px] font-bold text-accent-strong">
+              <BadgeCheck className="h-3.5 w-3.5" aria-hidden="true" />
+              Verified Attendee
+            </span>
+          )}
         </div>
 
-        <p className="mt-1 text-[11px] font-medium text-ink-muted">Your Event Pass ID</p>
-        <p className="truncate font-mono text-xl font-extrabold tracking-widest text-ink tabular-nums sm:text-2xl">
+        <p className="mt-1 text-[11px] font-medium text-ink-muted">{QR_TEXT[kind].label}</p>
+        <p
+          className={`truncate font-mono font-extrabold text-ink tabular-nums sm:text-2xl sm:tracking-widest ${
+            kind === 'user' ? 'text-base tracking-wide' : 'text-xl tracking-widest'
+          }`}
+        >
           {qrCode}
         </p>
 
@@ -91,6 +124,7 @@ export const VisitorQrCard: React.FC<VisitorQrCardProps> = ({
 
 interface EnlargedQrModalProps {
   isOpen: boolean;
+  kind: VisitorQrKind;
   eventName: string;
   qrCode: string;
   copiedQr: boolean;
@@ -100,6 +134,7 @@ interface EnlargedQrModalProps {
 
 export const EnlargedQrModal: React.FC<EnlargedQrModalProps> = ({
   isOpen,
+  kind,
   eventName,
   qrCode,
   copiedQr,
@@ -148,8 +183,12 @@ export const EnlargedQrModal: React.FC<EnlargedQrModalProps> = ({
           <QRCodeSVG value={qrCode} size={236} level="M" bgColor="#ffffff" fgColor="#020617" />
         </div>
 
-        <p className="text-xs font-medium text-slate-500">Your Event Pass ID</p>
-        <p className="mt-0.5 font-mono text-2xl font-extrabold tracking-widest text-slate-950 tabular-nums">
+        <p className="text-xs font-medium text-slate-500">{QR_TEXT[kind].label}</p>
+        <p
+          className={`mt-0.5 font-mono font-extrabold text-slate-950 tabular-nums ${
+            kind === 'user' ? 'text-xl tracking-wide' : 'text-2xl tracking-widest'
+          }`}
+        >
           {qrCode}
         </p>
 
@@ -161,12 +200,12 @@ export const EnlargedQrModal: React.FC<EnlargedQrModalProps> = ({
           {copiedQr ? (
             <>
               <Check className="h-4 w-4 text-emerald-400" />
-              <span>Copied Pass ID</span>
+              <span>{QR_TEXT[kind].copied}</span>
             </>
           ) : (
             <>
               <Copy className="h-4 w-4" />
-              <span>Copy Event Pass ID</span>
+              <span>{QR_TEXT[kind].copy}</span>
             </>
           )}
         </button>

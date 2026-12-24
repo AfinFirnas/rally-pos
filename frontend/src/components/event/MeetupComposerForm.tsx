@@ -25,6 +25,8 @@ interface MeetupComposerFormProps {
   eventId: string;
   canPostToEvent: boolean;
   isEventArchived: boolean;
+  /** Visitors join this event by buying, without a ticket code. */
+  openEntry: boolean;
   locationOptions: readonly string[];
   senderRole: ChatSenderRole;
   onMessageCreated: (msg: EventChatMessage, isMeetup: boolean) => void;
@@ -34,6 +36,7 @@ export const MeetupComposerForm: React.FC<MeetupComposerFormProps> = ({
   eventId,
   canPostToEvent,
   isEventArchived,
+  openEntry,
   locationOptions,
   senderRole,
   onMessageCreated,
@@ -181,7 +184,9 @@ export const MeetupComposerForm: React.FC<MeetupComposerFormProps> = ({
         <div className="mt-4 rounded-xl border border-line bg-recess p-4 text-xs text-ink-muted">
           {isEventArchived
             ? 'This event has ended. Meetup posts are read-only.'
-            : 'Check in with an Event Ticket Code to post or join meetups.'}
+            : openEntry
+              ? 'Meetups open with your first purchase at a booth, or when you check in with a ticket.'
+              : 'Check in with an Event Ticket Code to post or join meetups.'}
         </div>
       ) : viewerIsOrganizer && composerMode === 'announcement' ? (
         <form onSubmit={handlePostAnnouncement} noValidate className="mt-4 space-y-3">

@@ -5,7 +5,7 @@
 -- FRESH INSTALLS ONLY. This file describes the current schema for an empty
 -- database. Databases created from the pre-Phase-1 schema must be upgraded with
 -- sql/migrations/001_phase1_tenant_events_and_tx_items.sql and then
--- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 015, instead
+-- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 017, instead
 -- (re-running this file does NOT reshape existing tables).
 --
 -- Role model (Phase 2):
@@ -57,6 +57,11 @@ CREATE TABLE IF NOT EXISTS public.users (
     kyuucon_sub TEXT
         CONSTRAINT users_kyuucon_sub_format
         CHECK (kyuucon_sub IS NULL OR char_length(kyuucon_sub) BETWEEN 1 AND 255),
+    -- Phase 19 (migration 017): the permanent User QR, scanned at any booth.
+    -- Shown to its owner only.
+    user_qr_code TEXT NOT NULL
+        DEFAULT ('RP-' || upper(substr(replace(gen_random_uuid()::TEXT, '-', ''), 1, 12)))
+        CONSTRAINT chk_users_user_qr_code CHECK (user_qr_code ~ '^RP-[0-9A-F]{12}$'),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -70,6 +75,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_display_name_lower
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_kyuucon_sub
     ON public.users (kyuucon_sub)
     WHERE kyuucon_sub IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_user_qr_code
+    ON public.users (user_qr_code);
 
 -- ----------------------------------------------------------------------------
 -- 1b. USER TYPES (Role Catalog)
@@ -105,7 +112,11 @@ CREATE TABLE IF NOT EXISTS public.events (
         CHECK (min_stamp_spend_idr >= 0),
     admin_void_pin TEXT NOT NULL
         CHECK (char_length(admin_void_pin) >= 4),
-    -- Migration 014: leaderboard points, computed from sales when read.
+    -- Migration 017: 'open' = visitors join with their first purchase;
+    -- 'ticket_required' = only visitors who checked in with a ticket.
+    check_in_mode TEXT NOT NULL DEFAULT 'open'
+        CONSTRAINT chk_events_check_in_mode CHECK (check_in_mode IN ('open', 'ticket_required')),
+    -- Migration 014: leaderboard scoring rules (see event_user_standings).
     stamp_bonus_points INTEGER NOT NULL DEFAULT 100,
     spend_point_step INTEGER NOT NULL DEFAULT 2000,
     -- Per visitor and booth; NULL = no cap.
@@ -277,14 +288,34 @@ CREATE TABLE IF NOT EXISTS public.tenants (
     -- Migration 014: who sees the brand's Top Supporters at its booths.
     supporter_board_visibility TEXT NOT NULL DEFAULT 'private'
         CONSTRAINT chk_tenants_supporter_board_visibility
-        CHECK (supporter_board_visibility IN ('private', 'top3', 'top10')),
+        CHECK (supporter_board_visibility IN ('private', 'top3', 'top10', 'top20')),
+    -- Migration 017: fanmeet page. Goal = target and what it unlocks, or neither.
+    fanmeet_goal_target_idr BIGINT,
+    fanmeet_goal_label TEXT,
+    -- [{"name", "min_spend_idr"}], ascending; NULL = the app's default tiers.
+    supporter_tiers JSONB,
     -- Migration 015: organizer override of the brand's photo storage in MB
     -- (1,000,000 bytes). NULL = the server's DEFAULT_BOOTH_QUOTA_MB.
     storage_quota_mb INTEGER
         CONSTRAINT chk_tenants_storage_quota_mb
         CHECK (storage_quota_mb IS NULL OR storage_quota_mb >= 0),
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CONSTRAINT chk_tenants_fanmeet_goal CHECK (
+        (fanmeet_goal_target_idr IS NULL AND fanmeet_goal_label IS NULL)
+        OR (
+            fanmeet_goal_target_idr IS NOT NULL
+            AND fanmeet_goal_target_idr BETWEEN 1 AND 99999999999
+            AND fanmeet_goal_label IS NOT NULL
+            AND char_length(btrim(fanmeet_goal_label)) BETWEEN 1 AND 60
+        )
+    ),
+    CONSTRAINT chk_tenants_supporter_tiers CHECK (
+        supporter_tiers IS NULL
+        OR CASE WHEN jsonb_typeof(supporter_tiers) = 'array'
+                THEN jsonb_array_length(supporter_tiers) BETWEEN 1 AND 5
+                ELSE FALSE END
+    )
 );
 
 -- One brand name per owner (case-insensitive); an owner may run several brands.
@@ -607,6 +638,72 @@ CREATE INDEX IF NOT EXISTS idx_digital_entitlements_user_active
     WHERE revoked_at IS NULL;
 CREATE INDEX IF NOT EXISTS idx_digital_entitlements_album
     ON public.digital_entitlements (album_id);
+
+-- ----------------------------------------------------------------------------
+-- 10d. STANDINGS (Leaderboard Rollups, Phase 19, Migration 017)
+-- Completed sales added up per visitor. The API rewrites the rows of the one
+-- visitor a sale, claim, revoke or void touches, in that same transaction
+-- (app/services/standings_service.py). Never edit them by hand.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.booth_supporter_standings (
+    -- 'event' = this brand's booth at one event, 'all_time' = all its booths.
+    scope_type TEXT NOT NULL
+        CONSTRAINT chk_booth_supporter_standings_scope CHECK (scope_type IN ('event', 'all_time')),
+    brand_id UUID NOT NULL REFERENCES public.tenants (id) ON DELETE CASCADE,
+    -- The event, or the all-zero id for 'all_time' (a key column cannot be NULL).
+    event_id_key UUID NOT NULL,
+    user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
+    total_spend_idr BIGINT NOT NULL
+        CONSTRAINT chk_booth_supporter_standings_spend CHECK (total_spend_idr >= 0),
+    transaction_count INTEGER NOT NULL
+        CONSTRAINT chk_booth_supporter_standings_transactions CHECK (transaction_count >= 0),
+    items_count INTEGER NOT NULL
+        CONSTRAINT chk_booth_supporter_standings_items CHECK (items_count >= 0),
+    first_tx_at TIMESTAMPTZ NOT NULL,
+    last_tx_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (scope_type, brand_id, event_id_key, user_id),
+    CONSTRAINT chk_booth_supporter_standings_event_key CHECK (
+        (scope_type = 'all_time') = (event_id_key = '00000000-0000-0000-0000-000000000000'::UUID)
+    )
+);
+
+-- Top N, rank and "who is just ahead" all read this index in board order.
+CREATE INDEX IF NOT EXISTS idx_booth_standings_rank
+    ON public.booth_supporter_standings (
+        scope_type, brand_id, event_id_key,
+        total_spend_idr DESC, first_tx_at ASC, user_id ASC
+    )
+    INCLUDE (transaction_count, items_count, last_tx_at)
+    WHERE total_spend_idr > 0;
+CREATE INDEX IF NOT EXISTS idx_booth_supporter_standings_user
+    ON public.booth_supporter_standings (user_id);
+
+CREATE TABLE IF NOT EXISTS public.event_user_standings (
+    event_id UUID NOT NULL REFERENCES public.events (id) ON DELETE CASCADE,
+    user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
+    -- Points by the event's scoring rules (backend/app/sales/scoring.py).
+    total_points BIGINT NOT NULL
+        CONSTRAINT chk_event_user_standings_points CHECK (total_points >= 0),
+    -- Check-in stamp included, as on the visitor's stamp passport.
+    unique_stamps INTEGER NOT NULL
+        CONSTRAINT chk_event_user_standings_stamps CHECK (unique_stamps >= 0),
+    total_spend_idr BIGINT NOT NULL
+        CONSTRAINT chk_event_user_standings_spend CHECK (total_spend_idr >= 0),
+    first_tx_at TIMESTAMPTZ NOT NULL,
+    last_tx_at TIMESTAMPTZ NOT NULL,
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    PRIMARY KEY (event_id, user_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_event_standings_rank
+    ON public.event_user_standings (
+        event_id, total_points DESC, unique_stamps DESC, first_tx_at ASC, user_id ASC
+    )
+    INCLUDE (total_spend_idr, last_tx_at)
+    WHERE total_points > 0;
+CREATE INDEX IF NOT EXISTS idx_event_user_standings_user
+    ON public.event_user_standings (user_id);
 
 -- ----------------------------------------------------------------------------
 -- 11. EVENT CHAT MESSAGES (Announcements & Cosplay/Meetup Board)

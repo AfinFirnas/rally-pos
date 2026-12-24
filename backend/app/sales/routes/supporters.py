@@ -4,7 +4,7 @@ Seller (booth owner) or organizer:
     GET   /api/booths/{booth_id}/supporters?scope=event|all_time
     PATCH /api/booths/{booth_id}/supporters/settings
     PATCH /api/booths/{booth_id}/supporters/{buyer_user_id}/perk?scope=event|all_time
-Visitor checked in to the booth's event:
+Signed-in visitor (the board is public as soon as the seller shows it):
     GET   /api/booths/{booth_id}/supporters/public
 """
 
@@ -18,26 +18,28 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg import Connection
 
 from ...database import get_db
+from ...events.repo import require_event
 from ...identity.dependencies import get_current_user, require_booth
+from ...domain.fanmeet_rules import PRIVATE_BOARD
 from ...schemas import (
+    FanmeetSettingsOut,
     PublicSupportersResponse,
     SupporterPerkOut,
     SupporterScope,
-    SupporterSettingsOut,
     SupportersResponse,
     UpdateSupporterPerkRequest,
     UpdateSupporterSettingsRequest,
 )
+from ...services import fanmeet_service
+from ...services.standings_service import require_standings
 from .. import supporters
 from ..access import require_booth_access
 from ..booths_repo import fetch_booth_with_owner, fetch_brand
-from ..sales_repo import fetch_participant_for_user
 
 router = APIRouter(prefix="/api/booths", tags=["supporters"])
 
 BOOTH_NOT_FOUND_MESSAGE = "Booth not found."
 SUPPORTER_NOT_FOUND_MESSAGE = "This visitor is not on this supporter board."
-CHECK_IN_TO_SEE_BOARD_MESSAGE = "Check in to this event to see its supporter boards."
 
 
 def _uuid_or_404(value: str, detail: str) -> str:
@@ -56,13 +58,16 @@ def get_booth_supporters(
 ) -> SupportersResponse:
     booth = require_booth_access(conn, _uuid_or_404(booth_id, BOOTH_NOT_FOUND_MESSAGE), current_user)
     with conn.cursor() as cur:
+        require_standings(cur)
         brand = fetch_brand(cur, booth["tenant_id"])
+        settings = fanmeet_service.settings_out(brand)
         return SupportersResponse(
             booth_id=str(booth["id"]),
             event_id=str(booth["event_id"]),
             scope=scope,
-            visibility=supporters.board_visibility(brand),
-            supporters=supporters.list_supporters(cur, booth, scope),
+            visibility=settings.supporter_board_visibility,
+            settings=settings,
+            supporters=supporters.list_supporters(cur, booth, brand, scope),
         )
 
 
@@ -72,34 +77,39 @@ def get_public_supporters(
     current_user: dict[str, Any] = Depends(get_current_user),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> PublicSupportersResponse:
-    """The top 3 / 10 the seller chose to show, this event only. Never returns
-    user ids, purchases or anything from the booth's menu."""
+    """The top 3 / 10 / 20 the seller chose to show, this event only. Never
+    returns user ids, purchases or anything from the booth's menu."""
     viewer_id = str(current_user["id"])
     with conn.cursor() as cur:
         booth = fetch_booth_with_owner(cur, _uuid_or_404(booth_id, BOOTH_NOT_FOUND_MESSAGE))
-        if not booth:
+        if not booth or require_event(cur, booth["event_id"])["status"] == "draft":
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BOOTH_NOT_FOUND_MESSAGE)
-        if not fetch_participant_for_user(cur, event_id=booth["event_id"], user_id=viewer_id):
-            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=CHECK_IN_TO_SEE_BOARD_MESSAGE)
-        visibility = supporters.board_visibility(fetch_brand(cur, booth["tenant_id"]))
+        require_standings(cur)
+        visibility = fetch_brand(cur, booth["tenant_id"]).get("supporter_board_visibility") or PRIVATE_BOARD
         return supporters.public_board(cur, booth, visibility, viewer_id)
 
 
-@router.patch("/{booth_id}/supporters/settings", response_model=SupporterSettingsOut)
+@router.patch("/{booth_id}/supporters/settings", response_model=FanmeetSettingsOut)
 def update_supporter_settings(
     booth_id: str,
     payload: UpdateSupporterSettingsRequest,
     current_user: dict[str, Any] = Depends(require_booth),
     conn: Connection[dict[str, Any]] = Depends(get_db),
-) -> SupporterSettingsOut:
-    """Brand-level: applies to this seller's booth at every event."""
+) -> FanmeetSettingsOut:
+    """Who sees the board, the milestone goal and the supporter tiers.
+    Brand-level: applies to this seller's booth at every event."""
     booth = require_booth_access(conn, _uuid_or_404(booth_id, BOOTH_NOT_FOUND_MESSAGE), current_user)
     with conn.transaction():
         with conn.cursor() as cur:
-            supporters.save_visibility(
-                cur, booth["tenant_id"], payload.supporter_board_visibility, datetime.now(timezone.utc)
+            return fanmeet_service.save_settings(
+                cur,
+                booth["tenant_id"],
+                visibility=payload.supporter_board_visibility,
+                goal=payload.fanmeet_goal,
+                goal_sent=payload.goal_sent,
+                tiers=payload.supporter_tiers,
+                tiers_sent=payload.tiers_sent,
             )
-    return SupporterSettingsOut(supporter_board_visibility=payload.supporter_board_visibility)
 
 
 @router.patch("/{booth_id}/supporters/{buyer_user_id}/perk", response_model=SupporterPerkOut)
@@ -115,6 +125,7 @@ def update_supporter_perk(
     supporter_id = _uuid_or_404(buyer_user_id, SUPPORTER_NOT_FOUND_MESSAGE)
     with conn.transaction():
         with conn.cursor() as cur:
+            require_standings(cur)
             user_id = supporters.find_supporter(cur, booth, scope, supporter_id)
             if user_id is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=SUPPORTER_NOT_FOUND_MESSAGE)

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, MessageSquare } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { isOpenEvent } from '../../features/events/attendance';
 import { isOrganizer } from '../../features/identity/roles';
 import { buildEventBooths } from '../../lib/booths';
 import { mergeEventMeetups } from '../../lib/eventScope';
@@ -119,15 +120,16 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     return [...zones, ...boothLocations];
   }, [event.meetup_locations, eventBooths]);
 
-  const canPostToEvent = useMemo(() => {
-    if (!currentUser || isEventArchived) return false;
+  const hasJoined = useMemo(() => {
+    if (!currentUser) return false;
     if (isOrganizer(currentUser)) return true;
     const hasParticipant = dataset.event_participants.some(
       (p) => p.event_id === event.id && p.user_id === currentUser.id
     );
     const hasBooth = eventBooths.some((b) => b.owner_user_id === currentUser.id);
     return hasParticipant || hasBooth;
-  }, [currentUser, isEventArchived, dataset.event_participants, eventBooths, event.id]);
+  }, [currentUser, dataset.event_participants, eventBooths, event.id]);
+  const canPostToEvent = hasJoined && !isEventArchived;
 
   const senderRole: ChatSenderRole = useMemo(() => {
     if (isOrganizer(currentUser)) return 'organizer';
@@ -143,9 +145,9 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   const allEventMessages = useMemo(
     () =>
       dataset.event_chat_messages
-        .filter((m) => m.event_id === event.id)
+        .filter((m) => m.event_id === event.id && (hasJoined || m.message_type === 'admin_announcement'))
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
-    [dataset.event_chat_messages, event.id]
+    [dataset.event_chat_messages, event.id, hasJoined]
   );
 
   const pinnedAnnouncements = useMemo(
@@ -292,6 +294,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
       eventId={event.id}
       canPostToEvent={canPostToEvent}
       isEventArchived={isEventArchived}
+      openEntry={isOpenEvent(event)}
       locationOptions={locationOptions}
       senderRole={senderRole}
       onMessageCreated={handleMessageCreated}

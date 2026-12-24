@@ -29,6 +29,10 @@ DEFAULT_MERCHANT_BURST_TX_THRESHOLD = 6
 DEFAULT_HIGH_VALUE_ANOMALY_IDR = 10_000_000
 
 
+# Sorts after nothing: only compared between visitors who have not bought yet.
+_NO_PURCHASE = datetime.min.replace(tzinfo=timezone.utc)
+
+
 def parse_timestamp(value: datetime | str | None, fallback: datetime | None = None) -> datetime:
     if value is None:
         return fallback or datetime.now(timezone.utc)
@@ -385,15 +389,20 @@ def evaluate_void_reversal(
 
 
 def compute_leaderboard_standing(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Rank by points (scoring.py), then stamps, then name."""
-    ordered = sorted(
-        entries,
-        key=lambda e: (
-            -int(e["points"]),
-            -int(e["stamps_count"]),
-            str(e["username"]).lower(),
-        ),
-    )
+    """Rank by points (scoring.py), then stamps, then the earliest first
+    purchase, then the user id: the order of idx_event_standings_rank."""
+
+    def board_order(entry: dict[str, Any]) -> tuple[Any, ...]:
+        first_tx_at = entry.get("first_tx_at")
+        return (
+            -int(entry["points"]),
+            -int(entry["stamps_count"]),
+            first_tx_at is None,
+            parse_timestamp(first_tx_at, fallback=_NO_PURCHASE),
+            str(entry["user_id"]),
+        )
+
+    ordered = sorted(entries, key=board_order)
     ranked: list[dict[str, Any]] = []
     for idx, entry in enumerate(ordered, start=1):
         # Explicitly build privacy-safe projection without actual_spent_idr

@@ -18,6 +18,7 @@ from fastapi import HTTPException, status
 from psycopg import Connection, Cursor, errors as pg_errors
 
 from ..digital.entitlements import grant_for_sale, revoke_for_sale, unlocked_by_sale
+from ..events.attendance import enroll_visitor, is_open_event, with_attendee_badge
 from ..events.repo import fetch_event
 from ..events.ticket_verification import verify_participant_pass
 from ..events.visibility import participant_for_booth
@@ -31,6 +32,7 @@ from ..schemas import (
     TicketVerificationOut,
     TransactionOut,
 )
+from ..services.standings_service import sync_transaction_standings
 from ..services.ticketing import TICKET_NOT_LINKED_MESSAGE, load_enabled_config, raise_for_outcome
 from . import sales_repo
 from .booths_repo import attach_total_buyers_one, fetch_booth_with_owner, strip_owner_columns
@@ -86,11 +88,13 @@ def _claim_response(
     unlocked_stamp: Row | None,
     already_had_stamp: bool,
     newly_claimed: bool,
+    points: dict[str, int],
+    joined_event: bool = False,
 ) -> ClaimOrderResponse:
-    points = sales_repo.participant_points(cur, event=event, participant_id=participant["id"])
+    participant = with_attendee_badge(cur, sales_repo.with_points(participant, points))
     return ClaimOrderResponse(
         transaction=TransactionOut.model_validate(attach_transaction_items_one(cur, tx)),
-        participant=EventParticipantOut.model_validate(sales_repo.with_points(participant, points)),
+        participant=EventParticipantOut.model_validate(participant),
         points_awarded=points.get(str(tx["id"]), 0),
         event_id=str(event["id"]),
         event_name=str(event["name"]),
@@ -103,6 +107,7 @@ def _claim_response(
         hidden_bounty_triggered=bool(tx["hit_hidden_bounty"]),
         hidden_bounty_bonus_idr=int(tx["hidden_bounty_bonus_idr"]),
         newly_claimed=newly_claimed,
+        joined_event=joined_event,
         unlocked_albums=unlocked_albums_out(unlocked_by_sale(cur, tx["id"])),
     )
 
@@ -114,7 +119,7 @@ def verify_claimant_ticket(conn: Connection[Row], *, token: str, user_id: str) -
     """Phase 12: fresh external-ticket lookup BEFORE the claim token is locked.
 
     Only for a claim that would otherwise succeed (unclaimed, unexpired,
-    caller has a pass) on an event that verifies tickets. A rejected ticket is
+    caller has a pass) on a ticket-only event that verifies tickets. A rejected ticket is
     403; an unavailable provider is 503 under the strict policy. Either way
     nothing was locked or consumed, so the visitor can retry the same token.
     Every other case returns None and the locked path decides.
@@ -133,6 +138,9 @@ def verify_claimant_ticket(conn: Connection[Row], *, token: str, user_id: str) -
                 )
                 tx = cur.fetchone()
                 if not tx or tx["participant_id"] is not None or tx["status"] == "voided" or not tx["claimable"]:
+                    return None
+                event = fetch_event(cur, tx["event_id"])
+                if not event or is_open_event(event):
                     return None
                 participant = sales_repo.fetch_participant_for_user(cur, event_id=tx["event_id"], user_id=user_id)
     except pg_errors.UndefinedColumn:
@@ -180,6 +188,7 @@ def claim_walk_up_sale(cur: Cursor[Row], *, token: str, current_user: Row) -> tu
                 unlocked_stamp=_booth_stamp(cur, tx, owner["id"]),
                 already_had_stamp=False,
                 newly_claimed=False,
+                points=sales_repo.participant_points(cur, event=event, participant_id=owner["id"]),
             )
             return response, []
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=CLAIM_TAKEN_MESSAGE)
@@ -189,8 +198,14 @@ def claim_walk_up_sale(cur: Cursor[Row], *, token: str, current_user: Row) -> tu
     if tx["claim_expires_at"] is None or tx["claim_expires_at"] <= db_now:
         raise HTTPException(status_code=status.HTTP_410_GONE, detail=CLAIM_EXPIRED_MESSAGE)
 
-    # Event passes come from Event Ticket Codes; a claim cannot mint one.
+    # The claim itself is the visitor's way into an open event. A ticket-only
+    # event needs its ticket first; the token is not used up.
     participant = sales_repo.fetch_participant_for_user(cur, event_id=tx["event_id"], user_id=user_id, for_update=True)
+    joins_now = participant is None and is_open_event(event)
+    if joins_now:
+        participant = enroll_visitor(
+            cur, event_id=tx["event_id"], user_id=user_id, now=datetime.now(timezone.utc)
+        )
     if not participant:
         raise HTTPException(
             status_code=status.HTTP_428_PRECONDITION_REQUIRED,
@@ -275,6 +290,7 @@ def claim_walk_up_sale(cur: Cursor[Row], *, token: str, current_user: Row) -> tu
             sales_repo.add_booth_stamp_count(cur, tx["tenant_event_id"], now=now)
 
     grant_for_sale(cur, transaction=claimed_tx, user_id=user_id, now=now)
+    points = sync_transaction_standings(cur, brand_id=booth_row["tenant_id"], participant=updated_participant)
     response = _claim_response(
         cur,
         tx=claimed_tx,
@@ -284,6 +300,8 @@ def claim_walk_up_sale(cur: Cursor[Row], *, token: str, current_user: Row) -> tu
         unlocked_stamp=unlocked_stamp,
         already_had_stamp=existing_stamp is not None,
         newly_claimed=True,
+        points=points,
+        joined_event=joins_now,
     )
 
     notice = {"transaction_id": str(tx["id"]), "tenant_event_id": str(tx["tenant_event_id"])}
@@ -361,7 +379,7 @@ def revoke_walk_up_claim(cur: Cursor[Row], *, order_id: str, current_user: Row) 
     )
     reissued = attach_transaction_items_one(cur, cur.fetchone())
     if updated_participant is not None:
-        points = sales_repo.participant_points(cur, event=event, participant_id=updated_participant["id"])
+        points = sync_transaction_standings(cur, brand_id=booth_row["tenant_id"], participant=updated_participant)
         updated_participant = participant_for_booth(
             cur, sales_repo.with_points(updated_participant, points), current_user
         )

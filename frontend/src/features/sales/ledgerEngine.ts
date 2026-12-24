@@ -149,18 +149,6 @@ export function isValidEventQrCode(
     : GENERAL_QR_REGEX.test(normalized);
 }
 
-/**
- * Normalizes scanned QR payloads (handles raw EV-9X4K2M or URL/JSON payloads containing it).
- */
-export function extractEventQrCode(rawScanValue: string): string | null {
-  const trimmed = rawScanValue.trim().toUpperCase();
-  if (GENERAL_QR_REGEX.test(trimmed)) {
-    return trimmed;
-  }
-  const match = trimmed.match(/EV-[A-Z0-9]{6}/);
-  return match ? match[0] : null;
-}
-
 // ============================================================================
 // ANTI-FRAUD & 180-SECOND COOLDOWN VALIDATOR
 // ============================================================================
@@ -594,8 +582,24 @@ export function evaluateVoidReversal(input: VoidReversalInput): VoidReversalResu
 }
 
 /**
- * Ranks leaderboard entries by points (scoring.ts), then stamps, then name, and
- * tells how many points a specific visitor needs to pass the one directly ahead.
+ * Points, then stamps, then whoever bought first, then user id: the order of
+ * event_user_standings on the server. Rows it already ranked keep its order.
+ * A first purchase this device cannot see never decides a tie.
+ */
+function compareLeaderboardEntries(a: LeaderboardEntry, b: LeaderboardEntry): number {
+  if (a.rank_position > 0 && b.rank_position > 0) return a.rank_position - b.rank_position;
+  const [firstA, firstB] = [a.first_purchase_ms ?? null, b.first_purchase_ms ?? null];
+  return (
+    b.points - a.points ||
+    b.stamps_count - a.stamps_count ||
+    (firstA !== null && firstB !== null ? firstA - firstB : 0) ||
+    (a.user_id < b.user_id ? -1 : a.user_id > b.user_id ? 1 : 0)
+  );
+}
+
+/**
+ * Ranks leaderboard entries and tells how many points a specific visitor needs
+ * to pass the one directly ahead.
  */
 export function computeLeaderboardStanding(
   entries: ReadonlyArray<LeaderboardEntry>,
@@ -607,15 +611,7 @@ export function computeLeaderboardStanding(
   leaderAhead: LeaderboardEntry | null;
   gapToOvertakePoints: number;
 } {
-  const sorted = [...entries].sort((a, b) => {
-    if (b.points !== a.points) {
-      return b.points - a.points;
-    }
-    if (b.stamps_count !== a.stamps_count) {
-      return b.stamps_count - a.stamps_count;
-    }
-    return a.username.localeCompare(b.username);
-  });
+  const sorted = [...entries].sort(compareLeaderboardEntries);
 
   const ranked = sorted.map((entry, idx) => ({
     ...entry,

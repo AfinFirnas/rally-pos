@@ -1,4 +1,5 @@
 /** Contracts of /api/booths/{booth_id}/supporters (backend/app/sales/routes/supporters.py). */
+import type { FanmeetSettings } from '../fanmeet/fanmeetContracts';
 import type { SupporterBoardVisibility } from '../../types/types';
 
 /** all_time = every event of the same brand. */
@@ -6,7 +7,6 @@ export type SupporterScope = 'event' | 'all_time';
 
 export const PERK_NOTE_MAX_LENGTH = 140;
 export const NOT_A_SUPPORTER_MESSAGE = 'This visitor is not on this supporter board.';
-export const BOARD_NOT_CHECKED_IN_MESSAGE = 'Check in to this event to see its supporter boards.';
 
 export interface BoothSupporter {
   rank: number;
@@ -16,6 +16,8 @@ export interface BoothSupporter {
   avatar_url: string | null;
   is_anonymous: boolean;
   total_spend_idr: number;
+  /** Supporter tier reached; null / missing below the first one. */
+  tier?: string | null;
   transaction_count: number;
   items_count: number;
   last_visit_at: string;
@@ -28,6 +30,8 @@ export interface BoothSupportersResponse {
   event_id: string;
   scope: SupporterScope;
   visibility: SupporterBoardVisibility;
+  /** Fanmeet goal and tiers. Missing on APIs before Phase 19. */
+  settings?: FanmeetSettings;
   supporters: BoothSupporter[];
 }
 
@@ -39,7 +43,7 @@ export interface PublicSupporter {
   is_current_user: boolean;
 }
 
-/** What checked-in visitors get: empty when the seller keeps the board private. */
+/** What signed-in visitors get: empty when the seller keeps the board private. */
 export interface PublicSupportersResponse {
   visibility: SupporterBoardVisibility;
   supporters: PublicSupporter[];

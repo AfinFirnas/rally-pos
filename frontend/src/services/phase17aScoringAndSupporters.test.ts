@@ -31,6 +31,7 @@ import { computeLeaderboardStanding } from '../features/sales/ledgerEngine';
 import { toCsv } from '../lib/csv';
 import { ApiHttpError, apiClient, loadLocalDataset, saveLocalDataset } from './apiClient';
 import { cloneSeedDataset, loadClientDataset, saveClientDataset } from './api/localStore';
+import type { SupporterBoardVisibility } from '../types/types';
 
 const EVENT = DEMO_SEED_DATA.events.find((e) => e.id === EVENT_IDS.ACTIVE_COMIFURO)!;
 const BOOTH = TENANT_EVENT_IDS.T01;
@@ -168,6 +169,18 @@ test('leaderboard ranks and gaps use points, not Rupiah', () => {
   );
   assert.equal(standing.targetEntry?.rank_position, 2);
   assert.ok(standing.gapToOvertakePoints >= 240);
+
+  // Same points and stamps: the first buyer leads; without sales, the user id decides.
+  const tied = [
+    { ...entry('b', 100, 0), first_purchase_ms: 2_000 },
+    { ...entry('c', 100, 0), first_purchase_ms: 1_000 },
+    entry('d', 100, 0),
+    { ...entry('a', 100, 0), first_purchase_ms: 2_000 },
+  ];
+  assert.deepEqual(computeLeaderboardStanding(tied).top10.map((e) => e.user_id), ['c', 'a', 'b', 'd']);
+  // The server's own ranking is never re-sorted.
+  const ranked = [{ ...entry('x', 100, 0), rank_position: 2 }, { ...entry('z', 100, 0), rank_position: 1 }];
+  assert.deepEqual(computeLeaderboardStanding(ranked).top10.map((e) => e.user_id), ['z', 'x']);
 });
 
 // ---------------------------------------------------------------------------
@@ -238,7 +251,7 @@ test('This Event and All-Time rank by plain Rupiah across the brand’s booths',
   saveLocalDataset(cloneSeedDataset());
   const event = await apiClient.getBoothSupporters(BOOTH, 'event', OWNER);
   const allTime = await apiClient.getBoothSupporters(BOOTH, 'all_time', OWNER);
-  assert.equal(event.visibility, 'top3');
+  assert.equal(event.visibility, 'top10');
   assert.equal(event.supporters[0].user_id, USER_IDS.BUYER_02);
   assert.equal(event.supporters[0].total_spend_idr, 320_000);
   // Rizky also bought at last year's booth: 250k + 225k takes the All-Time lead.
@@ -276,40 +289,45 @@ test('perks toggle per board, keep their note and survive a UI save', async () =
   );
 });
 
-test('visibility: private hides everything, top3 / top10 show only the top N', async () => {
+test('visibility: private hides everything, top3 / top10 / top20 show only the top N', async () => {
   saveLocalDataset(cloneSeedDataset());
   const visitor = USER_IDS.BUYER_02;
+  const show = (visibility: SupporterBoardVisibility) =>
+    apiClient.updateFanmeetSettings(BOOTH, { supporter_board_visibility: visibility }, OWNER);
+  const all = (await apiClient.getBoothSupporters(BOOTH, 'event', OWNER)).supporters.length;
+  assert.ok(all > 3);
+
+  await show('top3');
   const shown = await apiClient.getPublicSupporters(BOOTH, visitor);
   assert.equal(shown.supporters.length, 3);
   assert.deepEqual(shown.supporters.map((s) => s.is_current_user), [true, false, false]);
+  for (const [visibility, size] of [['top10', 10], ['top20', 20]] as const) {
+    await show(visibility);
+    assert.equal((await apiClient.getPublicSupporters(BOOTH, visitor)).supporters.length, Math.min(size, all));
+  }
 
-  await apiClient.updateSupporterVisibility(BOOTH, 'top10', OWNER);
-  const all = (await apiClient.getBoothSupporters(BOOTH, 'event', OWNER)).supporters.length;
-  assert.equal((await apiClient.getPublicSupporters(BOOTH, visitor)).supporters.length, Math.min(10, all));
-
-  await apiClient.updateSupporterVisibility(BOOTH, 'private', OWNER);
+  await show('private');
   assert.deepEqual(await apiClient.getPublicSupporters(BOOTH, visitor), {
     visibility: 'private',
     supporters: [],
   });
 });
 
-test('only the seller manages the board, and only checked-in visitors see the public one', async () => {
+test('only the seller manages the board; visitors without a pass may read the public one', async () => {
   saveLocalDataset(cloneSeedDataset());
   await assert.rejects(apiClient.getBoothSupporters(BOOTH, 'event', USER_IDS.BUYER_02), httpError(403));
   await assert.rejects(
-    apiClient.updateSupporterVisibility(BOOTH, 'top10', USER_IDS.BUYER_02),
+    apiClient.updateFanmeetSettings(BOOTH, { supporter_board_visibility: 'top20' }, USER_IDS.BUYER_02),
     httpError(403)
   );
   const ds = loadLocalDataset();
   saveLocalDataset({
     ...ds,
-    event_participants: ds.event_participants.filter((p) => p.user_id !== USER_IDS.BUYER_02),
+    event_participants: ds.event_participants.filter((p) => p.user_id !== USER_IDS.BUYER_03),
   });
-  await assert.rejects(
-    apiClient.getPublicSupporters(BOOTH, USER_IDS.BUYER_02),
-    httpError(403, /Check in to this event/)
-  );
+  const board = await apiClient.getPublicSupporters(BOOTH, USER_IDS.BUYER_03);
+  assert.equal(board.visibility, 'top10');
+  assert.ok(board.supporters.length > 0);
 });
 
 test('anonymous visitors are masked on both boards; the public one carries no private fields', async () => {
@@ -360,7 +378,8 @@ test('older demo stores gain the sample board without losing the seller’s own 
       );
     const kitsune = () => loadLocalDataset().tenants.find((t) => t.owner_user_id === OWNER)!;
     save();
-    assert.equal(kitsune().supporter_board_visibility, 'top3');
+    assert.equal(kitsune().supporter_board_visibility, 'top10');
+    assert.equal(kitsune().fanmeet_goal_target_idr, 3_000_000);
     assert.equal(loadLocalDataset().booth_supporter_perks.length, 2);
     save('private');
     assert.equal(kitsune().supporter_board_visibility, 'private');
@@ -386,6 +405,7 @@ function supporter(rank: number, overrides: Partial<BoothSupporter> = {}): Booth
     last_visit_at: '2026-05-17T11:00:00.000Z',
     perk_claimed: false,
     perk_note: null,
+    tier: null,
     ...overrides,
   };
 }
@@ -396,13 +416,15 @@ function renderBoard(overrides: Partial<SupportersBoardProps> = {}): string {
       brandName: 'Kitsune Ink Studio',
       scope: 'event',
       visibility: 'private',
+      settings: null,
       supporters: [supporter(1, { perk_claimed: true, perk_note: 'Signed cheki' }), supporter(2), supporter(3), supporter(4)],
       error: null,
-      savingVisibility: false,
+      savingSettings: false,
       savingUserId: null,
       onScopeChange: () => undefined,
-      onVisibilityChange: () => undefined,
+      onSettingsChange: async () => true,
       onPerkChange: async () => true,
+      onShare: () => undefined,
       onExport: () => undefined,
       ...overrides,
     })
@@ -411,7 +433,7 @@ function renderBoard(overrides: Partial<SupportersBoardProps> = {}): string {
 
 test('Seller tab: scope toggle, visibility selector, podium accents, perks and export', () => {
   const html = renderBoard();
-  for (const label of ['Top Supporters', 'This Event', 'All-Time', 'Private (Only Me)', 'Show Top 3', 'Show Top 10', 'Export CSV', 'Signed cheki']) {
+  for (const label of ['Top Supporters', 'This Event', 'All-Time', 'Private (Only Me)', 'Public Top 3', 'Public Top 10', 'Public Top 20', 'Share / Table QR', 'Export CSV', 'Signed cheki']) {
     assert.ok(html.includes(label), label);
   }
   assert.match(html, /Rp 99\.000/);
@@ -427,9 +449,9 @@ test('Seller tab: the selector marks the active visibility and says who can see 
   const pressed = (html: string) =>
     [...html.matchAll(/aria-pressed="true"[^>]*>([^<]+)</g)].map((m) => m[1]);
   assert.deepEqual(pressed(renderBoard()), ['This Event', 'Private (Only Me)']);
-  assert.match(renderBoard(), /Visitors can’t see this board/);
+  assert.match(renderBoard(), /Only you see this board/);
   const top10 = renderBoard({ visibility: 'top10', scope: 'all_time' });
-  assert.deepEqual(pressed(top10), ['All-Time', 'Show Top 10']);
+  assert.deepEqual(pressed(top10), ['All-Time', 'Public Top 10']);
   assert.match(top10, /Your menu stays hidden/);
 });
 

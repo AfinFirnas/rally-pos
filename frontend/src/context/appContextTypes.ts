@@ -3,6 +3,7 @@ import type { TicketingConfigInput } from '../features/events/ticketVerification
 import type { DemoPresetRole, UpdateProfileRequest } from '../features/identity/identityApi';
 import type { DemoKyuuconAccount } from '../features/identity/kyuuconSso';
 import type {
+  CheckInMode,
   ClientDataset,
   Event,
   EventBooth,
@@ -36,6 +37,8 @@ export interface CreateEventPayload {
   hidden_bounty_bonus_idr?: number;
   venue_zones?: string[];
   meetup_locations: string[];
+  /** Omitted: ticket_required when ticket verification is on, else open. */
+  check_in_mode?: CheckInMode;
   start_date?: string;
   end_date?: string;
   event_time?: string;
@@ -111,6 +114,7 @@ export interface AppContextValue {
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   createEvent: (payload: CreateEventPayload) => Promise<Event>;
   updateEventMeetupLocations: (eventId: string, locations: string[]) => Promise<Event>;
+  updateEventCheckInMode: (eventId: string, mode: CheckInMode) => Promise<Event>;
   updateEventScoring: (eventId: string, scoring: EventScoringInput) => Promise<Event>;
   createTenantProfile: (payload: CreateTenantProfilePayload) => Promise<{ user: User; tenant: Tenant }>;
   joinEventAsBooth: (

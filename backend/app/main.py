@@ -107,7 +107,7 @@ app.add_middleware(
     # Every header the app sends. A missing one stops the browser before the
     # request, and the app then falls back to Demo Mode.
     allow_headers=["Authorization", "Content-Type", IDEMPOTENCY_HEADER, "If-None-Match"],
-    expose_headers=["Retry-After"],
+    expose_headers=["Retry-After", "ETag"],
 )
 if settings.allowed_hosts:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.allowed_hosts, www_redirect=False)

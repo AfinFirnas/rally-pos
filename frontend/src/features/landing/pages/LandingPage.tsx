@@ -163,8 +163,8 @@ const VISITOR_STEPS: readonly FeatureCard[] = [
   },
   {
     icon: Ticket,
-    title: 'Check In with Your Ticket Code',
-    body: 'Enter or scan your Event Ticket Code (or your KYUUCON 2026 ticket) to unlock that event’s Digital Stamp Passport and Visitor QR.',
+    title: 'Show Your QR, or Check In with a Ticket',
+    body: 'At open events your QR works at every booth right away. Ticketed events ask for your Event Ticket Code (or your KYUUCON 2026 ticket) first.',
   },
   {
     icon: Stamp,

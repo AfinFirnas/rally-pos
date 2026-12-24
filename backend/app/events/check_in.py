@@ -76,10 +76,10 @@ def ensure_pass_and_checkin_stamp(
         (event_id, user_id),
     )
     participant = cur.fetchone()
-    is_new_participant = participant is None
-    if participant is None:
-        cur.execute("SELECT qr_code FROM public.event_participants WHERE event_id = %s", (event_id,))
-        qr_code = generate_cryptographic_qr_code({row["qr_code"] for row in cur.fetchall()})
+    is_new_participant = False
+    while participant is None:
+        # Nothing is inserted when the code is taken (try another one) or when
+        # another request just created this visitor's pass (use that one).
         cur.execute(
             """
             INSERT INTO public.event_participants (
@@ -88,11 +88,19 @@ def ensure_pass_and_checkin_stamp(
                 created_at, updated_at
             )
             VALUES (%s, %s, %s, %s, 0, 0, NULL, %s, %s)
+            ON CONFLICT DO NOTHING
             RETURNING *
             """,
-            (str(uuid.uuid4()), event_id, user_id, qr_code, now, now),
+            (str(uuid.uuid4()), event_id, user_id, generate_cryptographic_qr_code(), now, now),
         )
         participant = cur.fetchone()
+        is_new_participant = participant is not None
+        if participant is None:
+            cur.execute(
+                "SELECT * FROM public.event_participants WHERE event_id = %s AND user_id = %s FOR UPDATE",
+                (event_id, user_id),
+            )
+            participant = cur.fetchone()
 
     cur.execute(
         """

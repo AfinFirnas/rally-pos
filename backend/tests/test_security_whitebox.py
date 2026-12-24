@@ -74,6 +74,7 @@ PUBLIC_ROUTES = {
     "GET /api/events/public",
     "GET /api/events/{event_id}",
     "GET /api/events/{event_id}/leaderboard",
+    "GET /api/events/{event_id}/booths/{booth_id}/fanmeet",  # what the seller made public
     "GET /api/events/{event_id}/ticketing",
     "POST /api/auth/logout",  # nothing to end without a session
     # The signature in the link is the permission.
@@ -711,7 +712,9 @@ class WhiteboxDbTests(unittest.TestCase):
         self.call("PATCH", f"/api/booths/{KITSUNE_BOOTH}/supporters/settings", KITSUNE,
                   json={"supporter_board_visibility": "top10"})
         path = f"/api/booths/{KITSUNE_BOOTH}/supporters/public"
-        self.call("GET", path, self.visitor(joined=False).id, 403)
+        self.call("GET", path, None, 401)
+        # Public means public: no pass needed since Phase 19.
+        self.assertTrue(self.call("GET", path, self.visitor(joined=False).id)["supporters"])
         board = self.call("GET", path, fan.id)
         self.assertTrue(board["supporters"])
         self.assertEqual(set(board), {"visibility", "supporters"})

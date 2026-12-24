@@ -23,6 +23,7 @@ import { buildEventBooths, findUserBooth, findUserBrands } from '../../../lib/bo
 import type { Tenant } from '../../../types/types';
 import { soundFeedback } from '../../../lib/soundFeedback';
 import { usePosPreference } from '../../../lib/posPreferences';
+import { isOpenEvent } from '../attendance';
 import { EventCheckInModal } from '../components/EventCheckInModal';
 import { BuyerDashboardPanel } from '../../../components/buyer/BuyerDashboardPanel';
 import { BoothSetupPanel } from '../../sales/components/BoothSetupPanel';
@@ -101,6 +102,8 @@ export const EventHubPage: React.FC = () => {
 
   const liveDataset = dataset;
   const [checkInModalOpen, setCheckInModalOpen] = useState(true);
+  // Open events: checking in with a ticket is optional, so it never opens by itself.
+  const [ticketModalOpen, setTicketModalOpen] = useState(false);
   // Shared with Settings and the sound engine (localStorage-backed).
   const [soundMuted, setSoundMuted] = usePosPreference('soundMuted');
 
@@ -108,6 +111,7 @@ export const EventHubPage: React.FC = () => {
     if (eventId) {
       setActiveEventId(eventId);
       setCheckInModalOpen(true);
+      setTicketModalOpen(false);
     }
   }, [eventId, setActiveEventId]);
 
@@ -243,11 +247,11 @@ export const EventHubPage: React.FC = () => {
   }
 
   const isEnrolled = Boolean(participant || booth || isOrganizer(currentUser));
-  const meetupsLabel = (
-    <MeetupsTabLabel messages={liveDataset.event_chat_messages} eventId={event.id} />
-  );
+  // Posts are for people who joined; everybody else reads the announcements.
+  const meetupMessages = isEnrolled ? liveDataset.event_chat_messages : [];
+  const meetupsLabel = <MeetupsTabLabel messages={meetupMessages} eventId={event.id} />;
 
-  if (!isEnrolled && event.status === 'active') {
+  if (!isEnrolled && event.status === 'active' && !isOpenEvent(event)) {
     return (
       <div className="mx-auto max-w-lg px-4 py-10">
         <div className="rounded-2xl border border-line bg-surface p-6 text-center">
@@ -354,9 +358,10 @@ export const EventHubPage: React.FC = () => {
             {!isMerchantView && participant && (
               <span
                 className="hidden shrink-0 rounded-md border border-line bg-raised px-1.5 py-0.5 font-mono text-[11px] font-semibold text-ink-muted tabular-nums sm:inline"
-                title="Your Event Pass ID · stamps collected"
+                title={isOpenEvent(event) ? 'Stamps collected' : 'Your Event Pass ID · stamps collected'}
               >
-                {participant.qr_code} · {participantStamps.length}/{eventBooths.length + 1}
+                {isOpenEvent(event) ? 'Stamps' : participant.qr_code} · {participantStamps.length}/
+                {eventBooths.length + 1}
               </span>
             )}
           </div>
@@ -416,6 +421,8 @@ export const EventHubPage: React.FC = () => {
             event={event}
             participant={participant}
             dataset={liveDataset}
+            userQrCode={currentUser?.user_qr_code ?? ''}
+            onAddTicket={() => setTicketModalOpen(true)}
           />
         )}
 
@@ -503,6 +510,13 @@ export const EventHubPage: React.FC = () => {
         )}
       </div>
 
+      <EventCheckInModal
+        event={event}
+        isOpen={ticketModalOpen}
+        onClose={() => setTicketModalOpen(false)}
+        onSuccessEnter={() => setTicketModalOpen(false)}
+      />
+
       {/* Mobile bottom tab bar (<md). Modals (z-50+) render above it. */}
       <nav
         className="fixed inset-x-0 bottom-0 z-30 border-t border-line sky-chrome pb-[env(safe-area-inset-bottom)] md:hidden"
@@ -534,7 +548,7 @@ export const EventHubPage: React.FC = () => {
                   <tab.Icon className={`h-5 w-5 ${active ? 'text-brand-highlight' : ''}`} />
                   {tab.id === 'chat' && (
                     <MeetupsCountBadge
-                      messages={liveDataset.event_chat_messages}
+                      messages={meetupMessages}
                       eventId={event.id}
                     />
                   )}

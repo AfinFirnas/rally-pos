@@ -4,7 +4,7 @@ import type { DemoPresetRole } from '../../../context/AppContext';
 
 /** The four Interactive Demo Preview roles (shared by /auth and the landing page). */
 export const DEMO_PRESETS = [
-  { id: 'fresh_buyer', label: 'New Visitor (Code)', icon: QrCode },
+  { id: 'fresh_buyer', label: 'New Visitor', icon: QrCode },
   { id: 'active_buyer', label: 'Rizky (#1 Patron)', icon: ShoppingBag },
   { id: 'merchant', label: 'KitsuneInk (Tenant)', icon: Store },
   { id: 'admin', label: 'Event Organizer', icon: Shield },

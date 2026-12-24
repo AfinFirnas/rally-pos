@@ -4,6 +4,7 @@ import { eventsApi } from '../features/events/eventsApi';
 import { organizerApi } from '../features/events/organizerApi';
 import { resetDemoTicketingStore } from '../features/events/ticketVerification';
 import { ticketingApi } from '../features/events/ticketingApi';
+import { fanmeetApi } from '../features/fanmeet/fanmeetApi';
 import { identityApi } from '../features/identity/identityApi';
 import { claimsApi } from '../features/sales/claimsApi';
 import { ledgerApi } from '../features/sales/ledgerApi';
@@ -79,6 +80,7 @@ export const apiClient = {
   ...claimsApi,
   ...ledgerApi,
   ...supportersApi,
+  ...fanmeetApi,
   ...digitalApi,
   ...socialApi,
 

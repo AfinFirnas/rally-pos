@@ -6,6 +6,7 @@
 // bind the sale to their pass: Dual-IDR credit + booth stamp.
 // ============================================================================
 
+import { isUserQr } from '../events/attendance';
 import type { Transaction } from '../../types/types';
 
 export const WALK_UP_LABEL = 'Walk-Up';
@@ -109,7 +110,7 @@ function asClaimToken(candidate: string): string | null {
  *   - full URLs with a /claim/<token> path, from any origin (http/https)
  *   - relative paths "/claim/<token>"
  *   - the raw token itself
- * Visitor passes (EV-XXXXXX), ticket codes and EMVCo QRIS payment strings are
+ * Visitor passes (EV-XXXXXX), User QRs, ticket codes and EMVCo QRIS payment strings are
  * rejected, so a mis-scan never navigates anywhere.
  */
 export function parseClaimTokenFromScan(raw: string | null | undefined): string | null {
@@ -135,8 +136,8 @@ export function parseClaimTokenFromScan(raw: string | null | undefined): string 
   if (pathMatch) return asClaimToken(pathMatch[1]);
   if (value.includes('/')) return null;
 
-  // Raw token. EV-XXXXXX passes and TKT-... codes are far shorter than 16 chars,
-  // but reject their shapes explicitly in case either format ever grows.
-  if (/^EV-[A-Z0-9]+$/i.test(value) || /^TKT-/i.test(value)) return null;
+  // Raw token. Pass codes, User QRs and TKT-... codes are shorter than 16 chars,
+  // but reject their shapes explicitly in case a format ever grows.
+  if (/^EV-[A-Z0-9]+$/i.test(value) || /^TKT-/i.test(value) || isUserQr(value)) return null;
   return asClaimToken(value);
 }

@@ -1,16 +1,25 @@
 import React, { useEffect, useState } from 'react';
-import { HeartHandshake } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import { ArrowRight, HeartHandshake } from 'lucide-react';
 import { UserAvatar } from '../../../components/UserAvatar';
 import { getPodiumStyles } from '../../../components/event/leaderboardUtils';
+import { fanmeetPath } from '../../fanmeet/fanmeetContracts';
 import { formatIdr } from '../ledgerEngine';
 import type { PublicSupportersResponse } from '../supporterContracts';
 import { supportersApi } from '../supportersApi';
 
+/** The fanmeet page has the rest. */
+const CARD_ROWS = 10;
+
 /**
- * A booth's public Top 3 / Top 10 for checked-in visitors. Names and totals
- * only: nothing about what anyone bought or what the booth sells.
+ * The first few of a booth's public supporters, with a link to its fanmeet
+ * page. Names and totals only: nothing about what anyone bought or what the
+ * booth sells.
  */
-export const SupporterPodiumCard: React.FC<{ board: PublicSupportersResponse }> = ({ board }) => {
+export const SupporterPodiumCard: React.FC<{ board: PublicSupportersResponse; fanmeetTo?: string }> = ({
+  board,
+  fanmeetTo,
+}) => {
   if (board.visibility === 'private') return null;
   return (
     <section
@@ -31,7 +40,7 @@ export const SupporterPodiumCard: React.FC<{ board: PublicSupportersResponse }> 
         </p>
       ) : (
         <ol className="mt-2.5 space-y-1">
-          {board.supporters.map((s) => (
+          {board.supporters.slice(0, CARD_ROWS).map((s) => (
             <li
               key={s.rank}
               aria-current={s.is_current_user ? 'true' : undefined}
@@ -65,12 +74,21 @@ export const SupporterPodiumCard: React.FC<{ board: PublicSupportersResponse }> 
           ))}
         </ol>
       )}
+      {fanmeetTo && (
+        <Link
+          to={fanmeetTo}
+          className="tm-btn-ghost mt-3 min-h-[44px] w-full px-4 text-xs"
+        >
+          Open fanmeet page
+          <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+        </Link>
+      )}
     </section>
   );
 };
 
 /** Loads the card for one booth. Shows nothing while loading, when private, or on error. */
-export const BoothTopSupporters: React.FC<{ boothId: string }> = ({ boothId }) => {
+export const BoothTopSupporters: React.FC<{ eventId: string; boothId: string }> = ({ eventId, boothId }) => {
   const [board, setBoard] = useState<PublicSupportersResponse | null>(null);
 
   useEffect(() => {
@@ -89,5 +107,5 @@ export const BoothTopSupporters: React.FC<{ boothId: string }> = ({ boothId }) =
     };
   }, [boothId]);
 
-  return board ? <SupporterPodiumCard board={board} /> : null;
+  return board ? <SupporterPodiumCard board={board} fanmeetTo={fanmeetPath(eventId, boothId)} /> : null;
 };

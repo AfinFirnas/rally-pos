@@ -8,7 +8,6 @@ import type {
   EventChatMessage,
   EventParticipant,
   Stamp,
-  SupporterBoardVisibility,
   Tenant,
   TenantEvent,
   TenantItem,
@@ -125,7 +124,7 @@ function buildSeedTenants(
   brandIdByOwner: ReadonlyMap<string, string>,
   tenantBlueprints: readonly TenantBlueprint[],
   qrisByBrand: ReadonlyMap<string, string>,
-  supporterBoardByBrand: ReadonlyMap<string, SupporterBoardVisibility>,
+  fanmeetByBrand: ReadonlyMap<string, SeedFanmeet>,
   organizerBrand: Tenant
 ): Tenant[] {
   const boothsByOwner = new Map<string, TenantBlueprint[]>();
@@ -147,7 +146,8 @@ function buildSeedTenants(
       description: latest.description,
       default_stamp_image_url: latest.stamp_image_url || null,
       qris_payload: qrisByBrand.get(id) ?? null,
-      supporter_board_visibility: supporterBoardByBrand.get(id) ?? 'private',
+      supporter_board_visibility: 'private',
+      ...fanmeetByBrand.get(id),
       created_at: booths[0].created_at,
       updated_at: latest.created_at,
     };
@@ -247,13 +247,19 @@ function buildSeedStamps(
   return stamps;
 }
 
+/** A brand's fanmeet page settings; brands without an entry keep it private. */
+export type SeedFanmeet = Pick<
+  Tenant,
+  'supporter_board_visibility' | 'fanmeet_goal_target_idr' | 'fanmeet_goal_label' | 'supporter_tiers'
+>;
+
 export interface SeedAssemblyInput {
   events: Event[];
   participantBlueprints: readonly ParticipantBlueprint[];
   tenantBlueprints: readonly TenantBlueprint[];
   brandIdByOwner: ReadonlyMap<string, string>;
   qrisByBrand: ReadonlyMap<string, string>;
-  supporterBoardByBrand: ReadonlyMap<string, SupporterBoardVisibility>;
+  fanmeetByBrand: ReadonlyMap<string, SeedFanmeet>;
   supporterPerks: BoothSupporterPerk[];
   organizerBrand: Tenant;
   itemBlueprints: readonly TenantItem[];
@@ -285,7 +291,7 @@ export function buildDemoSeedDataset(
     input.brandIdByOwner,
     input.tenantBlueprints,
     input.qrisByBrand,
-    input.supporterBoardByBrand,
+    input.fanmeetByBrand,
     input.organizerBrand
   );
 

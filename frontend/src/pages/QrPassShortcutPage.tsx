@@ -19,7 +19,7 @@ function useBoothPassLookup(code: string, eventIds: string[], skip: boolean): Pa
       for (const eventId of eventKey.split(',')) {
         const res = await ticketingApi.lookupParticipantForPos(eventId, code).catch(() => null);
         if (cancelled) return;
-        if (res) return setFound(res);
+        if (res?.participant) return setFound(res);
       }
     })();
     return () => {

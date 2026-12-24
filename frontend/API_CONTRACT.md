@@ -253,9 +253,9 @@ Each `Event` includes `meetup_locations`; each `TenantEvent` includes server-com
 ### `GET /api/events/:eventId/leaderboard`
 Fetch ranked public leaderboard standings for an event (privacy-safe: omits `actual_spent_idr`). Users with `anonymous_leaderboard = true` appear with `"username": "Anonymous"` and an id that is not their account id; ranking is computed before masking.
 
-Ranked by `points` (then stamps, then name). `leaderboard_idr` is still returned but no longer decides the rank.
+Ranked by `points`, then stamps, then the earliest first purchase, then the user id. `leaderboard_idr` is still returned but does not decide the rank. Answers `503` until migration 017 is applied.
 
-**Points (Phase 17a, migration 014).** Computed from the completed sales on every read, never stored, so voids and edited rules apply at once. Per visitor and booth:
+**Points (Phase 17a, migration 014).** Computed from the completed sales. Since Phase 19 each visitor's total is kept in `event_user_standings` and recomputed from their own sales in the transaction of every sale, claim, revoke and void; editing the event's rules recomputes the event. Per visitor and booth:
 
 1. `stamp_bonus_points` (default 100) once, on the first sale of at least `min_stamp_spend_idr` (`0` = any purchase).
 2. +1 per `spend_point_step` Rupiah (default 2000), counting at most `max_pointable_spend_per_booth` (default 100000, `null` = no cap) across all their sales at that booth.
@@ -289,6 +289,16 @@ Example: Rp 15.000.000 at one booth = 150 points; three booths at Rp 40.000 each
 ---
 
 ## 3. Event Check-In & Booth Setup
+
+### Entry mode: `event.check_in_mode` (Phase 19)
+| Value | Who can take part |
+| --- | --- |
+| `open` (default) | Any signed-in user. Their first sale (by User QR) or claimed receipt creates their Event Pass in the same transaction, with the check-in stamp. No ticket code. |
+| `ticket_required` | Only users who checked in with a ticket code. |
+
+Every account has a permanent **User QR**, `user.user_qr_code` (`RP-` and 12 hex digits). Only its owner ever receives it. Booths can scan it at every event.
+
+A ticket stays optional at open events: checking in with one sets `participant.is_verified_attendee`, the **Verified Attendee** badge. Turning on external ticket verification (6b) switches the event to `ticket_required`. Passes created while an event was open stay valid after a switch.
 
 ### `POST /api/events/:eventId/check-in`
 Claim an Event Ticket Code (`TKT-...`), mint a cryptographic `EV-XXXXXX` QR pass and unlock Stamp #1 (`stamp_type: "checkin"`). A **merchant** ticket also registers this event's booth (`TenantEvent`) for the caller's brand:
@@ -438,14 +448,15 @@ Returns `409 Conflict` if `booth_number` is already used by another booth in the
 Visitors ranked by plain Rupiah spent at a booth: completed sales only, no multipliers, ties to the earliest first purchase. `scope` is `event` (this booth, default) or `all_time` (every booth of the same brand, at any event). Visitors with `anonymous_leaderboard = true` appear as `"Anonymous Supporter #<rank>"` without an avatar on both boards. Endpoints return `503` naming migration 014 until it is applied.
 
 #### `GET /api/booths/:tenantEventId/supporters?scope=event|all_time`
-Booth owner or organizer.
+Booth owner or organizer. `settings` is described under the next endpoint.
 
 ```json
 {
   "booth_id": "booth-uuid",
   "event_id": "event-uuid",
   "scope": "event",
-  "visibility": "top3",
+  "visibility": "top10",
+  "settings": { "...FanmeetSettings" },
   "supporters": [
     {
       "rank": 1,
@@ -457,6 +468,7 @@ Booth owner or organizer.
       "transaction_count": 1,
       "items_count": 3,
       "last_visit_at": "2025-05-17T11:00:00.000Z",
+      "tier": "Super Fan",
       "perk_claimed": false,
       "perk_note": null
     }
@@ -465,13 +477,27 @@ Booth owner or organizer.
 ```
 
 #### `PATCH /api/booths/:tenantEventId/supporters/settings`
-Booth owner or organizer. Body and response: `{ "supporter_board_visibility": "private" | "top3" | "top10" }`. Stored on the brand, so it applies to all its events. Default `private`.
+Booth owner or organizer. Stored on the brand, so it applies to all its events. Omitted fields stay unchanged; unknown fields are `422`.
+
+```json
+{
+  "supporter_board_visibility": "top10",
+  "fanmeet_goal": { "target_idr": 3000000, "label": "Special Group Pose Session" },
+  "supporter_tiers": [ { "name": "Fan", "min_spend_idr": 50000 }, { "name": "VIP", "min_spend_idr": 350000 } ]
+}
+```
+
+- `supporter_board_visibility`: `private` (default), `top3`, `top10` or `top20`.
+- `fanmeet_goal`: target above 0, label up to 60 characters; `null` removes it.
+- `supporter_tiers`: 1 to 5 tiers, different names up to 24 characters, strictly ascending positive integers; `null` goes back to the defaults (Fan 50.000, Super Fan 150.000, VIP 350.000, Top Oshi 750.000).
+
+Returns the saved settings: the same three fields plus `uses_default_tiers`. The goal, the tiers and `top20` answer `503` until migration 017 is applied.
 
 #### `PATCH /api/booths/:tenantEventId/supporters/:buyerUserId/perk?scope=event|all_time`
 Booth owner or organizer. Body: `{ "perk_claimed": true, "perk_note": "Signed cheki" }`; at least one field, omitted fields stay unchanged, `null` / `""` clears the note (max 140 characters). Each scope keeps its own perk. Returns `{ user_id, scope, perk_claimed, perk_note, claimed_at }`, or `404` when the visitor is not on that board.
 
 #### `GET /api/booths/:tenantEventId/supporters/public`
-Visitors checked in to the event (`403` otherwise). This event's top 3 / top 10, or an empty list when `private`. Never contains user ids, items or menu data.
+Any signed-in user. This event's top 3 / 10 / 20, or an empty list when `private`. Never contains user ids, items or menu data.
 
 ```json
 {
@@ -481,6 +507,56 @@ Visitors checked in to the event (`403` otherwise). This event's top 3 / top 10,
   ]
 }
 ```
+
+### Booth fanmeet page (Phase 19, migration 017)
+
+#### `GET /api/events/:eventId/booths/:boothId/fanmeet?scope=event|all_time`
+Public: no sign-in, no ticket. Used by the app's `/events/:eventId/booths/:boothId/fanmeet` page.
+
+```json
+{
+  "event_id": "event-uuid",
+  "event_name": "Comic Frontier 20",
+  "event_status": "active",
+  "booth_id": "booth-uuid",
+  "booth_number": "A-01",
+  "brand_name": "Kitsune Ink Studio",
+  "image_url": null,
+  "scope": "event",
+  "visibility": "top10",
+  "board_size": 10,
+  "supporter_count": 42,
+  "goal": { "label": "Special Group Pose Session", "target_idr": 3000000, "raised_idr": 1850000 },
+  "tiers": [ { "name": "Fan", "min_spend_idr": 50000 } ],
+  "supporters": [
+    { "rank": 1, "display_name": "Anonymous Supporter #1", "avatar_url": null, "is_anonymous": true, "total_spend_idr": 320000, "tier": "Super Fan" }
+  ]
+}
+```
+
+- While `private`: `board_size` 0, `supporter_count` and `goal` `null`, `tiers` and `supporters` empty.
+- `raised_idr` is the confirmed spend of all supporters in this scope. An unclaimed walk-up sale counts once it is claimed.
+- Never contains user ids, emails, pass codes, menu items, prices or stock.
+- Sends an `ETag`; `If-None-Match` answers an empty `304` while nothing on the page changed.
+- `404` for an unknown booth, a booth of another event or a draft event; `503` until migration 017 is applied.
+
+#### `GET /api/events/:eventId/booths/:boothId/fanmeet/me?scope=event|all_time`
+The signed-in user's own standing.
+
+```json
+{
+  "scope": "event",
+  "visibility": "top10",
+  "board_size": 10,
+  "rank": 6,
+  "total_spend_idr": 155000,
+  "tier": "Super Fan",
+  "gap_to_next_rank_idr": 45000,
+  "gap_to_board_idr": 0
+}
+```
+
+Ties go to the earliest first purchase, so a gap is the difference, plus Rp 1 for whoever would lose the tie. `rank` and `gap_to_next_rank_idr` are `null` without a purchase, `gap_to_next_rank_idr` also for #1. `gap_to_board_idr` is the extra spend to reach the public Top N. Everything is `null` while the board is private.
 
 ### `GET /api/booths/:tenantEventId/analytics`
 Booth analytics (booth owner or organizer).
@@ -552,6 +628,7 @@ Record a sale at a booth. The transaction and its `transaction_items` are insert
 
 Rules:
 - **`Idempotency-Key` header (Phase 9, optional, recommended):** a UUID per checkout attempt, reused on retries of the same sale. It is checked and stored in the **same DB transaction** as the order. Same key + same body replays the stored status and JSON (header `Idempotent-Replayed: true`, no second order or stamp); same key + different body is `409`; a failed request stores nothing, so it can be retried with the same key. Keys are per user and expire after 24 hours. Invalid keys (not 1–255 visible ASCII chars) are `400`.
+- **`buyer_qr_code`** is an Event Pass (`EV-...`) or a User QR (`RP-...`, Phase 19); `null` is a walk-up sale. At an `open` event the first sale by User QR creates the pass in the same transaction. At a `ticket_required` event a visitor who has not checked in is `403`. An unknown code is `404`.
 - `client_tx_id` is still an idempotency key too: replaying it (e.g. offline-queue sync) returns the original transaction and items unchanged. Reusing it at a different booth is `409`.
 - **Server-side pricing (Phase 9):** lines with a `tenant_item_id` are priced from the booth brand's current menu (`tenant_items.price_idr` / `item_name`); client-sent `unit_price_idr`, `item_name` and `actual_amount_idr` are ignored for them. Ad-hoc lines (`tenant_item_id: null`) keep the typed amount. The order total is always the server-computed sum. Catalog items from another brand (or unknown ids) are `422`; a total of zero is `422`.
 - `items` omitted / `null` / `[]` stores a single `"Custom Amount"` line for `actual_amount_idr`.
@@ -629,6 +706,8 @@ Rules:
 `unlocked_albums` (Phase 17b) lists the photo packs this sale put into the visitor's My Collection. A walk-up sale unlocks nothing until its Claim QR is claimed; the claim response carries the same field. Each receipt line has the `digital_album_id` it sold (`null` for plain merch).
 
 `points_awarded` is what this sale added to the visitor's leaderboard points (`0` for an unclaimed walk-up).
+
+**Claiming a walk-up receipt** (`POST /api/orders/claim`): at an `open` event the claim also creates the pass, and the response has `"joined_event": true`. At a `ticket_required` event it is `428` until the visitor checks in; the token is not used up.
 
 ### `POST /api/pos/reverse`
 Void a transaction (Organizer PIN required for booth owners). Only `transactions.status` changes; the receipt `items` are kept unchanged for the audit trail. Photo packs unlocked by the sale are revoked at once (Phase 17b), unless another completed sale of the same visitor still covers them.
@@ -738,6 +817,8 @@ Create a new draft convention event.
   "venue_location": "ICE BSD City, Hall 5–7"
 }
 ```
+`check_in_mode` is optional: `open` (default) or `ticket_required`, see *Entry mode* in section 3. `PATCH /api/organizer/events/:eventId` changes it at any time.
+
 `meetup_locations` is optional (defaults listed under *Shared Model Fields*). When provided it is validated like the PATCH below.
 
 **Schedule & venue (migration 008), all optional:** `start_date` / `end_date` are ISO dates (`YYYY-MM-DD`); `end_date` is only for multi-day events, needs a `start_date` on or before it, and is stored as `null` when equal to it. `event_time` (max 60 chars) and `venue_location` (max 160 chars) are free text, whitespace-collapsed; blank means "not set". Violations return `422`. Every `Event` response carries the four fields (`null` when unset). Sending them before migration 008 is applied returns `503`.
@@ -935,7 +1016,7 @@ Blocked passes: `403` with a message starting `Ticket not verified: ` (`UNPAID`,
 | Method | Path | Who | Notes |
 | --- | --- | --- | --- |
 | `GET` | `/api/events/{event_id}/ticketing` | public | `{ event_id, enabled, provider_type, provider_label }` |
-| `GET` | `/api/events/{event_id}/participants/lookup?code=EV-XXXXXX` | booth owner at the event, organizer | `{ participant, username, ticket_verification }`; always `200` for a known pass, `ticket_verification.allowed=false` when blocked (null when the event does not verify) |
+| `GET` | `/api/events/{event_id}/participants/lookup?code=EV-XXXXXX` or `RP-...` | booth owner at the event, organizer | `{ participant, username, joins_on_sale, ticket_verification }`; `participant` is `null` with `joins_on_sale: true` for a User QR whose owner has not joined this `open` event yet (`403` at a `ticket_required` one); always `200` for a known pass, `ticket_verification.allowed=false` when blocked (null when the event does not verify) |
 | `GET` | `/api/admin/events/{event_id}/ticketing-config` | organizer | masked: `has_api_key`, `api_key_hint` (`••••xxxx`), `has_signing_secret`, never plaintext |
 | `PUT` | `/api/admin/events/{event_id}/ticketing-config` | organizer | SSRF-checked URL; new `api_key` / `signing_secret` are encrypted (write-only); `clear_api_key` / `clear_signing_secret` remove them. Changing `endpoint_url` needs the secrets again (`422`). `secret_env_key` only works for KYUUCON's host and those in `TICKETING_ENV_KEY_HOSTS` |
 | `POST` | `/api/admin/events/{event_id}/ticketing-config/test` | organizer | `{ ticket_code, config? }` → `valid`, `status`, holder/pass preview, `http_status`, `latency_ms`, `upstream_request_id`, quota headers |
@@ -1002,6 +1083,7 @@ Over a limit the API answers `429` with `Retry-After` (seconds) and a message to
 | Wrong Void PINs | 5 in a minute, 20 in an hour | - |
 | Check-ins / receipt claims | 30 in 10 minutes / 30 in 5 minutes | - |
 | Meetup posts | 10 in 10 minutes | - |
+| Fanmeet page / own standing | 120 standings in a minute | 3000 pages in a minute |
 
 Request bodies over 2 MB answer `413`; photos go to the upload links above.
 

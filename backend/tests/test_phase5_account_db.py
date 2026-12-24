@@ -209,12 +209,10 @@ class Phase5AccountDbTests(unittest.TestCase):
 
     # -------------------------------------------------------------- migration
     def test_migration_003_is_idempotent_and_upgrades_a_pre_phase5_db(self) -> None:
-        # Simulate a Phase 2 database, check the API still serves the leaderboard,
-        # then apply the migration twice.
+        # Simulate a Phase 2 database, check that accounts still load, then apply
+        # the migration twice. (The leaderboard needs migration 017 and so this one.)
         self.run_sql("ALTER TABLE public.users DROP COLUMN anonymous_leaderboard")
         try:
-            names = self.leaderboard_names()
-            self.assertNotIn("Anonymous", names.values())
             self.assertIs(self.load_user(BUYER_ID).get("anonymous_leaderboard"), None)
         finally:
             migration = MIGRATION_003.read_text(encoding="utf-8")

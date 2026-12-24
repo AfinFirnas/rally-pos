@@ -26,11 +26,12 @@ def claim_order(
     """Bind an unclaimed walk-up sale to the caller's pass for that event.
 
     404 unknown token · 409 claimed by someone else · 410 expired or voided ·
-    428 caller has no pass for the event yet (the token is NOT consumed: check
-    in, then retry while it is still valid). Re-opening a receipt you already
-    claimed returns it again with newly_claimed = false.
+    428 ticket-only event and the caller has no pass yet (the token is NOT
+    consumed: check in, then retry while it is still valid). At an open event
+    the claim creates the pass (joined_event = true). Re-opening a receipt you
+    already claimed returns it again with newly_claimed = false.
 
-    Phase 12: on an event that verifies tickets, the caller's external ticket
+    Phase 12: on a ticket-only event that verifies tickets, the caller's external ticket
     is looked up first: 403 if it is rejected, 503 if the provider is down
     (strict policy). Neither consumes the token.
     """

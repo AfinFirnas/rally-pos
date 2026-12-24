@@ -6,9 +6,9 @@
  */
 import { BUYER, grantRole, MERCHANT, STAFF, TICKET_CLAIMABLE_ROLES, toUserRecord } from '../identity/roles';
 import { findUserBrands } from '../../lib/booths';
-import { generateCryptographicQrCode } from '../sales/ledgerEngine';
 import { ApiHttpError } from '../../services/api/http';
 import { createUuid, hydrateUser } from '../../services/api/localStore';
+import { checkInStampFor, findPass, joinedEventsCount, newPass, withStamp } from './demoAttendance';
 import { assertTicketAllowed, demoEnabledTicketingConfig, demoTicketLookup, withHolderSnapshot } from './demoTicketing';
 import {
   boothNumberTakenMessage,
@@ -27,7 +27,6 @@ import type {
   DemoSeedDataset,
   Event,
   EventParticipant,
-  Stamp,
   Tenant,
   TenantEvent,
   TicketUid,
@@ -40,55 +39,6 @@ type DemoMutation<T> = { next: DemoSeedDataset; result: T };
 // ---------------------------------------------------------------------------
 // Building blocks
 // ---------------------------------------------------------------------------
-function findPass(ds: DemoSeedDataset, eventId: string, userId: string): EventParticipant | null {
-  return ds.event_participants.find((p) => p.event_id === eventId && p.user_id === userId) ?? null;
-}
-
-function newPass(ds: DemoSeedDataset, eventId: string, userId: string, nowIso: string): EventParticipant {
-  const existingCodes = new Set(ds.event_participants.filter((p) => p.event_id === eventId).map((p) => p.qr_code));
-  return {
-    id: createUuid(),
-    event_id: eventId,
-    user_id: userId,
-    qr_code: generateCryptographicQrCode(existingCodes),
-    actual_spent_idr: 0,
-    leaderboard_idr: 0,
-    streak_expires_at: null,
-    created_at: nowIso,
-    updated_at: nowIso,
-  };
-}
-
-/** The pass's Stamp #1, created when missing. */
-function checkInStampFor(ds: DemoSeedDataset, participant: EventParticipant, nowIso: string): Stamp {
-  return (
-    ds.stamps.find(
-      (s) => s.event_id === participant.event_id && s.participant_id === participant.id && s.stamp_type === 'checkin'
-    ) ?? {
-      id: createUuid(),
-      event_id: participant.event_id,
-      participant_id: participant.id,
-      tenant_event_id: null,
-      stamp_type: 'checkin',
-      unlocked_at: nowIso,
-    }
-  );
-}
-
-function withStamp(stamps: Stamp[], stamp: Stamp): Stamp[] {
-  return stamps.some((s) => s.id === stamp.id) ? stamps : [...stamps, stamp];
-}
-
-/** Distinct events the user joined (as a visitor or with a booth), plus this one. */
-function joinedEventsCount(ds: DemoSeedDataset, userId: string, eventId: string): number {
-  const brandIds = new Set(findUserBrands(ds, userId).map((b) => b.id));
-  return new Set([
-    ...ds.event_participants.filter((p) => p.user_id === userId).map((p) => p.event_id),
-    ...ds.tenant_events.filter((te) => brandIds.has(te.tenant_id)).map((te) => te.event_id),
-    eventId,
-  ]).size;
-}
-
 function nextBoothNumber(taken: Set<string>): string {
   let idx = taken.size + 1;
   while (taken.has(`E-${String(idx).padStart(2, '0')}`)) idx += 1;

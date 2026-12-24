@@ -6,7 +6,6 @@ import {
   demoBoothSupporters,
   demoPublicSupporters,
   demoSetSupporterPerk,
-  demoSetSupporterVisibility,
 } from './demoSupporters';
 import type {
   BoothSupportersResponse,
@@ -15,7 +14,6 @@ import type {
   SupporterScope,
   UpdateSupporterPerkRequest,
 } from './supporterContracts';
-import type { SupporterBoardVisibility } from '../../types/types';
 
 const supportersPath = (boothId: string) => `/api/booths/${encodeURIComponent(boothId)}/supporters`;
 
@@ -31,26 +29,10 @@ export const supportersApi = {
     );
   },
 
-  /** Checked-in visitor: only the top N the seller chose to show. */
+  /** Any signed-in visitor: only the top N the seller chose to show. */
   async getPublicSupporters(boothId: string, userId?: string): Promise<PublicSupportersResponse> {
     return requestWithFallback(`${supportersPath(boothId)}/public`, { method: 'GET' }, () =>
       demoPublicSupporters(loadLocalDataset(), boothId, resolveCurrentLocalUserId(userId))
-    );
-  },
-
-  async updateSupporterVisibility(
-    boothId: string,
-    visibility: SupporterBoardVisibility,
-    userId?: string
-  ): Promise<{ supporter_board_visibility: SupporterBoardVisibility }> {
-    return requestWithFallback(
-      `${supportersPath(boothId)}/settings`,
-      { method: 'PATCH', body: JSON.stringify({ supporter_board_visibility: visibility }) },
-      () =>
-        mutateLocalDataset((prev) => ({
-          next: demoSetSupporterVisibility(prev, boothId, visibility, resolveCurrentLocalUserId(userId)),
-          result: { supporter_board_visibility: visibility },
-        }))
     );
   },
 

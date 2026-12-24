@@ -13,6 +13,7 @@ import { EventHubPage } from './features/events/pages/EventHubPage';
 import { EventsDirectoryPage } from './features/events/pages/EventsDirectoryPage';
 import { MyCollectionPage } from './features/digital/pages/MyCollectionPage';
 import { PhotoPackPage } from './features/digital/pages/PhotoPackPage';
+import { BoothFanmeetPage } from './features/fanmeet/pages/BoothFanmeetPage';
 import { AuthPage } from './features/identity/pages/AuthPage';
 import { KyuuconCompletePage } from './features/identity/pages/KyuuconCompletePage';
 import { LANDING_PATH } from './features/landing/landingRoutes';
@@ -97,6 +98,8 @@ export const App: React.FC = () => (
             }
           />
           <Route path="/pass/:code" element={<QrPassShortcutPage />} />
+          {/* Public: opened from a booth's table QR, signed in or not. */}
+          <Route path="/events/:eventId/booths/:boothId/fanmeet" element={<BoothFanmeetPage />} />
           <Route path="*" element={<RootRedirect />} />
         </Routes>
       </AppShell>

@@ -14,6 +14,7 @@ from psycopg import Connection, Cursor
 from ...database import get_db
 from ...identity.dependencies import get_optional_current_user
 from ...identity.roles import attach_roles, is_organizer
+from ...repositories.standings_repository import event_points, standings_present
 from ...schemas import (
     EventChatMessageOut,
     EventDetailResponse,
@@ -31,7 +32,7 @@ from ...schemas import (
 from ...sales.booths_repo import attach_total_buyers, attach_total_buyers_one, fetch_brand, fetch_user_booth
 from ...sales.line_items import attach_transaction_items
 from ...sales.sales_repo import participant_points, with_points
-from ...sales.scoring import score_participants, scoring_rules
+from ..attendance import verified_attendee_ids, with_attendee_badge
 from ..repo import SELECTED_EVENT_NOT_FOUND, event_not_found, require_event
 from ..ticketing_config import attach_ticketing_badge, ticketing_badges
 from ..visibility import (
@@ -93,25 +94,35 @@ def _fetch_menu_items(cur: Cursor[Row], brand_ids: list[str] | None) -> list[Row
 
 
 def _attach_standing(
-    participant_rows: list[Row], event_rows: list[Row], tx_rows: list[Row], stamp_rows: list[Row]
+    cur: Cursor[Row], participant_rows: list[Row], event_rows: list[Row], stamp_rows: list[Row]
 ) -> list[Row]:
-    """Each pass with what the leaderboard ranks it by: its points, scored by
-    its own event's rules, and its number of stamps."""
-    tx_by_event: dict[str, list[Row]] = defaultdict(list)
-    for tx in tx_rows:
-        tx_by_event[str(tx["event_id"])].append(tx)
-    points: dict[str, int] = {}
-    for event in event_rows:
-        points.update(score_participants(tx_by_event[str(event["id"])], scoring_rules(event)))
+    """Each pass with what the leaderboard ranks it by: points and stamps.
+    Before migration 017 there are no points to show (None)."""
+    points = event_points(cur, (e["id"] for e in event_rows)) if standings_present(cur) else None
     stamps = Counter(str(s["participant_id"]) for s in stamp_rows)
     return [
-        {**p, "leaderboard_points": points.get(str(p["id"]), 0), "stamps_count": stamps[str(p["id"])]}
+        {
+            **p,
+            "leaderboard_points": None if points is None else points.get((str(p["event_id"]), str(p["user_id"])), 0),
+            "stamps_count": stamps[str(p["id"])],
+        }
+        for p in participant_rows
+    ]
+
+
+def _attach_attendee_badges(cur: Cursor[Row], participant_rows: list[Row], viewer: Row) -> list[Row]:
+    """Who has a ticket: known to the visitor themselves and to organizers."""
+    mine = [p for p in participant_rows if is_organizer(viewer) or str(p["user_id"]) == str(viewer["id"])]
+    verified = verified_attendee_ids(cur, mine)
+    known = {str(p["id"]) for p in mine}
+    return [
+        {**p, "is_verified_attendee": str(p["id"]) in verified} if str(p["id"]) in known else p
         for p in participant_rows
     ]
 
 
 def _with_visitor_counts(cur: Cursor[Row], event_rows: list[Row]) -> list[Row]:
-    """How many visitors checked in: public, unlike who they are."""
+    """How many visitors joined: public, unlike who they are."""
     cur.execute(
         """
         SELECT event_id, COUNT(*)::INT AS visitors
@@ -204,8 +215,8 @@ def list_events_bootstrap(
 
         stamp_rows = scoped("public.stamps", "unlocked_at ASC")
         tx_rows = scoped("public.transactions", "created_at DESC")
-        # From every sale and stamp, before the viewer filters below: standings are public.
-        participant_rows = _attach_standing(participant_rows, event_rows, tx_rows, stamp_rows)
+        # From every stamp, before the viewer filters below: standings are public.
+        participant_rows = _attach_standing(cur, participant_rows, event_rows, stamp_rows)
         ticket_rows = visible_tickets(scoped("public.ticket_uids", "created_at DESC"), viewer)
         meetup_rows = scoped("public.event_chat_messages", "is_pinned DESC, created_at DESC")
 
@@ -232,6 +243,8 @@ def list_events_bootstrap(
                 if str(m["event_id"]) in joined
                 or (m["message_type"] == "admin_announcement" and str(m["event_id"]) in shown_events)
             ]
+
+        participant_rows = _attach_attendee_badges(cur, participant_rows, viewer)
 
         item_rows = menu_items_for_viewer(
             _fetch_menu_items(cur, None if scope_id is None else [str(t["id"]) for t in tenant_rows]),
@@ -322,7 +335,7 @@ def get_event_detail(
             my_participant = cur.fetchone()
             if my_participant:
                 points = participant_points(cur, event=event, participant_id=my_participant["id"])
-                my_participant = with_points(my_participant, points)
+                my_participant = with_attendee_badge(cur, with_points(my_participant, points))
             my_tenant_event = fetch_user_booth(cur, event_id=scope_id, user_id=str(viewer["id"]))
             if my_tenant_event:
                 my_tenant_event = attach_total_buyers_one(cur, my_tenant_event)

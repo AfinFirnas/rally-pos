@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .common import (
     PERK_NOTE_MAX_LENGTH,
@@ -12,6 +12,7 @@ from .common import (
     SupporterScope,
     clean_optional_text,
 )
+from .fanmeet import FanmeetGoalSetting, FanmeetSettingsOut, SupporterTierSetting, check_tier_settings
 
 
 class SupporterOut(BaseModel):
@@ -27,6 +28,7 @@ class SupporterOut(BaseModel):
     transaction_count: int
     items_count: int
     last_visit_at: IsoDatetime
+    tier: str | None = None
     perk_claimed: bool = False
     perk_note: str | None = None
 
@@ -36,6 +38,7 @@ class SupportersResponse(BaseModel):
     event_id: str
     scope: SupporterScope
     visibility: SupporterBoardVisibility
+    settings: FanmeetSettingsOut
     supporters: list[SupporterOut]
 
 
@@ -55,11 +58,33 @@ class PublicSupportersResponse(BaseModel):
 
 
 class UpdateSupporterSettingsRequest(BaseModel):
-    supporter_board_visibility: SupporterBoardVisibility
+    """Partial update. `fanmeet_goal: null` removes the goal, `supporter_tiers:
+    null` goes back to the default tiers."""
 
+    model_config = ConfigDict(extra="forbid")
 
-class SupporterSettingsOut(BaseModel):
-    supporter_board_visibility: SupporterBoardVisibility
+    supporter_board_visibility: SupporterBoardVisibility | None = None
+    fanmeet_goal: FanmeetGoalSetting | None = None
+    supporter_tiers: list[SupporterTierSetting] | None = Field(default=None, max_length=20)
+
+    @field_validator("supporter_tiers")
+    @classmethod
+    def _check_tiers(cls, v: list[SupporterTierSetting] | None) -> list[SupporterTierSetting] | None:
+        return check_tier_settings(v)
+
+    @model_validator(mode="after")
+    def _something_to_change(self) -> "UpdateSupporterSettingsRequest":
+        if self.supporter_board_visibility is None and not (self.goal_sent or self.tiers_sent):
+            raise ValueError("Send supporter_board_visibility, fanmeet_goal or supporter_tiers.")
+        return self
+
+    @property
+    def goal_sent(self) -> bool:
+        return "fanmeet_goal" in self.model_fields_set
+
+    @property
+    def tiers_sent(self) -> bool:
+        return "supporter_tiers" in self.model_fields_set
 
 
 class UpdateSupporterPerkRequest(BaseModel):

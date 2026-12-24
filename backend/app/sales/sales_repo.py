@@ -87,7 +87,8 @@ def participant_transactions(
 
 
 def participant_points(cur: Cursor[Row], *, event: Row, participant_id: Any) -> dict[str, int]:
-    """A visitor's leaderboard points per transaction id, after the caller's own writes."""
+    """A visitor's leaderboard points per transaction id, for reads. A flow that
+    changes sales gets them from standings_service.sync_transaction_standings."""
     rows = participant_transactions(cur, event_id=event["id"], participant_id=participant_id)
     return score_transactions(rows, scoring_rules(event))
 

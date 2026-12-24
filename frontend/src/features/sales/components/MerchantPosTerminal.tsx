@@ -33,7 +33,6 @@ import { useApp } from '../../../context/AppContext';
 import {
   calculateDualIdrCheckout,
   countTotalBuyers,
-  extractEventQrCode,
   formatIdr,
   validateAntiFraudAndCooldown,
 } from '../ledgerEngine';
@@ -72,7 +71,10 @@ import { apiClient, isOutOfStockError } from '../../../services/apiClient';
 import { claimsApi } from '../claimsApi';
 import { posApi } from '../posApi';
 import { eventsApi } from '../../events/eventsApi';
+import { extractVisitorCode, isOpenEvent, isUserQr } from '../../events/attendance';
 import { ticketingApi } from '../../events/ticketingApi';
+import { useJoinSync } from '../../events/useJoinSync';
+import { provisionalPass } from '../provisionalPass';
 import {
   isSoldOut,
   mergeStockItems,
@@ -181,6 +183,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   onDatasetChange,
 }) => {
   const { currentUser, isDemoMode } = useApp();
+  const syncAfterSale = useJoinSync();
 
   // Keranjang (cart) is the only source of the charge amount. The keypad edits
   // a separate draft that joins the cart solely via "+ Add Custom".
@@ -331,6 +334,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   };
 
   // Names of scanned visitors this device had not loaded yet.
+  // A User QR at an open event whose owner has no pass yet: this sale creates it.
+  const [joiningVisitor, setJoiningVisitor] = useState<EventParticipant | null>(null);
   const [scannedNames, setScannedNames] = useState<ReadonlyMap<string, string>>(new Map());
   const userNameMap = useMemo(
     () => new Map([...scannedNames, ...dataset.users.map((u) => [u.id, u.username] as const)]),
@@ -385,9 +390,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   );
 
   const selectedParticipant = useMemo(
-    () => eventParticipants.find((p) => p.id === selectedParticipantId) ?? null,
-    [eventParticipants, selectedParticipantId]
+    () =>
+      eventParticipants.find((p) => p.id === selectedParticipantId) ??
+      (joiningVisitor?.id === selectedParticipantId ? joiningVisitor : null),
+    [eventParticipants, selectedParticipantId, joiningVisitor]
   );
+  const joinsWithSale = Boolean(selectedParticipant && selectedParticipant === joiningVisitor);
 
   const selectedParticipantUsername = selectedParticipant
     ? userNameMap.get(selectedParticipant.user_id) ?? 'Visitor'
@@ -544,7 +552,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const selectBuyerByCodeOrId = useCallback(
     async (rawQrOrId: string) => {
       setLookupError(null);
-      const extracted = extractEventQrCode(rawQrOrId);
+      const extracted = extractVisitorCode(rawQrOrId);
       const isOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
       const hasServer = apiClient.isRemoteConfigured() && !apiClient.isFallbackActive();
 
@@ -573,16 +581,24 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         });
       };
 
-      if (ticketingEnabled || (hasServer && isOnline)) {
-        // Server-side lookup: resolves the pass AND verifies the ticket live.
+      if (ticketingEnabled || (hasServer && isOnline) || (!hasServer && extracted && isUserQr(extracted))) {
+        // Server-side lookup: resolves the visitor AND verifies the ticket live.
         setVerifyingPass(true);
         try {
-          const res = await ticketingApi.lookupParticipantForPos(event.id, extracted ?? rawQrOrId);
-          onDatasetChange((prev) => ({
-            ...prev,
-            event_participants: upsertById(prev.event_participants, res.participant),
-          }));
-          setScannedNames((prev) => new Map(prev).set(res.participant.user_id, res.username));
+          const code = extracted ?? rawQrOrId;
+          const res = await ticketingApi.lookupParticipantForPos(event.id, code);
+          const participant =
+            res.participant ??
+            provisionalPass(event.id, code, dataset.users.find((u) => u.user_qr_code === code)?.id);
+          if (res.participant) {
+            onDatasetChange((prev) => ({
+              ...prev,
+              event_participants: upsertById(prev.event_participants, participant),
+            }));
+          } else {
+            setJoiningVisitor(participant);
+          }
+          setScannedNames((prev) => new Map(prev).set(participant.user_id, res.username));
           const verification = res.ticket_verification;
           if (verification && !verification.allowed) {
             await soundFeedback.playErrorTone();
@@ -595,9 +611,9 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             return;
           }
           setPassVerification(
-            verification ? { participantId: res.participant.id, verification } : null
+            verification ? { participantId: participant.id, verification } : null
           );
-          await finishSelection(res.participant, res.username);
+          await finishSelection(participant, res.username);
         } catch (err) {
           await soundFeedback.playErrorTone();
           triggerBorderFlash('crimson');
@@ -617,18 +633,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       if (!matchByCode && extracted && hasServer) {
         // Offline: this device does not hold visitors' pass codes. Keep the
         // scanned one; the server checks it when the queued sale syncs.
-        const stamp = new Date().toISOString();
-        const scanned: EventParticipant = {
-          id: createUuid(),
-          event_id: event.id,
-          user_id: createUuid(),
-          qr_code: extracted,
-          actual_spent_idr: 0,
-          leaderboard_idr: 0,
-          streak_expires_at: null,
-          created_at: stamp,
-          updated_at: stamp,
-        };
+        const scanned = provisionalPass(event.id, extracted);
         onDatasetChange((prev) => ({
           ...prev,
           event_participants: upsertById(prev.event_participants, scanned),
@@ -656,6 +661,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       event.name,
       event.id,
       dataset.transactions,
+      dataset.users,
       booth.id,
       cartTotal,
       triggerBorderFlash,
@@ -696,7 +702,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       scannerRef.current = scanner;
 
       const onDecoded = (decodedText: string) => {
-        const extracted = extractEventQrCode(decodedText);
+        const extracted = extractVisitorCode(decodedText);
         if (extracted) {
           void selectBuyerByCodeOrId(extracted);
           void stopCameraScanner();
@@ -1075,15 +1081,19 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         { idempotencyKey: attempt.idempotencyKey }
       );
 
-      onDatasetChange((prev) => ({
+      const mergeSale = (prev: ClientDataset): ClientDataset => ({
         ...prev,
         transactions: [
           checkoutRes.transaction,
           ...prev.transactions.filter((tx) => tx.id !== checkoutRes.transaction.id),
         ],
-        event_participants: prev.event_participants.map((p) =>
-          checkoutRes.participant && p.id === checkoutRes.participant.id ? checkoutRes.participant : p
-        ),
+        event_participants: checkoutRes.participant
+          ? upsertById(
+              // The real pass replaces a provisional one.
+              prev.event_participants.filter((p) => p.id !== selectedParticipant.id),
+              checkoutRes.participant
+            )
+          : prev.event_participants,
         tenant_events: upsertById(prev.tenant_events, checkoutRes.tenant_event),
         tenant_items: mergeStockItems(prev.tenant_items, checkoutRes.stock_items),
         stamps: checkoutRes.unlocked_stamp
@@ -1106,7 +1116,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           }
           return u;
         }),
-      }));
+      });
+      syncAfterSale(event.id, joinsWithSale, () => onDatasetChange(mergeSale));
 
       if (checkoutRes.hidden_bounty_triggered) {
         await soundFeedback.playBountyFanfare();
@@ -1126,7 +1137,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           checkoutRes.transaction.multiplier_applied > 1
             ? ` @ ${checkoutRes.transaction.multiplier_applied}x`
             : ''
-        })${checkoutRes.unlocked_stamp ? ' • Booth Stamp Unlocked!' : ''}${
+        })${joinsWithSale ? ' • Joined the event' : ''}${checkoutRes.unlocked_stamp ? ' • Booth Stamp Unlocked!' : ''}${
           checkoutRes.unlocked_albums?.length ? ' • Photo Pack Unlocked!' : ''
         }${tenderNote}`,
       });
@@ -1150,6 +1161,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       setCart([]);
       setKeypadDraftIdr(0);
       setSelectedParticipantId(null);
+      setJoiningVisitor(null);
       // Next sale starts clean: default tender, no cash amount picked.
       setTenderMethod(readPreference('defaultPaymentMethod'));
       setCashSelection({ kind: 'exact' });
@@ -1196,7 +1208,10 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       onDatasetChange((prev) => ({
         ...prev,
         transactions: [newTx, ...prev.transactions],
-        event_participants: prev.event_participants.map((p) =>
+        event_participants: (joinsWithSale
+          ? [...prev.event_participants, selectedParticipant!]
+          : prev.event_participants
+        ).map((p) =>
           p.id === selectedParticipant!.id
             ? {
                 ...p,
@@ -1797,13 +1812,15 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                       const typed = manualQuery.trim();
                       if (searchCandidates.length === 1) {
                         void selectBuyerByCodeOrId(searchCandidates[0].id);
-                      } else if (typed && extractEventQrCode(typed)) {
-                        // A full pass code (also one not synced to this device yet).
+                      } else if (typed && extractVisitorCode(typed)) {
+                        // A full code (also of a visitor not synced to this device yet).
                         void selectBuyerByCodeOrId(typed);
                       }
                     }}
                     aria-label="Find visitor (optional)"
-                    placeholder="Visitor (optional): username or EV-XXXXXX..."
+                    placeholder={`Visitor (optional): username or ${
+                      isOpenEvent(event) ? 'RP- / EV- code' : 'EV-XXXXXX...'
+                    }`}
                     className="tm-input min-h-[40px] w-full bg-recess py-2 pl-9 pr-3 text-xs sm:min-h-0"
                   />
                   {/* Results overlay the cart instead of pushing it down */}
@@ -1880,6 +1897,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               <p className="mt-1 flex items-center gap-1 text-[11px] text-ink-muted">
                 <QrCode className="h-3 w-3" aria-hidden="true" />
                 Walk-up sale · Claim QR shown after payment
+              </p>
+            )}
+            {joinsWithSale && (
+              <p role="status" className="mt-1 flex items-center gap-1 text-[11px] text-ink-muted">
+                <UserCheck className="h-3 w-3 shrink-0" aria-hidden="true" />
+                New at this event: the sale joins them automatically, no ticket code needed.
               </p>
             )}
             {verifyingPass && (

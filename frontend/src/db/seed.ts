@@ -3,7 +3,6 @@ import type {
   DemoSeedDataset,
   Event,
   EventChatMessage,
-  SupporterBoardVisibility,
   Tenant,
   TenantItem,
   TicketUid,
@@ -15,6 +14,7 @@ import {
   makeSeedTx,
   makeStampSvgDataUri,
   type ParticipantBlueprint,
+  type SeedFanmeet,
   type SeedProfile,
   type SeedTxBlueprint,
   type TenantBlueprint,
@@ -129,6 +129,7 @@ const SEED_EVENTS: Event[] = [
     description:
       'Jakarta flagship creator exhibition & cosplay rally (Archived historical standings).',
     status: 'archived',
+    check_in_mode: 'open',
     min_stamp_spend_idr: 25000,
     stamp_bonus_points: 100,
     spend_point_step: 2000,
@@ -155,6 +156,8 @@ const SEED_EVENTS: Event[] = [
     description:
       'Live doujin, illustration, cosplay & indie merch rally powered by Dual-IDR POS tracking.',
     status: 'active',
+    // Wristbands only: visitors join by buying, no ticket code needed.
+    check_in_mode: 'open',
     min_stamp_spend_idr: 20000,
     stamp_bonus_points: 100,
     spend_point_step: 2000,
@@ -515,8 +518,31 @@ const SEED_CHAT_MESSAGES: EventChatMessage[] = [
   },
 ];
 
-/** KitsuneInk shows its Top 3 and has already thanked a few fans. */
-const SUPPORTER_BOARD_BY_BRAND = new Map<string, SupporterBoardVisibility>([[BRAND_IDS.KITSUNE, 'top3']]);
+/** Fanmeet pages: KitsuneInk has a goal, Pixel Neko also its own tier names. */
+const FANMEET_BY_BRAND = new Map<string, SeedFanmeet>([
+  [
+    BRAND_IDS.KITSUNE,
+    {
+      supporter_board_visibility: 'top10',
+      fanmeet_goal_target_idr: 3_000_000,
+      fanmeet_goal_label: 'Special Group Pose Session',
+    },
+  ],
+  [
+    BRAND_IDS.PIXEL_NEKO,
+    {
+      supporter_board_visibility: 'top20',
+      fanmeet_goal_target_idr: 2_000_000,
+      fanmeet_goal_label: 'Cat-Ear Photo Session',
+      supporter_tiers: [
+        { name: 'Neko Friend', min_spend_idr: 50_000 },
+        { name: 'Neko Squad', min_spend_idr: 150_000 },
+        { name: 'Neko Royalty', min_spend_idr: 300_000 },
+      ],
+    },
+  ],
+  [BRAND_IDS.STARLIGHT, { supporter_board_visibility: 'top3' }],
+]);
 
 const SEED_SUPPORTER_PERKS: BoothSupporterPerk[] = [
   {
@@ -545,7 +571,7 @@ const BASE_SEED_DATA = buildDemoSeedDataset({
   tenantBlueprints: TENANT_BLUEPRINTS,
   brandIdByOwner: BRAND_ID_BY_OWNER,
   qrisByBrand: QRIS_PAYLOAD_BY_BRAND,
-  supporterBoardByBrand: SUPPORTER_BOARD_BY_BRAND,
+  fanmeetByBrand: FANMEET_BY_BRAND,
   supporterPerks: SEED_SUPPORTER_PERKS,
   organizerBrand: ORGANIZER_BRAND,
   itemBlueprints: SEED_ITEM_BLUEPRINTS,

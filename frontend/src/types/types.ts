@@ -71,6 +71,11 @@ export interface UserRecord {
    */
   avatar_url?: string | null;
   /**
+   * Migration 017: the permanent User QR (RP- and 12 hex digits) any booth can
+   * scan. The API sends it to its owner only; '' or missing for everyone else.
+   */
+  user_qr_code?: string;
+  /**
    * Phase 15 (Demo Mode dataset only): the linked KYUUCON account id. The API
    * never returns it; it sends `kyuucon_linked` instead.
    */
@@ -98,11 +103,19 @@ export interface User extends UserRecord {
   kyuucon_linked?: boolean;
 }
 
+/**
+ * open: any signed-in visitor joins with their first purchase or claimed
+ * receipt. ticket_required: visitors check in with a ticket first.
+ */
+export type CheckInMode = 'open' | 'ticket_required';
+
 export interface Event {
   id: string;
   name: string;
   description: string;
   status: EventStatus;
+  /** Migration 017. Missing (older APIs) = ticket_required. */
+  check_in_mode?: CheckInMode;
   min_stamp_spend_idr: number;
   /** Migration 014, leaderboard points (features/sales/scoring.ts). Missing = defaults. */
   stamp_bonus_points?: number;
@@ -165,6 +178,11 @@ export interface EventParticipant {
   created_at: string;
   updated_at: string;
   /**
+   * Checked in with a ticket (event code, KYUUCON or another provider), not
+   * only by buying at an open event. null / missing = not yours to know.
+   */
+  is_verified_attendee?: boolean | null;
+  /**
    * Phase 12 (migration 009): the external ticket this pass was checked in
    * with, masked (`***-0001`), plus a display snapshot of the last verified
    * holder. Only the pass owner and organizers receive them.
@@ -192,11 +210,22 @@ export interface Tenant {
   social_handle?: string | null;
   /** Migration 014: who sees this brand's Top Supporters. Missing = private. */
   supporter_board_visibility?: SupporterBoardVisibility;
+  /** Migration 017, fanmeet page. Demo Mode keeps them here; the API sends them with the board. */
+  fanmeet_goal_target_idr?: number | null;
+  fanmeet_goal_label?: string | null;
+  /** The brand's own tiers; null / missing = the defaults (features/fanmeet/fanmeetRules.ts). */
+  supporter_tiers?: SupporterTier[] | null;
   created_at: string;
   updated_at: string;
 }
 
-export type SupporterBoardVisibility = 'private' | 'top3' | 'top10';
+export type SupporterBoardVisibility = 'private' | 'top3' | 'top10' | 'top20';
+
+/** A supporter badge and the total spend it starts at. */
+export interface SupporterTier {
+  name: string;
+  min_spend_idr: number;
+}
 
 /** Demo Mode row of public.booth_supporter_perks. event_id null = the All-Time board. */
 export interface BoothSupporterPerk {
@@ -449,6 +478,9 @@ export interface LeaderboardEntry {
   leaderboard_idr: number;
   streak_expires_at: string | null;
   stamps_count: number;
+  /** Tie-break, when the sales are at hand (Demo Mode): the visitor's first purchase. */
+  first_purchase_ms?: number | null;
+  /** 0 = not ranked yet. */
   rank_position: number;
   /** Phase 6: profile photo; always null for anonymous users. */
   avatar_url?: string | null;

@@ -5,6 +5,7 @@
 // that event only (e.g. event staff). A global role covers every event.
 // ============================================================================
 
+import { demoUserQrCode } from '../events/attendance';
 import type {
   EventRole,
   User,
@@ -125,6 +126,7 @@ export function toApiUser(
   const externalOnly = typeof row.password_hash === 'string' && /^(OAUTH_|GOOGLE_)/.test(row.password_hash);
   return {
     ...row,
+    user_qr_code: row.user_qr_code || demoUserQrCode(row.id),
     ...(externalOnly ? { has_password: false } : {}),
     ...(row.kyuucon_sub ? { kyuucon_linked: true } : {}),
     roles: sortRoles(mine.filter((a) => a.event_id === null).map((a) => a.user_type_code)),

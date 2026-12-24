@@ -34,6 +34,7 @@ PRIVATE_TICKET_HOLDER_FIELDS = (
     "holder_pairwise_id",
     "ticket_tier",
     "last_verified_at",
+    "is_verified_attendee",
 )
 
 
@@ -125,9 +126,11 @@ def participant_for_booth(cur: Cursor[Row], row: Row | None, viewer: Viewer, *, 
 def sanitize_user_for_viewer(row: Row, viewer: Viewer) -> Row:
     """Other people's rows are a handle and a photo. Users who opted out of the
     leaderboard lose those too (their participant rows still rank, so a real
-    name here would undo the opt-out)."""
-    if _is_self(row["id"], viewer) or is_organizer(viewer):
+    name here would undo the opt-out). The User QR is for its owner only."""
+    if _is_self(row["id"], viewer):
         return dict(row)
+    if is_organizer(viewer):
+        return {**row, "user_qr_code": ""}
     anonymous = is_anonymous_on_leaderboard(row)
     return {
         "id": row["id"],

@@ -1,4 +1,4 @@
-/** Client-side CSV export. */
+/** Client-side CSV export and file downloads. */
 
 export type CsvValue = string | number | boolean | null | undefined;
 
@@ -17,7 +17,12 @@ export function toCsv(headers: readonly string[], rows: readonly (readonly CsvVa
 }
 
 export function downloadCsv(filename: string, csv: string): void {
-  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+  downloadText(filename, csv, 'text/csv;charset=utf-8;');
+}
+
+/** Save text the app generated (CSV, SVG) as a file. */
+export function downloadText(filename: string, text: string, type: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type }));
   const link = document.createElement('a');
   link.href = url;
   link.download = filename;

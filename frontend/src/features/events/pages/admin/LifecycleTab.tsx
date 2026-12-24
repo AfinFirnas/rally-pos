@@ -1,7 +1,9 @@
 import React, { useMemo } from 'react';
-import { Archive, ArrowRight, ChevronDown, Eye, EyeOff, Info, KeyRound, MapPin, Play, Plus, ShieldCheck, Ticket, Trophy, X } from 'lucide-react';
+import { Archive, ArrowRight, ChevronDown, DoorOpen, Eye, EyeOff, Info, KeyRound, MapPin, Play, Plus, ShieldCheck, Ticket, Trophy, X } from 'lucide-react';
 import { useApp } from '../../../../context/AppContext';
 import { EventScheduleMeta } from '../../../../components/EventScheduleMeta';
+import { isOpenEvent } from '../../attendance';
+import { CHECK_IN_MODE_LABELS, CheckInModeField } from '../../components/CheckInModeField';
 import { CreateEventTicketingSection } from '../../components/CreateEventTicketingSection';
 import { ScoringFields } from '../../components/ScoringFields';
 import { TICKETING_BADGE_LABELS } from '../../../../lib/createEventTicketing';
@@ -24,6 +26,8 @@ export const LifecycleTab: React.FC<{
     newEventStartDate, setNewEventStartDate, newEventEndDate, setNewEventEndDate,
     newEventTime, setNewEventTime, newEventVenue, setNewEventVenue,
     newEventTicketing, setNewEventTicketing,
+    newEventCheckInMode, setNewEventCheckInMode, editingCheckInEventId, savingCheckInMode,
+    toggleCheckInEditor, handleSetCheckInMode,
     newMeetupLocations, setNewMeetupLocations, newMeetupLocationInput, setNewMeetupLocationInput,
     meetupLocationsDraft, setMeetupLocationsDraft, meetupLocationInput, setMeetupLocationInput,
     savingMeetupLocations, creatingEvent, editingMeetupEventId, setEditingMeetupEventId,
@@ -244,6 +248,12 @@ export const LifecycleTab: React.FC<{
             />
           </div>
         </div>
+        <CheckInModeField
+          name="new-event-check-in-mode"
+          value={newEventCheckInMode}
+          onChange={setNewEventCheckInMode}
+          disabled={creatingEvent}
+        />
         <CreateEventTicketingSection
           draft={newEventTicketing}
           onChange={setNewEventTicketing}
@@ -274,7 +284,10 @@ export const LifecycleTab: React.FC<{
             ticketCount,
             boothCodeCount,
             justCreated: ticketCtaEventId === ev.id,
+            openEntry: isOpenEvent(ev),
           });
+          const checkInMode = isOpenEvent(ev) ? 'open' : 'ticket_required';
+          const editingCheckIn = editingCheckInEventId === ev.id;
           const editingMeetups = editingMeetupEventId === ev.id;
           const scoringDraft = scoringEdit?.eventId === ev.id ? scoringEdit.draft : null;
           return (
@@ -350,6 +363,18 @@ export const LifecycleTab: React.FC<{
                   </button>
                   <button
                     type="button"
+                    onClick={() => toggleCheckInEditor(ev)}
+                    aria-expanded={editingCheckIn}
+                    className="inline-flex items-center gap-1 rounded-xl border border-line-strong px-3 py-2 text-xs font-semibold text-ink-soft hover:bg-raised"
+                  >
+                    <DoorOpen className="h-3.5 w-3.5 text-ink-muted" />
+                    {CHECK_IN_MODE_LABELS[checkInMode]}
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition ${editingCheckIn ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => toggleScoringEditor(ev)}
                     aria-expanded={scoringDraft !== null}
                     className="inline-flex items-center gap-1 rounded-xl border border-line-strong px-3 py-2 text-xs font-semibold text-ink-soft hover:bg-raised"
@@ -415,6 +440,21 @@ export const LifecycleTab: React.FC<{
                     {ticketCta.buttonLabel}
                     <ArrowRight className="h-3.5 w-3.5" />
                   </button>
+                </div>
+              )}
+
+              {editingCheckIn && (
+                <div className="mt-3 space-y-2 rounded-lg border border-line-strong bg-surface/95 p-3">
+                  <CheckInModeField
+                    name={`check-in-mode-${ev.id}`}
+                    value={checkInMode}
+                    onChange={(mode) => void handleSetCheckInMode(ev, mode)}
+                    disabled={savingCheckInMode}
+                  />
+                  <p className="text-[11px] text-ink-muted">
+                    Saved right away. Visitors who already joined keep their pass in both modes.
+                    {ev.ticketing_enabled && ' Open entry skips this event’s live ticket verification.'}
+                  </p>
                 </div>
               )}
 

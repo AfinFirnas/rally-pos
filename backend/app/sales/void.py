@@ -22,6 +22,7 @@ from ..events.repo import require_event
 from ..events.visibility import participant_for_booth
 from ..identity.roles import is_organizer
 from ..schemas import EventParticipantOut, PosReverseResponse, TenantEventOut, TransactionOut
+from ..services.standings_service import sync_transaction_standings
 from . import sales_repo
 from .booths_repo import attach_total_buyers_one, fetch_booth_with_owner
 from .checkout import stock_out
@@ -164,7 +165,7 @@ def reverse_sale(cur: Cursor[Row], *, transaction_id: str, current_user: Row, pi
     )
     if participant is not None:
         sales_repo.remove_visitor_lifetime_spend(cur, participant["user_id"], reversal.deduct_actual_idr, now)
-        points = sales_repo.participant_points(cur, event=event, participant_id=participant["id"])
+        points = sync_transaction_standings(cur, brand_id=booth_row["tenant_id"], participant=participant)
         updated_participant = participant_for_booth(
             cur, sales_repo.with_points(updated_participant, points), current_user
         )

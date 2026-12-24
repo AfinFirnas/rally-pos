@@ -33,6 +33,7 @@ import { normalizeEventSchedule, type EventSchedule } from './eventSchedule';
 import type { EventScoringInput } from './scoringDraft';
 import { defaultConfigView } from './ticketVerification';
 import type {
+  CheckInMode,
   DemoSeedDataset,
   Event,
   EventChatMessage,
@@ -159,7 +160,7 @@ function parseSchedule(payload: CreateEventRequest): EventSchedule {
 /** PATCH the given event fields; the rest stays unchanged. */
 async function patchEvent(
   eventId: string,
-  changes: Partial<Pick<Event, 'meetup_locations' | keyof EventScoringInput>>
+  changes: Partial<Pick<Event, 'meetup_locations' | 'check_in_mode' | keyof EventScoringInput>>
 ): Promise<{ event: Event }> {
   const response = await requestWithFallback<{ event: Event }>(
     `/api/organizer/events/${encodeURIComponent(eventId)}`,
@@ -202,6 +203,7 @@ export const organizerApi = {
             name: payload.name,
             description: payload.description,
             status: 'draft',
+            check_in_mode: payload.check_in_mode ?? (ticketingView?.enabled ? 'ticket_required' : 'open'),
             min_stamp_spend_idr: payload.min_stamp_spend_idr,
             stamp_bonus_points: payload.stamp_bonus_points ?? DEFAULT_STAMP_BONUS_POINTS,
             spend_point_step: payload.spend_point_step ?? DEFAULT_SPEND_POINT_STEP,
@@ -237,6 +239,11 @@ export const organizerApi = {
 
   async updateEventMeetupLocations(eventId: string, meetupLocations: string[]): Promise<{ event: Event }> {
     return patchEvent(eventId, { meetup_locations: meetupLocations });
+  },
+
+  /** open: anyone may buy and rank. ticket_required: a ticket check-in comes first. */
+  async updateEventCheckInMode(eventId: string, mode: CheckInMode): Promise<{ event: Event }> {
+    return patchEvent(eventId, { check_in_mode: mode });
   },
 
   /** Leaderboard scoring rules; every sale so far is re-scored with them. */

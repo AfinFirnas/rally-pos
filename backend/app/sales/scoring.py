@@ -12,8 +12,10 @@ Both are multiplied by the sale's stored `multiplier_applied` (60-minute
 streak, cold-booth boost). A Hidden Bounty bonus adds its Rupiah value at the
 same step, outside the cap and the multiplier.
 
-Points are computed from the sales on every read and never stored, so a void,
-a claimed or revoked receipt and an edited event rule all show up at once.
+Points are always computed from the completed sales. The event leaderboard
+stores each visitor's total (event_user_standings); services/standings_service.py
+recomputes it in the same transaction as the sale, void, claim, revoke or rule
+change that moves it.
 frontend/src/features/sales/scoring.ts is the Demo Mode mirror: keep in sync.
 """
 

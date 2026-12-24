@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { listDemoTickets } from '../../../lib/demoTickets';
+import { isOpenEvent } from '../attendance';
 import { EventCheckInModal } from '../components/EventCheckInModal';
 import { EventScheduleMeta } from '../../../components/EventScheduleMeta';
 import { JoinBoothModal } from '../components/JoinBoothModal';
@@ -119,7 +120,12 @@ export const EventsDirectoryPage: React.FC = () => {
             {isJoined && (
               <span className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-1.5 py-0.5 text-[11px] font-medium text-ink-muted">
                 <CheckCircle2 className="h-3.5 w-3.5" />
-                Checked In
+                {isOpenEvent(ev) ? 'Joined' : 'Checked In'}
+              </span>
+            )}
+            {!isJoined && ev.status === 'active' && isOpenEvent(ev) && (
+              <span className="rounded-md border border-line bg-raised px-1.5 py-0.5 text-[11px] font-medium text-ink-muted">
+                No ticket code needed
               </span>
             )}
           </div>
@@ -185,7 +191,7 @@ export const EventsDirectoryPage: React.FC = () => {
               <span>Join as Booth</span>
             </button>
           )}
-          {isJoined ? (
+          {isJoined || (ev.status === 'active' && isOpenEvent(ev)) ? (
             <button
               type="button"
               onClick={() => handleEnterJoinedEvent(ev.id)}
@@ -234,9 +240,8 @@ export const EventsDirectoryPage: React.FC = () => {
             </p>
           ) : (
             <p className="mt-1 text-sm text-ink-muted">
-              Check in with your Event Ticket Code to unlock your{' '}
-              <span className="font-mono text-ink">EV-XXXXXX</span> Visitor Checkout QR
-              and Stamp #1.
+              Open an event and show your QR at any booth to collect stamps. Ticketed events ask
+              for your Event Ticket Code first.
             </p>
           )}
         </div>

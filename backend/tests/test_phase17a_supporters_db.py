@@ -426,15 +426,14 @@ class Phase17aDbTests(unittest.TestCase):
         for secret in ("Holo Sticker Pack", "Fox Spirit Artbook", "@demo.id", RIZKY, SORA, "EV-"):
             self.assertNotIn(secret, text)
 
-    def test_public_board_requires_a_pass_for_that_event(self) -> None:
+    def test_public_board_needs_no_pass_but_a_booth(self) -> None:
         self.set_visibility("top10")
         outsider = str(uuid.uuid4())
         self.run_sql(
             "INSERT INTO public.users (id, email, username, password_hash) VALUES (%s, 'o@test.local', 'Outsider', 'x')",
             (outsider,),
         )
-        with self.assert_http(403):
-            self.public_board(outsider)
+        self.assertEqual(self.public_board(outsider).supporters, self.public_board(NADIA).supporters)
         with self.assert_http(404):
             self.public_board(RIZKY, booth=str(uuid.uuid4()))
         with self.assert_http(404):

@@ -44,6 +44,7 @@ from ...services.ticketing.crypto import SecretDecryptError, SecretStoreUnavaila
 from ...services.ticketing.service import default_config_row, recent_logs, row_to_config
 from ...sales.booths_repo import fetch_user_booth
 from ...sales.sales_repo import participant_points, with_points
+from ..attendance import find_pass, is_open_event, require_tickets, ticket_needed, with_attendee_badge
 from ..repo import event_not_found, require_event
 from ..ticket_verification import verify_participant_pass
 from ..visibility import fetch_anonymous_ids, participant_for_booth
@@ -101,38 +102,25 @@ def get_event_ticketing_status(
     )
 
 
-def _find_participant(cur: Cursor[Row], *, event_id: str, code: str) -> Row:
-    """A pass of this event by its EV-XXXXXX code or participant id, or a 404."""
-    try:
-        participant_id = str(uuid.UUID(code))
-    except ValueError:
-        participant_id = None
-    cur.execute(
-        """
-        SELECT * FROM public.event_participants
-        WHERE event_id = %s AND (UPPER(qr_code) = %s OR id::text = %s)
-        LIMIT 1
-        """,
-        (event_id, code.upper(), participant_id or ""),
-    )
-    participant = cur.fetchone()
-    if not participant:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=PARTICIPANT_NOT_FOUND.format(code=code.upper()[:20]),
-        )
-    return participant
+def _pos_username(cur: Cursor[Row], user_id: Any, viewer: Row) -> str:
+    """The visitor's name as a cashier may see it."""
+    cur.execute("SELECT username FROM public.users WHERE id = %s", (user_id,))
+    row = cur.fetchone()
+    if not is_organizer(viewer) and fetch_anonymous_ids(cur, [user_id]):
+        return ANONYMOUS_HANDLE
+    return str(row["username"]) if row else "Visitor"
 
 
 @events_router.get("/{event_id}/participants/lookup", response_model=ParticipantLookupResponse)
 def lookup_participant_for_pos(
     event_id: str,
-    code: str = Query(min_length=1, max_length=64, description="EV-XXXXXX pass code or participant id"),
+    code: str = Query(min_length=1, max_length=64, description="User QR, EV-XXXXXX pass code or participant id"),
     current_user: dict[str, Any] = Depends(require_booth),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> ParticipantLookupResponse:
-    """POS pass scan: resolve a Visitor Pass and, on a verified event, run a
-    fresh ticket lookup so the cashier sees the holder before charging.
+    """POS scan: resolve a User QR or Visitor Pass and, on a ticket-only event
+    that verifies tickets, run a fresh lookup so the cashier sees the holder
+    before charging. Looking never creates a pass: the sale does.
 
     Always 200 for a known pass; `ticket_verification.allowed = false` means
     the visitor must not be attached (the sale can still go ahead as Walk-Up).
@@ -140,7 +128,7 @@ def lookup_participant_for_pos(
     A pass found by its id (picked from the visitor search instead of scanned)
     resolves too, but without the pass code or who the ticket belongs to.
     """
-    clean = code.strip()
+    clean = code.strip().upper()
     misses = limits.PASS_LOOKUP_MISS.key(current_user["id"])
     rate_limit.take(conn, limits.PASS_LOOKUP.key(current_user["id"]), misses)
     with conn.cursor() as cur:
@@ -153,18 +141,25 @@ def lookup_participant_for_pos(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Only booths at this event can look up its visitors.",
             )
-        participant = _find_participant(cur, event_id=event_uuid, code=clean)
-        cur.execute("SELECT username FROM public.users WHERE id = %s", (participant["user_id"],))
-        user_row = cur.fetchone()
-        username = str(user_row["username"]) if user_row else "Visitor"
-        if not is_organizer(current_user) and fetch_anonymous_ids(cur, [participant["user_id"]]):
-            username = ANONYMOUS_HANDLE
-        points = participant_points(cur, event=event, participant_id=participant["id"])
+        participant, user = find_pass(cur, event_id=event_uuid, code=clean)
+        if participant is None and user is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail=PARTICIPANT_NOT_FOUND.format(code=clean[:20])
+            )
+        username = _pos_username(cur, participant["user_id"] if participant else user["id"], current_user)
+        points = participant_points(cur, event=event, participant_id=participant["id"]) if participant else {}
 
     rate_limit.give_back(conn, misses)
 
-    verification, outcome = verify_participant_pass(
-        participant, event_id=event_uuid, trigger_source="pos_pass_scan", conn=conn
+    if participant is None:
+        if not is_open_event(event):
+            raise ticket_needed(event)
+        return ParticipantLookupResponse(username=username, joins_on_sale=True)
+
+    verification, outcome = (
+        (None, None)
+        if is_open_event(event)
+        else verify_participant_pass(participant, event_id=event_uuid, trigger_source="pos_pass_scan", conn=conn)
     )
     if outcome is not None and outcome.result.status == "VALID":
         # A VALID lookup refreshed the holder snapshot on the pass.
@@ -172,13 +167,14 @@ def lookup_participant_for_pos(
             cur.execute("SELECT * FROM public.event_participants WHERE id = %s", (participant["id"],))
             participant = cur.fetchone() or participant
 
-    scanned = clean.upper() == str(participant["qr_code"]).upper()
+    scanned = user is not None or clean == str(participant["qr_code"]).upper()
     if verification is not None and not (scanned or is_organizer(current_user)):
         verification = verification.model_copy(
             update={"holder_name": None, "ticket_tier": None, "ticket_code_masked": None}
         )
     with conn.cursor() as cur:
-        seen = participant_for_booth(cur, with_points(participant, points), current_user, scanned=scanned)
+        badged = with_attendee_badge(cur, with_points(participant, points))
+        seen = participant_for_booth(cur, badged, current_user, scanned=scanned)
     return ParticipantLookupResponse(
         participant=EventParticipantOut.model_validate(seen),
         username=username,
@@ -233,6 +229,10 @@ def put_ticketing_config(
     with conn.transaction():
         with conn.cursor() as cur:
             saved = upsert_config_row(cur, event_uuid, columns)
+            if saved["enabled"] and not row.get("enabled"):
+                # Switching verification on means it should decide who gets in.
+                # The organizer can still open the event again.
+                require_tickets(cur, event_uuid)
     conn.commit()
     return config_out(saved)
 

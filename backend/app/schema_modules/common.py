@@ -8,13 +8,14 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict
 
 ViewMode = Literal["buyer", "merchant"]
 EventStatus = Literal["draft", "active", "archived"]
+CheckInMode = Literal["open", "ticket_required"]
 TicketRoleType = Literal["buyer", "merchant"]
 UserTypeCode = str
 StampType = Literal["checkin", "booth"]
 TransactionStatus = Literal["completed", "voided"]
 ChatSenderRole = Literal["organizer", "buyer", "merchant"]
 ChatMessageType = Literal["admin_announcement", "looking_for"]
-SupporterBoardVisibility = Literal["private", "top3", "top10"]
+SupporterBoardVisibility = Literal["private", "top3", "top10", "top20"]
 SupporterScope = Literal["event", "all_time"]
 ItemType = Literal["physical", "digital", "bundle"]
 PhotoMimeType = Literal["image/jpeg", "image/png", "image/webp"]

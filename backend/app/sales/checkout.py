@@ -3,7 +3,8 @@
 Three kinds of request reach process_checkout:
     replay     the client_tx_id already exists (offline queue retry): return it as it is
     walk-up    no visitor QR: book the sale on the booth and hand out a Claim Receipt token
-    visitor    a scanned pass: Dual-IDR credit, streak, Hidden Bounty and booth stamp now
+    visitor    a scanned pass or User QR: Dual-IDR credit, streak, Hidden Bounty
+               and booth stamp now. At an open event the first sale creates the pass.
 
 Lock order (shared with void, claim and revoke): booth row -> visitor pass.
 """
@@ -20,7 +21,8 @@ from psycopg import Connection, Cursor, DataError, errors as pg_errors
 from .. import limits, rate_limit
 from ..config import settings
 from ..digital.entitlements import grant_for_sale, unlocked_by_sale
-from ..events.repo import require_event
+from ..events.attendance import enroll_visitor, find_pass, is_open_event, ticket_needed
+from ..events.repo import fetch_event, require_event
 from ..events.ticket_verification import verify_participant_pass
 from ..events.visibility import participant_for_booth
 from ..identity.roles import is_organizer
@@ -35,6 +37,7 @@ from ..schemas import (
     UnlockedAlbumOut,
 )
 from ..services.ticketing import TICKET_NOT_LINKED_MESSAGE, load_enabled_config, raise_for_outcome
+from ..services.standings_service import sync_transaction_standings
 from ..services.ticketing.service import recent_allowed_scan
 from . import sales_repo
 from .booths_repo import attach_total_buyers_one, fetch_booth_with_owner, strip_owner_columns
@@ -85,9 +88,9 @@ def verify_checkout_visitor(conn: Connection[Row], payload: PosCheckoutRequest, 
     """Server-side ticket check for a sale attached to a visitor.
 
     Runs before the checkout transaction (no row locks are held during the
-    upstream call). Replays of an existing client_tx_id, walk-up sales, events
-    without verification and booths the caller may not sell at are untouched:
-    the sale itself reports those.
+    upstream call). Replays of an existing client_tx_id, walk-up sales, open
+    events (a ticket is optional there), events without verification and booths
+    the caller may not sell at are untouched: the sale itself reports those.
     """
     normalized_qr = normalize_qr(payload.buyer_qr_code)
     if not normalized_qr:
@@ -108,9 +111,10 @@ def verify_checkout_visitor(conn: Connection[Row], payload: PosCheckoutRequest, 
                     or not _may_sell_at(booth_row, current_user)
                 ):
                     return
-                participant = sales_repo.fetch_participant_by_qr(
-                    cur, event_id=payload.event_id, normalized_qr=normalized_qr
-                )
+                event = fetch_event(cur, payload.event_id)
+                if not event or is_open_event(event):
+                    return
+                participant, _user = find_pass(cur, event_id=payload.event_id, code=normalized_qr)
     except (DataError, ValueError):
         return  # malformed ids: the checkout path reports them
     if not participant:
@@ -163,12 +167,7 @@ def process_checkout(
     if not normalized_qr:
         return _process_walk_up_sale(cur, payload=payload, event=event, booth=booth, owner_user_id=owner_user_id)
 
-    # Locked FOR UPDATE: serializes this visitor's checkouts.
-    participant = sales_repo.fetch_participant_by_qr(
-        cur, event_id=payload.event_id, normalized_qr=normalized_qr, for_update=True
-    )
-    if not participant:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=visitor_qr_not_registered(normalized_qr))
+    participant = _lock_visitor_pass(cur, event, normalized_qr)
     return _process_visitor_sale(
         cur,
         payload=payload,
@@ -178,6 +177,18 @@ def process_checkout(
         participant=participant,
         current_user=current_user,
     )
+
+
+def _lock_visitor_pass(cur: Cursor[Row], event: Row, normalized_qr: str) -> Row:
+    """The scanned visitor's pass, locked FOR UPDATE: serializes their checkouts."""
+    participant, user = find_pass(cur, event_id=event["id"], code=normalized_qr, for_update=True)
+    if participant:
+        return participant
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=visitor_qr_not_registered(normalized_qr))
+    if not is_open_event(event):
+        raise ticket_needed(event)
+    return enroll_visitor(cur, event_id=event["id"], user_id=user["id"], now=datetime.now(timezone.utc))
 
 
 def _may_sell_at(booth_row: Row, current_user: Row) -> bool:
@@ -424,7 +435,7 @@ def _process_visitor_sale(
     unlocked_albums = grant_for_sale(cur, transaction=new_tx, user_id=participant["user_id"], now=now)
     sales_repo.add_visitor_lifetime_spend(cur, participant["user_id"], calc.actual_amount_idr, now)
     sales_repo.add_seller_lifetime_sales(cur, owner_user_id, calc.actual_amount_idr, now)
-    points = sales_repo.participant_points(cur, event=event, participant_id=participant["id"])
+    points = sync_transaction_standings(cur, brand_id=booth["tenant_id"], participant=updated_participant)
     seen_participant = participant_for_booth(cur, sales_repo.with_points(updated_participant, points), current_user)
 
     response = PosCheckoutResponse(

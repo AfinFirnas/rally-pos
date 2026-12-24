@@ -19,6 +19,8 @@ import {
 import { leaderboardHandle } from '../identity/accountSettings';
 import { isOrganizer } from '../identity/roles';
 import { demoGrantForSale, demoRevokeForSale, demoUnlockedBySale } from '../digital/demoEntitlements';
+import { isOpenEvent } from '../events/attendance';
+import { enrollVisitor, findPass } from '../events/demoAttendance';
 import { demoVerifyPass } from '../events/demoTicketing';
 import { ApiHttpError } from '../../services/api/http';
 import { hydrateUser, withoutClaimToken } from '../../services/api/localStore';
@@ -69,7 +71,8 @@ export function mergeFlagReasons(existing: string | null, extra: string | null):
 /**
  * Bind the walk-up sale behind `claimToken` to `me`'s pass.
  * 404 unknown · 409 claimed by someone else · 410 expired / voided ·
- * 428 no pass for the event yet (token not consumed).
+ * 428 no pass for a ticket-only event yet (token not consumed). At an open
+ * event the claim creates the pass.
  */
 export function demoClaimOrder(
   prev: DemoSeedDataset,
@@ -103,15 +106,20 @@ export function demoClaimOrder(
   if (!tx.claim_expires_at || Date.parse(tx.claim_expires_at) <= Date.now()) {
     throw new ApiHttpError(CLAIM_EXPIRED_MESSAGE, 410);
   }
-  const passBeforeCheck = prev.event_participants.find((p) => p.event_id === event.id && p.user_id === me);
-  if (!passBeforeCheck) throw new ApiHttpError(checkInRequiredMessage(event.name), 428);
+  const nowIso = new Date().toISOString();
+  const open = isOpenEvent(event);
+  const pass = findPass(prev, event.id, me);
+  if (!pass && !open) throw new ApiHttpError(checkInRequiredMessage(event.name), 428);
+  const joined = pass ? null : enrollVisitor(prev, event.id, me, nowIso);
+  const ds = joined?.next ?? prev;
+  const passBeforeCheck = pass ?? (joined as NonNullable<typeof joined>).participant;
   // Phase 12: fresh ticket lookup before binding; a throw here leaves the
   // claim token untouched (nothing is saved), like the backend.
-  const ticketCheck = demoVerifyPass(passBeforeCheck, 'claim_receipt_qr', true);
+  const ticketCheck = open ? null : demoVerifyPass(passBeforeCheck, 'claim_receipt_qr', true);
   const participant = ticketCheck?.participant ?? passBeforeCheck;
 
   const existingStamp = Boolean(
-    findBoothStamp(prev, { eventId: event.id, participantId: participant.id, boothId: booth.id })
+    findBoothStamp(ds, { eventId: event.id, participantId: participant.id, boothId: booth.id })
   );
   // Credit as of the moment of sale; no cooldown (the sale already happened).
   const calc = calculateDualIdrCheckout({
@@ -119,7 +127,7 @@ export function demoClaimOrder(
     event,
     participant,
     booth,
-    recentParticipantTransactions: prev.transactions.filter(
+    recentParticipantTransactions: ds.transactions.filter(
       (t) => t.event_id === event.id && t.participant_id === participant.id
     ),
     recentTenantTransactions: [],
@@ -128,7 +136,6 @@ export function demoClaimOrder(
     options: { cooldownSeconds: 0 },
   });
 
-  const nowIso = new Date().toISOString();
   const claimed: Transaction = {
     ...tx,
     participant_id: participant.id,
@@ -148,26 +155,27 @@ export function demoClaimOrder(
     updated_at: nowIso,
   };
   const unlocked = calc.shouldUnlockBoothStamp ? newBoothStamp(event.id, participant.id, booth.id, nowIso) : null;
-  const nextTransactions = prev.transactions.map((t) => (t.id === tx.id ? claimed : t));
+  const nextTransactions = ds.transactions.map((t) => (t.id === tx.id ? claimed : t));
   const updatedBooth = withBoothTotals(booth, nextTransactions, {
     unique_stamps_count: booth.unique_stamps_count + (unlocked ? 1 : 0),
     updated_at: nowIso,
   });
-  const meRecord = prev.users.find((u) => u.id === me);
-  const packs = demoGrantForSale(prev, claimed, me, nowIso);
+  const meRecord = ds.users.find((u) => u.id === me);
+  const packs = demoGrantForSale(ds, claimed, me, nowIso);
   return {
     next: {
-      ...prev,
+      ...ds,
       digital_entitlements: packs.entitlements,
       transactions: nextTransactions,
-      event_participants: prev.event_participants.map((p) => (p.id === participant.id ? updatedParticipant : p)),
-      tenant_events: upsertById(prev.tenant_events, updatedBooth),
-      stamps: unlocked ? [...prev.stamps, unlocked] : prev.stamps,
-      users: adjustLifetimeTotals(prev.users, { visitorUserId: me, amountIdr: calc.actualAmountIdr, direction: 1 }),
+      event_participants: ds.event_participants.map((p) => (p.id === participant.id ? updatedParticipant : p)),
+      tenant_events: upsertById(ds.tenant_events, updatedBooth),
+      stamps: unlocked ? [...ds.stamps, unlocked] : ds.stamps,
+      users: adjustLifetimeTotals(ds.users, { visitorUserId: me, amountIdr: calc.actualAmountIdr, direction: 1 }),
     },
     result: {
       response: {
         ...receipt(claimed, updatedParticipant, nextTransactions, unlocked, existingStamp, true),
+        joined_event: joined !== null,
         ticket_verification: ticketCheck?.verification ?? null,
         unlocked_albums: packs.unlocked,
       },

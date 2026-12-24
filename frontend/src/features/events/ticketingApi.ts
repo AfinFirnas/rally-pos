@@ -13,7 +13,9 @@ import {
   replaceParticipant,
   saveDemoTicketingConfig,
 } from './demoTicketing';
-import { visitorQrNotRegisteredMessage, type ParticipantLookupResponse } from './eventContracts';
+import { isOpenEvent } from './attendance';
+import { findPassByCode } from './demoAttendance';
+import { ticketNeededMessage, visitorQrNotRegisteredMessage, type ParticipantLookupResponse } from './eventContracts';
 import {
   defaultConfigView,
   loadDemoTicketingStore,
@@ -51,20 +53,30 @@ export const ticketingApi = {
     );
   },
 
-  /** POS pass scan: the visitor plus a FRESH ticket lookup on verified events. */
+  /**
+   * POS scan: the visitor behind a pass code or User QR, plus a FRESH ticket
+   * lookup on ticket-only events that verify tickets.
+   */
   async lookupParticipantForPos(eventId: string, code: string): Promise<ParticipantLookupResponse> {
     const clean = code.trim();
     return requestWithFallback<ParticipantLookupResponse>(
       `/api/events/${encodeURIComponent(eventId)}/participants/lookup?code=${encodeURIComponent(clean)}`,
       { method: 'GET' },
       () =>
-        mutateLocalDataset((prev) => {
-          const participant = prev.event_participants.find(
-            (p) => p.event_id === eventId && (p.id === clean || p.qr_code.toUpperCase() === clean.toUpperCase())
-          );
-          if (!participant) throw new ApiHttpError(visitorQrNotRegisteredMessage(clean.toUpperCase()), 404);
+        mutateLocalDataset<ParticipantLookupResponse>((prev) => {
+          const event = prev.events.find((e) => e.id === eventId);
+          const open = isOpenEvent(event);
+          const { pass: participant, user } = findPassByCode(prev, eventId, clean);
+          if (!participant) {
+            if (!user) throw new ApiHttpError(visitorQrNotRegisteredMessage(clean.toUpperCase()), 404);
+            if (!open) throw new ApiHttpError(ticketNeededMessage(event?.name ?? 'this event'), 403);
+            return {
+              next: prev,
+              result: { participant: null, username: user.username, joins_on_sale: true, ticket_verification: null },
+            };
+          }
           const username = prev.users.find((u) => u.id === participant.user_id)?.username ?? 'Visitor';
-          const checked = demoVerifyPass(participant, 'pos_pass_scan', false);
+          const checked = open ? null : demoVerifyPass(participant, 'pos_pass_scan', false);
           return {
             next: checked ? replaceParticipant(prev, checked.participant) : prev,
             result: {
@@ -90,15 +102,23 @@ export const ticketingApi = {
       `/api/admin/events/${encodeURIComponent(eventId)}/ticketing-config`,
       { method: 'PUT', body: JSON.stringify(input) },
       () => {
-        const next = demoConfigFromInput(eventId, input, savedOrDefaultConfig(eventId));
+        const saved = savedOrDefaultConfig(eventId);
+        const next = demoConfigFromInput(eventId, input, saved);
         saveDemoTicketingConfig(eventId, next);
-        // Phase 15: keep the event card's provider badge in step.
+        // Phase 15: keep the event card's provider badge in step. Switching
+        // verification on also makes the event ticket-only, like the backend.
+        const closes = next.enabled && !saved.enabled;
         mutateLocalDataset((prev) => ({
           next: {
             ...prev,
             events: prev.events.map((e) =>
               e.id === eventId
-                ? { ...e, ticketing_provider_type: next.provider_type, ticketing_enabled: next.enabled }
+                ? {
+                    ...e,
+                    ticketing_provider_type: next.provider_type,
+                    ticketing_enabled: next.enabled,
+                    ...(closes ? { check_in_mode: 'ticket_required' as const } : {}),
+                  }
                 : e
             ),
           },

@@ -9,7 +9,7 @@ import {
 } from '../../../../lib/createEventTicketing';
 import { randomVoidPin } from '../../../../lib/voidPin';
 import { DEFAULT_MEETUP_LOCATIONS } from '../../../../types/types';
-import type { ClientDataset, Event } from '../../../../types/types';
+import type { CheckInMode, ClientDataset, Event } from '../../../../types/types';
 import { parseIdrInput } from '../../../sales/ledgerEngine';
 import { organizerApi } from '../../organizerApi';
 import { parseScoringDraft, scoringDraftFor, type EventScoringInput, type ScoringDraft } from '../../scoringDraft';
@@ -28,7 +28,7 @@ export function useLifecycleTools({
   feedback: AdminFeedback;
   onEventCreated: (eventId: string) => void;
 }) {
-  const { currentUser, updateDataset, createEvent: createEventAction, updateEventMeetupLocations, updateEventScoring } = useApp();
+  const { currentUser, updateDataset, createEvent: createEventAction, updateEventMeetupLocations, updateEventCheckInMode, updateEventScoring } = useApp();
   const setErrorMsg = feedback.error;
   const showToast = feedback.toast;
   const updateLiveDataset = (updater: (prev: ClientDataset) => ClientDataset) => {
@@ -46,6 +46,10 @@ export function useLifecycleTools({
   const [newEventVenue, setNewEventVenue] = useState('');
   // Phase 15: optional 3rd-party ticketing API, saved with the new event.
   const [newEventTicketing, setNewEventTicketing] = useState<CreateEventTicketingDraft>(EMPTY_CREATE_EVENT_TICKETING);
+  // Follows the ticketing choice until the organizer picks a mode.
+  const [chosenCheckInMode, setNewEventCheckInMode] = useState<CheckInMode | null>(null);
+  const newEventCheckInMode: CheckInMode =
+    chosenCheckInMode ?? (newEventTicketing.provider === 'none' ? 'open' : 'ticket_required');
   const [newMeetupLocations, setNewMeetupLocations] = useState<string[]>([
     ...DEFAULT_MEETUP_LOCATIONS,
   ]);
@@ -61,6 +65,9 @@ export function useLifecycleTools({
   // Leaderboard scoring of an existing event, edited inside its card.
   const [scoringEdit, setScoringEdit] = useState<{ eventId: string; draft: ScoringDraft } | null>(null);
   const [savingScoring, setSavingScoring] = useState(false);
+  // Visitor entry (open / ticket required) of an existing event, edited inside its card.
+  const [editingCheckInEventId, setEditingCheckInEventId] = useState<string | null>(null);
+  const [savingCheckInMode, setSavingCheckInMode] = useState(false);
   const [revealedPinEventIds, setRevealedPinEventIds] = useState<Set<string>>(() => new Set());
   // Event that was just created/started: its card offers "Generate ticket codes".
   const [ticketCtaEventId, setTicketCtaEventId] = useState<string | null>(null);
@@ -132,6 +139,7 @@ export function useLifecycleTools({
         scoring,
         admin_void_pin: cleanPin,
         meetup_locations: newMeetupLocations,
+        check_in_mode: newEventCheckInMode,
         start_date: newEventStartDate || undefined,
         end_date: newEventEndDate || undefined,
         event_time: newEventTime.trim() || undefined,
@@ -151,6 +159,7 @@ export function useLifecycleTools({
       setNewMeetupLocations([...DEFAULT_MEETUP_LOCATIONS]);
       setNewMeetupLocationInput('');
       setNewEventTicketing(EMPTY_CREATE_EVENT_TICKETING);
+      setNewEventCheckInMode(null);
       await soundFeedback.playSuccessChime(false);
       showToast(
         newEvent.ticketing_provider_type
@@ -231,6 +240,27 @@ export function useLifecycleTools({
     }
   };
 
+  const toggleCheckInEditor = (ev: Event) => {
+    setEditingCheckInEventId((prev) => (prev === ev.id ? null : ev.id));
+  };
+
+  const handleSetCheckInMode = async (ev: Event, mode: CheckInMode) => {
+    setSavingCheckInMode(true);
+    setErrorMsg(null);
+    try {
+      await updateEventCheckInMode(ev.id, mode);
+      showToast(
+        mode === 'open'
+          ? `${ev.name} is open: visitors join with their first purchase.`
+          : `${ev.name} now needs a ticket check-in. Visitors who already joined stay in.`
+      );
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to save the visitor entry mode.');
+    } finally {
+      setSavingCheckInMode(false);
+    }
+  };
+
   const handleSetEventStatus = async (ev: Event, nextStatus: 'active' | 'archived') => {
     try {
       const { event: updatedEvent, welcome_announcement } =
@@ -270,6 +300,8 @@ export function useLifecycleTools({
     newEventStartDate, setNewEventStartDate, newEventEndDate, setNewEventEndDate,
     newEventTime, setNewEventTime, newEventVenue, setNewEventVenue,
     newEventTicketing, setNewEventTicketing,
+    newEventCheckInMode, setNewEventCheckInMode, editingCheckInEventId, savingCheckInMode,
+    toggleCheckInEditor, handleSetCheckInMode,
     newMeetupLocations, setNewMeetupLocations, newMeetupLocationInput, setNewMeetupLocationInput,
     meetupLocationsDraft, setMeetupLocationsDraft, meetupLocationInput, setMeetupLocationInput,
     savingMeetupLocations, creatingEvent, editingMeetupEventId, setEditingMeetupEventId,

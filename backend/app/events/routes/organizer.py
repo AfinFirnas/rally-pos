@@ -11,12 +11,15 @@ from psycopg import Connection, Cursor, errors as pg_errors
 
 from ...database import get_db
 from ...identity.dependencies import require_organizer
+from ...repositories.standings_repository import standings_present
 from ...sales.rules import format_idr
 from ...sales.scoring import (
     DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH,
     DEFAULT_SPEND_POINT_STEP,
     DEFAULT_STAMP_BONUS_POINTS,
 )
+from ...services.standings_service import MIGRATION_017_MISSING, rescore_event
+from ..attendance import TICKET_REQUIRED
 from ..codes import generate_ticket_code
 from ...schemas import (
     CreateEventRequest,
@@ -59,12 +62,14 @@ DEFAULT_GENERATED_TICKETS = 10
 
 
 def _event_column_missing(exc: pg_errors.UndefinedColumn) -> HTTPException:
-    """503 naming the migration that adds the missing events column (014 or 008)."""
-    scoring = any(col in str(exc) for col in SCORING_DEFAULTS)
-    return HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail=MIGRATION_014_MISSING if scoring else MIGRATION_008_MISSING,
-    )
+    """503 naming the migration that adds the missing events column (017, 014 or 008)."""
+    if "check_in_mode" in str(exc):
+        detail = MIGRATION_017_MISSING
+    elif any(col in str(exc) for col in SCORING_DEFAULTS):
+        detail = MIGRATION_014_MISSING
+    else:
+        detail = MIGRATION_008_MISSING
+    return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
 
 
 # ----------------------------------------------------------------------------
@@ -122,16 +127,20 @@ def create_event(
     )
 
     row = _new_event_row(payload, event_id=new_event_id, created_by=current_user["id"], now=now)
-    insert_sql = (
-        f"INSERT INTO public.events ({', '.join(row)}) "
-        f"VALUES ({', '.join(['%s'] * len(row))}) RETURNING *"
-    )
     try:
         # One transaction: the event and its ticketing config land together,
         # or neither does.
         with conn.transaction():
             with conn.cursor() as cur:
-                cur.execute(insert_sql, tuple(row.values()))
+                if payload.check_in_mode is not None:
+                    row["check_in_mode"] = payload.check_in_mode
+                elif ticketing_columns is not None and ticketing_columns.get("enabled") and standings_present(cur):
+                    row["check_in_mode"] = TICKET_REQUIRED
+                cur.execute(
+                    f"INSERT INTO public.events ({', '.join(row)}) "
+                    f"VALUES ({', '.join(['%s'] * len(row))}) RETURNING *",
+                    tuple(row.values()),
+                )
                 event = cur.fetchone()
                 if ticketing_columns is not None:
                     saved = insert_new_event_config(cur, new_event_id, ticketing_columns)
@@ -149,7 +158,7 @@ def _event_changes(payload: UpdateEventRequest) -> Row:
     for col in SCHEDULE_COLUMNS:
         if col in payload.model_fields_set:
             changes[col] = getattr(payload, col)
-    for col in ("stamp_bonus_points", "spend_point_step"):
+    for col in ("check_in_mode", "stamp_bonus_points", "spend_point_step"):
         if getattr(payload, col) is not None:
             changes[col] = getattr(payload, col)
     if "max_pointable_spend_per_booth" in payload.model_fields_set:
@@ -202,6 +211,8 @@ def update_event(
                     return EventEnvelope(event=EventOut.model_validate(existing))
                 _check_schedule(changes, existing)
                 updated_event = _update_event_row(cur, event_id, changes, now)
+                if not SCORING_DEFAULTS.keys().isdisjoint(changes):
+                    rescore_event(cur, updated_event)
     except pg_errors.UndefinedColumn as exc:
         raise _event_column_missing(exc) from exc
 

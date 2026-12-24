@@ -190,7 +190,7 @@ export const VisitorStatsSection: React.FC<{ stats: GlobalProfileStats }> = ({ s
         icon={CalendarCheck}
         label="Events Attended"
         value={stats.eventsAttendedCount}
-        caption="Verified via Event Ticket Code check-in"
+        caption="Joined by check-in or first purchase"
       />
       <StatCard
         icon={Stamp}
@@ -260,7 +260,7 @@ export const EventAlbumsSection: React.FC<{ albums: readonly EventAlbumEntry[] }
       <div className="rounded-2xl border border-dashed border-line bg-surface/95 p-8 text-center">
         <p className="text-sm font-medium text-ink">You haven&apos;t joined any events yet.</p>
         <p className="mt-1 text-xs text-ink-dim tabular-nums">
-          Head to Events and enter your Event Ticket Code to unlock Stamp #1!
+          Head to Events and pick a live one to unlock Stamp #1!
         </p>
         <Link to="/events" className="tm-btn-primary mt-4 gap-2 px-4 py-2 text-xs">
           Open Event Directory

@@ -55,11 +55,16 @@ def _too_many_codes(retry_after: int) -> str:
     )
 
 
+def _ticketed(participant: dict[str, Any], *, verified: bool = True) -> EventParticipantOut:
+    """The caller's pass right after a ticket check-in, with its attendee badge."""
+    return EventParticipantOut.model_validate({**participant, "is_verified_attendee": verified})
+
+
 def _external_response(res: ExternalCheckInResult, viewer: dict[str, Any]) -> CheckInResponse:
     return CheckInResponse(
         event=EventOut.model_validate(sanitize_event_for_viewer(res.event, viewer)),
         role_type=BUYER,
-        participant=EventParticipantOut.model_validate(res.participant),
+        participant=_ticketed(res.participant, verified=res.participant.get("last_verified_at") is not None),
         tenant=None,
         tenant_event=None,
         is_new_brand=False,
@@ -75,7 +80,7 @@ def _check_in_response(res: CheckInResult, viewer: dict[str, Any]) -> CheckInRes
     return CheckInResponse(
         event=EventOut.model_validate(sanitize_event_for_viewer(res.event, viewer)),
         role_type=res.role_type,
-        participant=EventParticipantOut.model_validate(res.participant),
+        participant=_ticketed(res.participant),
         tenant=TenantOut.model_validate(res.tenant) if res.tenant else None,
         tenant_event=TenantEventOut.model_validate(res.tenant_event) if res.tenant_event else None,
         is_new_brand=res.is_new_brand,
@@ -146,7 +151,7 @@ def link_booth(
         tenant=TenantOut.model_validate(res.tenant),
         tenant_event=TenantEventOut.model_validate(res.tenant_event),
         is_new_brand=res.is_new_brand,
-        participant=EventParticipantOut.model_validate(res.participant),
+        participant=_ticketed(res.participant),
         check_in_stamp=StampOut.model_validate(res.check_in_stamp),
         ticket_uid=TicketUidOut.model_validate(res.ticket_uid) if res.ticket_uid else None,
     )

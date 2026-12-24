@@ -338,12 +338,73 @@ UPDATE public.tenants
 SET qris_payload = '00020101021126620016ID.RALLYPOS.DEMO01189360000000000000010209RPDEMOA010303UMI51440014ID.CO.QRIS.WWW0215ID10250000000010303UMI5204594553033605802ID5918KITSUNE INK STUDIO6007JAKARTA61051011062070703A0163047A2D'
 WHERE id = '31000000-0000-4000-8000-000000000001' AND qris_payload IS NULL;
 
--- 13. PHASE 17A DEMO SUPPORTERS: Kitsune Ink Studio shows its Top 3 and has
---     already thanked two fans (one on the event board, one on All-Time).
+-- 13. DEMO SUPPORTER BOARDS (Phase 17a, 19): Kitsune Ink Studio shows its Top 10
+--     with a milestone goal and has already thanked two fans (one on the event
+--     board, one on All-Time); Pixel Neko Merch shows its Top 20 with its own
+--     tier names; Starlight Cosplay Props shows its Top 3.
+UPDATE public.tenants
+SET supporter_board_visibility = 'top10',
+    fanmeet_goal_target_idr = 3000000,
+    fanmeet_goal_label = 'Special Group Pose Session'
+WHERE id = '31000000-0000-4000-8000-000000000001' AND supporter_board_visibility = 'private';
+UPDATE public.tenants
+SET supporter_board_visibility = 'top20',
+    fanmeet_goal_target_idr = 2000000,
+    fanmeet_goal_label = 'Cat-Ear Photo Session',
+    supporter_tiers = '[{"name": "Neko Friend", "min_spend_idr": 50000}, {"name": "Neko Squad", "min_spend_idr": 150000}, {"name": "Neko Royalty", "min_spend_idr": 300000}]'
+WHERE id = '31000000-0000-4000-8000-000000000002' AND supporter_board_visibility = 'private';
 UPDATE public.tenants
 SET supporter_board_visibility = 'top3'
-WHERE id = '31000000-0000-4000-8000-000000000001' AND supporter_board_visibility = 'private';
+WHERE id = '31000000-0000-4000-8000-000000000004' AND supporter_board_visibility = 'private';
 INSERT INTO public.booth_supporter_perks (id, tenant_id, event_id, buyer_user_id, perk_claimed, perk_note, claimed_at) VALUES ('80000000-0000-4000-8000-000000000001', '31000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000206', TRUE, 'Signed cheki', '2025-05-17T12:30:00.000Z') ON CONFLICT DO NOTHING;
 INSERT INTO public.booth_supporter_perks (id, tenant_id, event_id, buyer_user_id, perk_claimed, perk_note, claimed_at) VALUES ('80000000-0000-4000-8000-000000000002', '31000000-0000-4000-8000-000000000001', NULL, '20000000-0000-4000-8000-000000000201', TRUE, 'Shoutout + free sticker', '2025-05-17T12:30:00.000Z') ON CONFLICT DO NOTHING;
+
+-- 14. PHASE 19 STANDINGS: the leaderboard rollups of the sales above. The API
+--     keeps them up to date from here on.
+INSERT INTO public.booth_supporter_standings (
+    scope_type, brand_id, event_id_key, user_id,
+    total_spend_idr, transaction_count, items_count, first_tx_at, last_tx_at
+)
+SELECT
+    CASE WHEN GROUPING(tx.event_id) = 1 THEN 'all_time' ELSE 'event' END,
+    te.tenant_id,
+    COALESCE(tx.event_id, '00000000-0000-0000-0000-000000000000'::UUID),
+    ep.user_id,
+    SUM(tx.actual_amount_idr)::BIGINT,
+    COUNT(*)::INTEGER,
+    COALESCE(SUM((
+        SELECT SUM(ti.quantity) FROM public.transaction_items ti WHERE ti.transaction_id = tx.id
+    )), 0)::INTEGER,
+    MIN(tx.created_at),
+    MAX(tx.created_at)
+FROM public.transactions tx
+JOIN public.event_participants ep ON ep.id = tx.participant_id
+JOIN public.tenant_events te ON te.id = tx.tenant_event_id
+WHERE tx.status = 'completed'
+GROUP BY GROUPING SETS ((te.tenant_id, ep.user_id, tx.event_id), (te.tenant_id, ep.user_id))
+ON CONFLICT DO NOTHING;
+
+-- Points by each event's scoring rules (backend/app/sales/scoring.py).
+INSERT INTO public.event_user_standings (
+    event_id, user_id, total_points, unique_stamps, total_spend_idr, first_tx_at, last_tx_at
+) VALUES
+    ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000204', 188, 2, 150000, '2024-11-16T10:55:00.000Z', '2024-11-16T10:55:00.000Z'),
+    ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000201', 150, 2, 225000, '2024-11-16T10:00:00.000Z', '2024-11-16T10:00:00.000Z'),
+    ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000202', 150, 2, 165000, '2024-11-16T10:30:00.000Z', '2024-11-16T10:30:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000201', 1326, 8, 1310000, '2025-05-17T10:20:00.000Z', '2025-05-17T11:42:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000202', 864, 6, 1200000, '2025-05-17T10:22:00.000Z', '2025-05-17T11:48:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000203', 676, 5, 1010000, '2025-05-17T10:25:00.000Z', '2025-05-17T11:32:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000206', 537, 4, 600000, '2025-05-17T11:00:00.000Z', '2025-05-17T11:52:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000204', 525, 4, 800000, '2025-05-17T10:30:00.000Z', '2025-05-17T11:12:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000205', 488, 4, 720000, '2025-05-17T10:45:00.000Z', '2025-05-17T11:30:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000207', 300, 3, 550000, '2025-05-17T11:10:00.000Z', '2025-05-17T12:15:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000208', 300, 3, 470000, '2025-05-17T11:18:00.000Z', '2025-05-17T12:22:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000209', 300, 3, 410000, '2025-05-17T11:20:00.000Z', '2025-05-17T12:25:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000210', 300, 3, 330000, '2025-05-17T11:35:00.000Z', '2025-05-17T12:38:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000214', 254, 3, 110000, '2025-05-17T12:30:00.000Z', '2025-05-17T12:30:10.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000212', 157, 2, 200000, '2025-05-17T12:00:00.000Z', '2025-05-17T12:12:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000211', 150, 2, 240000, '2025-05-17T11:58:00.000Z', '2025-05-17T11:58:00.000Z'),
+    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000213', 150, 2, 140000, '2025-05-17T12:20:00.000Z', '2025-05-17T12:20:00.000Z')
+ON CONFLICT DO NOTHING;
 
 COMMIT;
