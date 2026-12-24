@@ -76,7 +76,8 @@ class TicketTests(unittest.TestCase):
         claims = decode_onboarding_token(token)
         self.assertEqual(claims["sub"], "ks_abc")
         self.assertIs(claims["email_verified"], True)
-        self.assertLessEqual(claims["exp"] - claims["iat"], 600)
+        # A visitor has up to 6 hours to finish onboarding.
+        self.assertLessEqual(claims["exp"] - claims["iat"], 6 * 60 * 60)
         # Not a session token, not a login ticket.
         with self.assertRaises(HTTPException):
             decode_access_token(token)
@@ -94,7 +95,7 @@ class TicketTests(unittest.TestCase):
         )
 
         ident = KyuuconIdentity(sub="ks_abc", name=None, email=None, email_verified=False)
-        old = issue_onboarding_token(ident, now=datetime.now(timezone.utc) - timedelta(minutes=11))
+        old = issue_onboarding_token(ident, now=datetime.now(timezone.utc) - timedelta(hours=6, minutes=1))
         with self.assertRaises(SsoError):
             decode_onboarding_token(old)
         good = issue_onboarding_token(ident)
