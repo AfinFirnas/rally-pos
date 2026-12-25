@@ -12,8 +12,6 @@ from typing import Any
 
 from psycopg import Cursor
 
-from .scoring import score_transactions, scoring_rules
-
 Row = dict[str, Any]
 
 
@@ -86,16 +84,21 @@ def participant_transactions(
     return cur.fetchall()
 
 
-def participant_points(cur: Cursor[Row], *, event: Row, participant_id: Any) -> dict[str, int]:
-    """A visitor's leaderboard points per transaction id, for reads. A flow that
-    changes sales gets them from standings_service.sync_transaction_standings."""
-    rows = participant_transactions(cur, event_id=event["id"], participant_id=participant_id)
-    return score_transactions(rows, scoring_rules(event))
-
-
-def with_points(participant: Row, points: dict[str, int]) -> Row:
-    """The visitor pass with its leaderboard total (EventParticipantOut.leaderboard_points)."""
-    return {**participant, "leaderboard_points": sum(points.values())}
+def with_event_total(cur: Cursor[Row], participant: Row) -> Row:
+    """The visitor pass with what the leaderboard ranks it by, straight from the
+    ledger: EventParticipantOut.total_spend_idr and stamps_count."""
+    cur.execute(
+        """
+        SELECT
+            (SELECT COALESCE(SUM(tx.actual_amount_idr), 0)
+             FROM public.transactions tx
+             WHERE tx.event_id = %(event_id)s AND tx.participant_id = %(id)s AND tx.status = 'completed'
+            )::BIGINT AS total_spend_idr,
+            (SELECT COUNT(*) FROM public.stamps st WHERE st.participant_id = %(id)s)::INT AS stamps_count
+        """,
+        {"event_id": participant["event_id"], "id": participant["id"]},
+    )
+    return {**participant, **cur.fetchone()}
 
 
 def recent_booth_transactions(cur: Cursor[Row], *, event_id: Any, booth_id: Any, limit: int = 50) -> list[Row]:

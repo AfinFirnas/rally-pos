@@ -1,6 +1,6 @@
 import type React from 'react';
 import { Crown, Flame, Trophy, Zap } from 'lucide-react';
-import { participantPoints } from '../../features/sales/scoring';
+import { eventSpendIdr } from '../../features/sales/eventStandings';
 import { buildEventBooths } from '../../lib/booths';
 import type { ClientDataset, EventBooth } from '../../types/types';
 
@@ -20,8 +20,8 @@ export interface BadgeDefinition {
 export interface EventAlbumEntry {
   event: ProfileEvent;
   participant: ProfileParticipant | null;
-  /** Leaderboard points at this event. */
-  points: number;
+  /** Confirmed spend at this event: the figure its leaderboard ranks. */
+  totalSpendIdr: number;
   myBooth: EventBooth | null;
   stamps: ProfileStamp[];
   eventBooths: EventBooth[];
@@ -43,7 +43,8 @@ export interface GlobalProfileStats {
 const PATRON_SPEND_THRESHOLD_IDR = 1_000_000;
 const MERCHANT_SALES_MILESTONE_IDR = 1_000_000;
 const MERCHANT_STAMPS_MILESTONE = 5;
-const STREAK_MULTIPLIER_THRESHOLD = 1.25;
+const SPEEDRUN_BOOTHS = 3;
+const SPEEDRUN_WINDOW_MS = 60 * 60_000;
 
 export const BUYER_TROPHY_BADGES: readonly BadgeDefinition[] = [
   {
@@ -54,9 +55,10 @@ export const BUYER_TROPHY_BADGES: readonly BadgeDefinition[] = [
     accentClass: 'border-gold/50 bg-surface tint-gold text-gold-ink',
   },
   {
+    // The stored badge id; accounts earned it under this name.
     id: 'Speedrunner Streak',
-    title: 'Speedrunner Streak',
-    description: 'Visited 3 distinct booths within 60 minutes to trigger 1.25x.',
+    title: 'Speedrunner',
+    description: 'Bought at 3 different booths within 60 minutes.',
     icon: Flame,
     accentClass: 'border-gold/50 bg-surface tint-gold text-gold-ink',
   },
@@ -89,6 +91,21 @@ const EMPTY_PROFILE_STATS: GlobalProfileStats = {
   eventAlbums: [],
 };
 
+/** Purchases at 3 different booths of one event within an hour. */
+function hasSpeedrun(sales: readonly ClientDataset['transactions'][number][]): boolean {
+  const ordered = sales
+    .map((tx) => ({ eventId: tx.event_id, boothId: tx.tenant_event_id, at: Date.parse(tx.created_at) }))
+    .sort((a, b) => a.at - b.at);
+  return ordered.some((first, i) => {
+    const booths = new Set<string>();
+    for (const sale of ordered.slice(i)) {
+      if (sale.at - first.at > SPEEDRUN_WINDOW_MS) break;
+      if (sale.eventId === first.eventId) booths.add(sale.boothId);
+    }
+    return booths.size >= SPEEDRUN_BOOTHS;
+  });
+}
+
 export function computeGlobalProfileStats(
   currentUser: AppUser | null,
   dataset: ClientDataset,
@@ -102,7 +119,10 @@ export function computeGlobalProfileStats(
   const participantIds = new Set(userParticipants.map((p) => p.id));
   const boothIds = new Set(userBooths.map((b) => b.id));
 
-  const computedActualSpent = userParticipants.reduce((sum, p) => sum + p.actual_spent_idr, 0);
+  const spendByParticipant = new Map(
+    userParticipants.map((p) => [p.id, eventSpendIdr(p, dataset.transactions)])
+  );
+  const computedActualSpent = [...spendByParticipant.values()].reduce((sum, idr) => sum + idr, 0);
   const lifetimeActualSpentIdr = Math.max(
     currentUser.lifetime_actual_spent_idr,
     computedActualSpent
@@ -146,7 +166,7 @@ export function computeGlobalProfileStats(
   }
 
   let hasBountyTx = false;
-  let hasStreakTx = false;
+  const ownSales: ClientDataset['transactions'] = [];
   let totalMerchantOrders = 0;
 
   for (const tx of dataset.transactions) {
@@ -154,7 +174,7 @@ export function computeGlobalProfileStats(
 
     if (tx.participant_id !== null && participantIds.has(tx.participant_id)) {
       if (tx.multiplier_applied > 1.0 || tx.hit_hidden_bounty) hasBountyTx = true;
-      if (tx.multiplier_applied >= STREAK_MULTIPLIER_THRESHOLD) hasStreakTx = true;
+      ownSales.push(tx);
     }
 
     if (boothIds.has(tx.tenant_event_id)) {
@@ -163,9 +183,7 @@ export function computeGlobalProfileStats(
   }
 
   if (hasBountyTx) earnedBadgeSet.add('Bounty Hunter');
-  if (hasStreakTx || userParticipants.some((p) => p.streak_expires_at !== null)) {
-    earnedBadgeSet.add('Speedrunner Streak');
-  }
+  if (hasSpeedrun(ownSales)) earnedBadgeSet.add('Speedrunner Streak');
 
   for (const p of userParticipants) {
     const totalEventBooths = totalBoothsByEvent.get(p.event_id) ?? 0;
@@ -206,7 +224,7 @@ export function computeGlobalProfileStats(
       return {
         event: ev,
         participant,
-        points: participant ? participantPoints(participant, ev, dataset.transactions) : 0,
+        totalSpendIdr: participant ? spendByParticipant.get(participant.id) ?? 0 : 0,
         myBooth: boothByEvent.get(ev.id) ?? null,
         stamps: stampsByEvent.get(ev.id) ?? [],
         eventBooths: buildEventBooths(dataset, ev.id),

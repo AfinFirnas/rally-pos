@@ -1,5 +1,5 @@
 import { useCallback } from 'react';
-import { useApp } from '../../context/AppContext';
+import { useAppActions, useSession } from '../../context/AppContext';
 
 /**
  * Stores the outcome of a sale or a claim. When it also created the visitor's
@@ -7,7 +7,8 @@ import { useApp } from '../../context/AppContext';
  * with it: Demo Mode then re-reads its store, live mode refetches the event.
  */
 export function useJoinSync() {
-  const { isDemoMode, refreshEventScope } = useApp();
+  const { isDemoMode } = useSession();
+  const { refreshEventScope } = useAppActions();
   return useCallback(
     (eventId: string, joined: boolean, apply: () => void) => {
       if (!joined || !isDemoMode) apply();

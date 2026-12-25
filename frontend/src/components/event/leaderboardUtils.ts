@@ -10,7 +10,7 @@ export interface PodiumStyle {
 
 const PODIUM_STYLES: Record<1 | 2 | 3, PodiumStyle> = {
   1: {
-    card: 'order-1 col-span-2 min-h-[140px] sm:order-2 sm:col-span-1 sm:-mt-3 sm:min-h-[188px] sm:py-6 border-gold/60 bg-surface tint-gold shadow-[0_0_24px_rgba(245,158,11,0.12)]',
+    card: 'order-1 col-span-2 min-h-[140px] sm:order-2 sm:col-span-1 sm:-mt-3 sm:min-h-[188px] sm:py-6 border-gold/60 bg-surface tint-gold',
     ring: 'sm:ring-2 sm:ring-gold/30',
     medal: 'border border-gold/50 bg-medal-gold-bg text-medal-gold-ink',
     amount: 'text-gold-ink',

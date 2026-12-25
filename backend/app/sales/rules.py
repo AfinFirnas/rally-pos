@@ -1,22 +1,22 @@
 """Dual-IDR ledger rules: pure functions, no database.
 
-Checkout credit (cold-booth multiplier, 60-minute streak, Hidden Bounty),
-terminal anti-fraud flags and cooldown, void reversal and leaderboard
-standing. Routes and services load the rows; these functions decide.
+Checkout credit (Gold cold-booth multiplier, Hidden Bounty), terminal
+anti-fraud flags and cooldown, void reversal and leaderboard standing. Routes
+and services load the rows; these functions decide.
+
+The credit (`leaderboard_amount_idr`) is booked next to the exact amount in the
+ledger. Leaderboards rank by the exact amount only.
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
 DEFAULT_COOLDOWN_SECONDS = 10
-DEFAULT_STREAK_WINDOW_MINUTES = 60
-DEFAULT_STREAK_DURATION_MINUTES = 60
-DEFAULT_STREAK_MULTIPLIER = 1.25
-DEFAULT_STREAK_DISTINCT_BOOTHS = 3
 DEFAULT_COLD_BOOTH_MULTIPLIER = 1.50
 DEFAULT_HIDDEN_BOUNTY_BONUS_IDR = 25_000
 DEFAULT_MIN_STAMP_SPEND_IDR = 20_000
@@ -72,20 +72,10 @@ class CooldownFraudEvaluation:
 
 
 @dataclass(frozen=True)
-class StreakEvaluation:
-    is_streak_active: bool
-    status: str
-    distinct_booths_count: int
-    multiplier_from_streak: float
-    streak_expires_at: datetime | None
-
-
-@dataclass(frozen=True)
 class DualIdrCheckoutEvaluation:
     allowed: bool
     block_reason: str | None
     cooldown: CooldownFraudEvaluation
-    streak: StreakEvaluation
     cold_booth_active: bool
     multiplier_from_cold_booth: float
     hidden_bounty_triggered: bool
@@ -96,7 +86,6 @@ class DualIdrCheckoutEvaluation:
     should_unlock_booth_stamp: bool
     new_participant_actual_spent_idr: int
     new_participant_leaderboard_idr: int
-    new_streak_expires_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -193,59 +182,6 @@ def validate_anti_fraud_and_cooldown(
     )
 
 
-def evaluate_sixty_minute_streak(
-    *,
-    current_tenant_event_id: str,
-    current_streak_expires_at: datetime | str | None,
-    recent_participant_txs: list[dict[str, Any]],
-    now: datetime | None = None,
-) -> StreakEvaluation:
-    now_dt = parse_timestamp(now)
-    window_start = now_dt - timedelta(minutes=DEFAULT_STREAK_WINDOW_MINUTES)
-    distinct_booths = {str(current_tenant_event_id)}
-
-    for tx in recent_participant_txs:
-        if tx.get("status") != "completed":
-            continue
-        tx_dt = parse_timestamp(tx.get("created_at"), now_dt)
-        if window_start <= tx_dt <= now_dt:
-            distinct_booths.add(str(tx["tenant_event_id"]))
-
-    current_exp = (
-        parse_timestamp(current_streak_expires_at) if current_streak_expires_at else None
-    )
-    was_active = current_exp is not None and current_exp > now_dt
-
-    if len(distinct_booths) >= DEFAULT_STREAK_DISTINCT_BOOTHS:
-        candidate_exp = now_dt + timedelta(minutes=DEFAULT_STREAK_DURATION_MINUTES)
-        new_exp = max(candidate_exp, current_exp) if current_exp else candidate_exp
-        status = "extended" if was_active else "activated"
-        return StreakEvaluation(
-            is_streak_active=True,
-            status=status,
-            distinct_booths_count=len(distinct_booths),
-            multiplier_from_streak=_round_multiplier(DEFAULT_STREAK_MULTIPLIER),
-            streak_expires_at=new_exp,
-        )
-
-    if was_active and current_exp is not None:
-        return StreakEvaluation(
-            is_streak_active=True,
-            status="already_active",
-            distinct_booths_count=len(distinct_booths),
-            multiplier_from_streak=_round_multiplier(DEFAULT_STREAK_MULTIPLIER),
-            streak_expires_at=current_exp,
-        )
-
-    return StreakEvaluation(
-        is_streak_active=False,
-        status="inactive",
-        distinct_booths_count=len(distinct_booths),
-        multiplier_from_streak=1.0,
-        streak_expires_at=None,
-    )
-
-
 def calculate_dual_idr_checkout(
     *,
     actual_amount_idr: int,
@@ -274,13 +210,6 @@ def calculate_dual_idr_checkout(
         cooldown_seconds=cooldown_seconds,
     )
 
-    streak = evaluate_sixty_minute_streak(
-        current_tenant_event_id=str(tenant["id"]),
-        current_streak_expires_at=participant.get("streak_expires_at"),
-        recent_participant_txs=recent_participant_txs,
-        now=now_dt,
-    )
-
     cold_expires_raw = tenant.get("cold_bounty_expires_at")
     cold_expires = parse_timestamp(cold_expires_raw) if cold_expires_raw else None
     is_cold_active = bool(tenant.get("is_cold_bounty")) and (
@@ -292,12 +221,6 @@ def calculate_dual_idr_checkout(
         or DEFAULT_COLD_BOOTH_MULTIPLIER
     )
     cold_multiplier = _round_multiplier(max(1.0, configured_cold)) if is_cold_active else 1.0
-
-    # Additive bonus stacking matches frontend ledgerEngine:
-    # e.g., 1.25x streak (+0.25) + 1.50x cold booth (+0.50) = 1.75x
-    multiplier_applied = _round_multiplier(
-        1.0 + max(0.0, streak.multiplier_from_streak - 1.0) + max(0.0, cold_multiplier - 1.0)
-    )
 
     hidden_triggered = bool(tenant.get("is_hidden_bounty"))
     hidden_bonus = (
@@ -313,14 +236,13 @@ def calculate_dual_idr_checkout(
         else 0
     )
 
-    leaderboard_amount_idr = round(actual_amount_idr * multiplier_applied) + hidden_bonus
+    leaderboard_amount_idr = round(actual_amount_idr * cold_multiplier) + hidden_bonus
 
     if not cooldown.allowed:
         return DualIdrCheckoutEvaluation(
             allowed=False,
             block_reason=f"COOLDOWN_ACTIVE: Same-booth cooldown active. Retry in {cooldown.remaining_cooldown_seconds}s.",
             cooldown=cooldown,
-            streak=streak,
             cold_booth_active=is_cold_active,
             multiplier_from_cold_booth=cold_multiplier,
             hidden_bounty_triggered=False,
@@ -331,7 +253,6 @@ def calculate_dual_idr_checkout(
             should_unlock_booth_stamp=False,
             new_participant_actual_spent_idr=int(participant["actual_spent_idr"]),
             new_participant_leaderboard_idr=int(participant["leaderboard_idr"]),
-            new_streak_expires_at=participant.get("streak_expires_at"),
         )
 
     should_unlock_stamp = (not existing_booth_stamp) and (actual_amount_idr >= min_stamp_spend(event))
@@ -340,18 +261,16 @@ def calculate_dual_idr_checkout(
         allowed=True,
         block_reason=None,
         cooldown=cooldown,
-        streak=streak,
         cold_booth_active=is_cold_active,
         multiplier_from_cold_booth=cold_multiplier,
         hidden_bounty_triggered=hidden_triggered,
         hidden_bounty_bonus_idr=hidden_bonus,
         actual_amount_idr=actual_amount_idr,
-        multiplier_applied=multiplier_applied,
+        multiplier_applied=cold_multiplier,
         leaderboard_amount_idr=leaderboard_amount_idr,
         should_unlock_booth_stamp=should_unlock_stamp,
         new_participant_actual_spent_idr=int(participant["actual_spent_idr"]) + actual_amount_idr,
         new_participant_leaderboard_idr=int(participant["leaderboard_idr"]) + leaderboard_amount_idr,
-        new_streak_expires_at=streak.streak_expires_at,
     )
 
 
@@ -388,36 +307,34 @@ def evaluate_void_reversal(
     )
 
 
-def compute_leaderboard_standing(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Rank by points (scoring.py), then stamps, then the earliest first
-    purchase, then the user id: the order of idx_event_standings_rank."""
+def _tie_order(entry: dict[str, Any]) -> tuple[Any, ...]:
+    """Between equal totals: more booth stamps, then the earliest first
+    purchase, then the lower user id."""
+    first_tx_at = entry.get("first_tx_at")
+    return (
+        -int(entry["stamps_count"]),
+        first_tx_at is None,
+        parse_timestamp(first_tx_at, fallback=_NO_PURCHASE),
+        str(entry["user_id"]),
+    )
 
-    def board_order(entry: dict[str, Any]) -> tuple[Any, ...]:
-        first_tx_at = entry.get("first_tx_at")
-        return (
-            -int(entry["points"]),
-            -int(entry["stamps_count"]),
-            first_tx_at is None,
-            parse_timestamp(first_tx_at, fallback=_NO_PURCHASE),
-            str(entry["user_id"]),
-        )
 
-    ordered = sorted(entries, key=board_order)
+def compute_leaderboard_standing(entries: Iterable[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The entries of one event by confirmed Rupiah spend, best first: the order
+    of idx_event_standings_rank.
+
+    Adds `rank_position` and `gap_to_next_rank_idr`, the least extra spend that
+    passes the visitor one rank up (None for #1). The mirror for Demo Mode is
+    frontend/src/features/sales/eventStandings.ts: keep both in sync.
+    """
+    ordered = sorted(entries, key=lambda e: (-int(e["total_spend_idr"]), _tie_order(e)))
     ranked: list[dict[str, Any]] = []
-    for idx, entry in enumerate(ordered, start=1):
-        # Explicitly build privacy-safe projection without actual_spent_idr
-        ranked.append(
-            {
-                "participant_id": str(entry["participant_id"]),
-                "event_id": str(entry["event_id"]),
-                "user_id": str(entry["user_id"]),
-                "username": str(entry["username"]),
-                "points": int(entry["points"]),
-                "leaderboard_idr": int(entry["leaderboard_idr"]),
-                "streak_expires_at": entry.get("streak_expires_at"),
-                "stamps_count": int(entry["stamps_count"]),
-                "rank_position": idx,
-                "avatar_url": entry.get("avatar_url") or None,
-            }
-        )
+    for rank, entry in enumerate(ordered, start=1):
+        gap = None
+        if rank > 1:
+            ahead = ordered[rank - 2]
+            # Reaching the same total is enough for whoever wins the tie.
+            tie = 0 if _tie_order(entry) < _tie_order(ahead) else 1
+            gap = int(ahead["total_spend_idr"]) - int(entry["total_spend_idr"]) + tie
+        ranked.append({**entry, "rank_position": rank, "gap_to_next_rank_idr": gap})
     return ranked

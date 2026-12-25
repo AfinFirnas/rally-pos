@@ -2,8 +2,6 @@
 walk-up Claim Receipts, QRIS, supporter boards and the organizer's Master Ledger.
 
     rules.py          Dual-IDR ledger rules (pure functions, no database)
-    scoring.py        event leaderboard points (pure functions, no database);
-                      services/standings_service.py stores them
     checkout.py       one POS sale: replay, walk-up or visitor
     void.py           void a sale with the Organizer Admin PIN
     claims.py         bind / revoke a walk-up sale's Claim Receipt

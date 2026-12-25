@@ -21,7 +21,7 @@ import {
   Zap,
   type LucideIcon,
 } from 'lucide-react';
-import { useApp, type DemoPresetRole } from '../../../context/AppContext';
+import { useAppActions, useSession, type DemoPresetRole } from '../../../context/AppContext';
 import { soundFeedback } from '../../../lib/soundFeedback';
 import { formatEventDateRange } from '../../events/eventSchedule';
 import { DemoPresetPicker, DemoTicketHint } from '../../identity/components/DemoPresetPicker';
@@ -35,7 +35,8 @@ import { MiniStampStrip, PassportShowcase } from '../components/PassportShowcase
 // ============================================================================
 
 const DemoPreviewCard: React.FC = () => {
-  const { isDemoMode, loginWithDemoAccount } = useApp();
+  const { isDemoMode } = useSession();
+  const { loginWithDemoAccount } = useAppActions();
   const navigate = useNavigate();
   const [preset, setPreset] = useState<DemoPresetRole>('fresh_buyer');
   const [busy, setBusy] = useState(false);
@@ -77,7 +78,7 @@ const DemoPreviewCard: React.FC = () => {
 };
 
 const Hero: React.FC = () => {
-  const { currentUser } = useApp();
+  const { currentUser } = useSession();
   return (
     <section className="relative overflow-hidden" aria-labelledby="landing-hero-title">
       <div className="landing-stars" aria-hidden="true" />
@@ -99,8 +100,8 @@ const Hero: React.FC = () => {
 
           <p className="max-w-xl text-sm leading-relaxed text-ink-soft sm:text-base lg:text-[15px]">
             Connect your KYUUCON 2026 or event ticket to unlock your Digital Stamp Passport. Explore artist booths,
-            collect custom 1:1 stamps with every purchase, trigger live leaderboard streaks, and track your convention
-            haul in real time.
+            collect custom 1:1 stamps with every purchase, climb the live leaderboard, and track your convention haul
+            in real time.
           </p>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -168,18 +169,13 @@ const VISITOR_STEPS: readonly FeatureCard[] = [
   },
   {
     icon: Stamp,
-    title: 'Collect 1:1 Booth Stamps & Streaks',
-    body: (
-      <>
-        Every qualifying purchase stamps the booth’s custom 1:1 badge. Chain stamps to trigger 60-minute{' '}
-        <strong className="font-semibold text-ink tabular-nums">1.25x</strong> leaderboard streaks.
-      </>
-    ),
+    title: 'Collect Stamps, Climb the Leaderboard',
+    body: 'Every qualifying purchase stamps the booth’s custom 1:1 badge. The leaderboard ranks everyone by the exact Rupiah they spent.',
   },
   {
     icon: Users,
-    title: 'Track Your Private Spend & Meetups',
-    body: 'Your spend summary stays private to you. Join live meetups and the event group chat to find friends on the floor.',
+    title: 'Track Your Haul & Meetups',
+    body: 'Your purchase history stays private to you, and you can hide your name on the leaderboard. Join live meetups and the event group chat to find friends on the floor.',
   },
 ];
 
@@ -338,7 +334,7 @@ const EventCard: React.FC<{ event: PublicEvent; signedIn: boolean }> = ({ event,
 };
 
 const LiveEvents: React.FC = () => {
-  const { currentUser } = useApp();
+  const { currentUser } = useSession();
   const [events, setEvents] = useState<PublicEvent[] | null>(null);
   const [failed, setFailed] = useState(false);
 
@@ -389,7 +385,7 @@ const LiveEvents: React.FC = () => {
 };
 
 const LandingFooter: React.FC = () => (
-  <footer className="border-t border-line sky-chrome">
+  <footer className="border-t border-line sky-chrome-low">
     <div className="mx-auto flex max-w-7xl flex-col items-start justify-between gap-3 px-4 py-6 text-xs text-ink-muted sm:flex-row sm:items-center">
       <span className="flex items-center gap-2">
         <span className="flex h-6 w-6 items-center justify-center rounded-md bg-brand">

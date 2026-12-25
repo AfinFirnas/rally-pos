@@ -1,7 +1,6 @@
 import { leaderboardAvatar, leaderboardHandle } from '../../features/identity/accountSettings';
 import { isOrganizer } from '../../features/identity/roles';
-import { computeLeaderboardStanding } from '../../features/sales/ledgerEngine';
-import { buildLeaderboardEntries } from '../../features/sales/scoring';
+import { buildLeaderboardEntries, computeLeaderboardStanding } from '../../features/sales/eventStandings';
 import { SseParser, toLiveEvent, type LiveEvent } from '../../lib/liveEvents';
 import {
   MEETUP_DURATION_DEFAULT_MINUTES,

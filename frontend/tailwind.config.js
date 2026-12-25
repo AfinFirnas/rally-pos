@@ -133,8 +133,6 @@ export default {
         surface: tm('surface'),
         raised: tm('raised'),
         overlay: tm('overlay'),
-        // Frosted navigation chrome (pair with backdrop-blur-md)
-        chrome: `rgb(var(--tm-chrome) / calc(<alpha-value> * var(--tm-chrome-alpha)))`,
         scrim: tm('scrim'),
         line: tmLine,
         'line-strong': tm('line-strong'),
@@ -182,6 +180,19 @@ export default {
         warning: scaleColors('warning', { DEFAULT: tm('warning') }),
         info: scaleColors('info'),
         flame: scaleColors('flame'),
+      },
+      // `transition` animates what the UI changes on hover / press. Tailwind's own
+      // list also has box-shadow, filter and backdrop-filter, which repaint.
+      transitionProperty: {
+        DEFAULT:
+          'color, background-color, border-color, text-decoration-color, fill, stroke, opacity, transform',
+      },
+      // One layer each, so a shadow stays cheap to paint.
+      boxShadow: {
+        md: '0 3px 8px -2px rgb(0 0 0 / 0.12)',
+        lg: '0 8px 16px -6px rgb(0 0 0 / 0.16)',
+        xl: '0 12px 24px -8px rgb(0 0 0 / 0.2)',
+        '2xl': '0 16px 32px -12px rgb(0 0 0 / 0.3)',
       },
       borderColor: {
         DEFAULT: tmLine,

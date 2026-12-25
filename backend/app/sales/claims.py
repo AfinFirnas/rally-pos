@@ -88,14 +88,12 @@ def _claim_response(
     unlocked_stamp: Row | None,
     already_had_stamp: bool,
     newly_claimed: bool,
-    points: dict[str, int],
     joined_event: bool = False,
 ) -> ClaimOrderResponse:
-    participant = with_attendee_badge(cur, sales_repo.with_points(participant, points))
+    participant = with_attendee_badge(cur, sales_repo.with_event_total(cur, participant))
     return ClaimOrderResponse(
         transaction=TransactionOut.model_validate(attach_transaction_items_one(cur, tx)),
         participant=EventParticipantOut.model_validate(participant),
-        points_awarded=points.get(str(tx["id"]), 0),
         event_id=str(event["id"]),
         event_name=str(event["name"]),
         tenant_event_id=str(booth_row["id"]),
@@ -188,7 +186,6 @@ def claim_walk_up_sale(cur: Cursor[Row], *, token: str, current_user: Row) -> tu
                 unlocked_stamp=_booth_stamp(cur, tx, owner["id"]),
                 already_had_stamp=False,
                 newly_claimed=False,
-                points=sales_repo.participant_points(cur, event=event, participant_id=owner["id"]),
             )
             return response, []
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=CLAIM_TAKEN_MESSAGE)
@@ -212,8 +209,8 @@ def claim_walk_up_sale(cur: Cursor[Row], *, token: str, current_user: Row) -> tu
             detail=check_in_required_message(str(event["name"])),
         )
 
-    # Dual-IDR credit as of the moment of sale (cold-booth window, 60-minute
-    # streak); no cooldown: the sale already happened.
+    # Dual-IDR credit as of the moment of sale (cold-booth window); no
+    # cooldown: the sale already happened.
     recent_participant_txs = sales_repo.participant_transactions(
         cur, event_id=tx["event_id"], participant_id=participant["id"], limit=100
     )
@@ -271,12 +268,11 @@ def claim_walk_up_sale(cur: Cursor[Row], *, token: str, current_user: Row) -> tu
         UPDATE public.event_participants
         SET actual_spent_idr = actual_spent_idr + %s,
             leaderboard_idr = leaderboard_idr + %s,
-            streak_expires_at = %s,
             updated_at = %s
         WHERE id = %s
         RETURNING *
         """,
-        (calc.actual_amount_idr, calc.leaderboard_amount_idr, calc.new_streak_expires_at, now, participant["id"]),
+        (calc.actual_amount_idr, calc.leaderboard_amount_idr, now, participant["id"]),
     )
     updated_participant = cur.fetchone()
     sales_repo.add_visitor_lifetime_spend(cur, user_id, calc.actual_amount_idr, now)
@@ -290,7 +286,7 @@ def claim_walk_up_sale(cur: Cursor[Row], *, token: str, current_user: Row) -> tu
             sales_repo.add_booth_stamp_count(cur, tx["tenant_event_id"], now=now)
 
     grant_for_sale(cur, transaction=claimed_tx, user_id=user_id, now=now)
-    points = sync_transaction_standings(cur, brand_id=booth_row["tenant_id"], participant=updated_participant)
+    sync_transaction_standings(cur, brand_id=booth_row["tenant_id"], participant=updated_participant)
     response = _claim_response(
         cur,
         tx=claimed_tx,
@@ -300,7 +296,6 @@ def claim_walk_up_sale(cur: Cursor[Row], *, token: str, current_user: Row) -> tu
         unlocked_stamp=unlocked_stamp,
         already_had_stamp=existing_stamp is not None,
         newly_claimed=True,
-        points=points,
         joined_event=joins_now,
     )
 
@@ -379,9 +374,9 @@ def revoke_walk_up_claim(cur: Cursor[Row], *, order_id: str, current_user: Row) 
     )
     reissued = attach_transaction_items_one(cur, cur.fetchone())
     if updated_participant is not None:
-        points = sync_transaction_standings(cur, brand_id=booth_row["tenant_id"], participant=updated_participant)
+        sync_transaction_standings(cur, brand_id=booth_row["tenant_id"], participant=updated_participant)
         updated_participant = participant_for_booth(
-            cur, sales_repo.with_points(updated_participant, points), current_user
+            cur, sales_repo.with_event_total(cur, updated_participant), current_user
         )
     cur.execute("SELECT * FROM public.tenant_events WHERE id = %s", (tx["tenant_event_id"],))
     booth = attach_total_buyers_one(cur, cur.fetchone())

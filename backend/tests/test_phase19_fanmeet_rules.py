@@ -140,12 +140,8 @@ def test_anonymous_supporters_lose_name_and_photo() -> None:
 
 # ------------------------------------------------------------------ event leaderboard, headers, layering
 def test_event_leaderboard_ties_go_to_the_earlier_first_purchase() -> None:
-    def entry(user_id: str, points: int, stamps: int, first: datetime | None) -> dict[str, object]:
-        return {
-            "participant_id": f"p-{user_id}", "event_id": "e", "user_id": user_id, "username": user_id,
-            "points": points, "leaderboard_idr": 0, "streak_expires_at": None, "stamps_count": stamps,
-            "first_tx_at": first,
-        }
+    def entry(user_id: str, spend: int, stamps: int, first: datetime | None) -> dict[str, object]:
+        return {"user_id": user_id, "total_spend_idr": spend, "stamps_count": stamps, "first_tx_at": first}
 
     ranked = compute_leaderboard_standing([
         entry("e", 0, 1, None),

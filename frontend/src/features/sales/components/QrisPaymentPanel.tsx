@@ -1,8 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
 import { Zap } from 'lucide-react';
 import { formatIdr } from '../ledgerEngine';
 import { buildDynamicQris, parseQris } from '../qris';
+import { QrImage } from '../../../components/QrImage';
 
 interface QrisPaymentPanelProps {
   /** Brand's static EMVCo QRIS string (tenants.qris_payload), if set. */
@@ -69,7 +69,7 @@ export const QrisPaymentPanel: React.FC<QrisPaymentPanelProps> = ({
       ) : (
         // White quiet zone: QR scanners need dark modules on a light field.
         <div className="rounded-xl bg-white p-3 shadow-sm" data-testid="qris-qr">
-          <QRCodeSVG
+          <QrImage
             value={qrValue}
             size={208}
             level="M"

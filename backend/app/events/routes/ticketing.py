@@ -43,7 +43,7 @@ from ...services.ticketing import verification_service
 from ...services.ticketing.crypto import SecretDecryptError, SecretStoreUnavailable
 from ...services.ticketing.service import default_config_row, recent_logs, row_to_config
 from ...sales.booths_repo import fetch_user_booth
-from ...sales.sales_repo import participant_points, with_points
+from ...sales.sales_repo import with_event_total
 from ..attendance import find_pass, is_open_event, require_tickets, ticket_needed, with_attendee_badge
 from ..repo import event_not_found, require_event
 from ..ticket_verification import verify_participant_pass
@@ -147,7 +147,6 @@ def lookup_participant_for_pos(
                 status_code=status.HTTP_404_NOT_FOUND, detail=PARTICIPANT_NOT_FOUND.format(code=clean[:20])
             )
         username = _pos_username(cur, participant["user_id"] if participant else user["id"], current_user)
-        points = participant_points(cur, event=event, participant_id=participant["id"]) if participant else {}
 
     rate_limit.give_back(conn, misses)
 
@@ -173,7 +172,7 @@ def lookup_participant_for_pos(
             update={"holder_name": None, "ticket_tier": None, "ticket_code_masked": None}
         )
     with conn.cursor() as cur:
-        badged = with_attendee_badge(cur, with_points(participant, points))
+        badged = with_attendee_badge(cur, with_event_total(cur, participant))
         seen = participant_for_booth(cur, badged, current_user, scanned=scanned)
     return ParticipantLookupResponse(
         participant=EventParticipantOut.model_validate(seen),

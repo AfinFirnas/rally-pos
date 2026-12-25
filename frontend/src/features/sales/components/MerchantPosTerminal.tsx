@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
 import {
   AlertOctagon,
   AlertTriangle,
@@ -29,15 +28,13 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
-import { useApp } from '../../../context/AppContext';
+import { useSession } from '../../../context/AppContext';
 import {
   calculateDualIdrCheckout,
   countTotalBuyers,
   formatIdr,
   validateAntiFraudAndCooldown,
 } from '../ledgerEngine';
-import { pointsForSale } from '../demoCheckout';
-import { formatPoints, scoringRules } from '../scoring';
 import {
   addCatalogItem,
   addCustomAmount,
@@ -73,6 +70,8 @@ import { posApi } from '../posApi';
 import { eventsApi } from '../../events/eventsApi';
 import { extractVisitorCode, isOpenEvent, isUserQr } from '../../events/attendance';
 import { ticketingApi } from '../../events/ticketingApi';
+import { loadQrScanner, type Html5Qrcode } from '../../../lib/qrScanner';
+import { useDeadlineClock, useNow } from '../../../lib/useNow';
 import { useJoinSync } from '../../events/useJoinSync';
 import { provisionalPass } from '../provisionalPass';
 import {
@@ -182,7 +181,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   dataset,
   onDatasetChange,
 }) => {
-  const { currentUser, isDemoMode } = useApp();
+  const { currentUser, isDemoMode } = useSession();
   const syncAfterSale = useJoinSync();
 
   // Keranjang (cart) is the only source of the charge amount. The keypad edits
@@ -249,6 +248,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   const [torchSupported, setTorchSupported] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
   const scannerRef = useRef<Html5Qrcode | null>(null);
+  /** Counts starts and stops, so a start that was stopped while it waited gives up. */
+  const scannerRun = useRef(0);
   const scannerMountId = useMemo(
     () => `qr-reader-${booth.id.slice(0, 8)}`,
     [booth.id]
@@ -266,7 +267,6 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   } | null>(null);
   const [hiddenBountyAlert, setHiddenBountyAlert] = useState<{
     buyerName: string;
-    bonusIdr: number;
   } | null>(null);
 
   // Success toasts clear themselves; errors stay until the cashier dismisses them.
@@ -275,13 +275,6 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     const id = window.setTimeout(() => setLastReceiptBanner(null), 7000);
     return () => window.clearTimeout(id);
   }, [lastReceiptBanner]);
-
-  // 1-second ticking clock for live 180s cooldown & bounty countdowns
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
 
   // Void Modal State
   const [voidTargetTx, setVoidTargetTx] = useState<Transaction | null>(null);
@@ -300,6 +293,10 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
 
   // Walk-up Claim Receipt QR (modal) + "Claimed by" toast when it was closed.
   const [walkUpClaim, setWalkUpClaim] = useState<WalkUpClaimState | null>(null);
+  // Ticks only while a buyer is selected (their 180s cooldown counts down); an
+  // idle terminal does not re-render. The claim QR just needs to know its end.
+  const nowMs = useNow(selectedParticipantId !== null);
+  const claimClockMs = useDeadlineClock(walkUpClaim ? [Date.parse(walkUpClaim.expiresAt)] : []);
   const [claimModalOpen, setClaimModalOpen] = useState(false);
   const [claimBusy, setClaimBusy] = useState(false);
   const [claimError, setClaimError] = useState<string | null>(null);
@@ -671,6 +668,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
 
   // Built-in Camera QR Scanner Lifecycle (html5-qrcode)
   const stopCameraScanner = useCallback(async () => {
+    scannerRun.current += 1;
     const instance = scannerRef.current;
     scannerRef.current = null;
     setTorchOn(false);
@@ -695,10 +693,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     setScannerActive(true);
 
     // Wait 1 frame for mount container div
+    const run = (scannerRun.current += 1);
     await new Promise((resolve) => window.setTimeout(resolve, 40));
 
     try {
-      const scanner = new Html5Qrcode(scannerMountId);
+      const Scanner = await loadQrScanner();
+      if (run !== scannerRun.current) return;
+      const scanner = new Scanner(scannerMountId);
       scannerRef.current = scanner;
 
       const onDecoded = (decodedText: string) => {
@@ -715,7 +716,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         await scanner.start({ facingMode: 'environment' }, scanConfig, onDecoded, () => {});
       } catch {
         // Laptop/desktop webcam fallback if environment constraint unavailable
-        const cameras = await Html5Qrcode.getCameras();
+        const cameras = await Scanner.getCameras();
         if (!cameras || cameras.length === 0) {
           throw new Error('No camera device detected on this browser.');
         }
@@ -1121,10 +1122,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
 
       if (checkoutRes.hidden_bounty_triggered) {
         await soundFeedback.playBountyFanfare();
-        setHiddenBountyAlert({
-          buyerName,
-          bonusIdr: checkoutRes.hidden_bounty_bonus_idr,
-        });
+        setHiddenBountyAlert({ buyerName });
       } else {
         await soundFeedback.playSuccessChime();
       }
@@ -1133,13 +1131,9 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       setLastReceiptBanner({
         type: 'success',
         title: `Sale Completed: ${formatIdr(checkoutRes.transaction.actual_amount_idr)}`,
-        detail: `${buyerName} (+${formatPoints(checkoutRes.points_awarded ?? 0)}${
-          checkoutRes.transaction.multiplier_applied > 1
-            ? ` @ ${checkoutRes.transaction.multiplier_applied}x`
-            : ''
-        })${joinsWithSale ? ' • Joined the event' : ''}${checkoutRes.unlocked_stamp ? ' • Booth Stamp Unlocked!' : ''}${
-          checkoutRes.unlocked_albums?.length ? ' • Photo Pack Unlocked!' : ''
-        }${tenderNote}`,
+        detail: `${buyerName}${joinsWithSale ? ' • Joined the event' : ''}${
+          checkoutRes.unlocked_stamp ? ' • Stamp Earned' : ''
+        }${checkoutRes.unlocked_albums?.length ? ' • Digital Pack Unlocked' : ''}${tenderNote}`,
       });
       resetCheckoutInputs();
     } catch (err) {
@@ -1217,12 +1211,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 ...p,
                 actual_spent_idr: calc.newParticipantActualSpentIdr,
                 leaderboard_idr: calc.newParticipantLeaderboardIdr,
-                // Provisional like the receipt: the server re-scores on sync.
-                leaderboard_points:
-                  typeof p.leaderboard_points === 'number'
-                    ? p.leaderboard_points + pointsForSale(event, [newTx, ...prev.transactions], newTx)
-                    : p.leaderboard_points,
-                streak_expires_at: calc.newStreakExpiresAt,
+                // Provisional like the receipt: the server's total replaces it on sync.
+                total_spend_idr:
+                  typeof p.total_spend_idr === 'number'
+                    ? p.total_spend_idr + calc.actualAmountIdr
+                    : p.total_spend_idr,
                 updated_at: txTimestamp,
               }
             : p
@@ -1399,7 +1392,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       setLastReceiptBanner({
         type: 'success',
         title: `Voided ${formatIdr(reverseRes.deduct_actual_idr)}`,
-        detail: `Deducted Dual-IDR totals${
+        detail: `Taken off the buyer's total${
           reverseRes.reversed_stamp_id ? ' & reversed booth stamp.' : '.'
         }`,
       });
@@ -1428,7 +1421,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       {lastReceiptBanner && (
         <div
           role={lastReceiptBanner.type === 'error' ? 'alert' : 'status'}
-          className={`fixed right-4 top-20 z-40 flex w-[min(24rem,calc(100vw-2rem))] items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs shadow-2xl backdrop-blur ${
+          className={`fixed right-4 top-20 z-40 flex w-[min(24rem,calc(100vw-2rem))] items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs shadow-lg ${
             lastReceiptBanner.type === 'success'
               ? 'border-money/40 bg-overlay/95 text-ink'
               : lastReceiptBanner.type === 'offline'
@@ -1465,7 +1458,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       {claimToast && (
         <div
           role="status"
-          className={`fixed right-4 z-40 flex w-[min(24rem,calc(100vw-2rem))] items-start justify-between gap-3 rounded-xl border border-money/40 bg-overlay/95 px-4 py-3 text-xs text-ink shadow-2xl backdrop-blur ${
+          className={`fixed right-4 z-40 flex w-[min(24rem,calc(100vw-2rem))] items-start justify-between gap-3 rounded-xl border border-money/40 bg-overlay px-4 py-3 text-xs text-ink shadow-lg ${
             lastReceiptBanner ? 'top-44' : 'top-20'
           }`}
         >
@@ -2222,7 +2215,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               const canReopenClaimQr =
                 isUnclaimedWalkUp &&
                 walkUpClaim?.transactionId === tx.id &&
-                Date.parse(walkUpClaim.expiresAt) > nowMs;
+                Date.parse(walkUpClaim.expiresAt) > claimClockMs;
 
               // Below sm the card is a 2x2 grid (the wrappers use `contents`):
               //   identity · total  /  items + time · Void.
@@ -2233,7 +2226,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               return (
                 <div
                   key={tx.id}
-                  className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2.5 text-xs sm:flex sm:justify-between sm:px-3.5 ${
+                  className={`contain-item grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1 rounded-xl border px-3 py-2.5 text-xs sm:flex sm:justify-between sm:px-3.5 ${
                     isVoided
                       ? 'border-line/60 bg-recess/50 opacity-55'
                       : 'border-line bg-recess'
@@ -2261,11 +2254,6 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                       {isClaimedWalkUp && (
                         <span className="rounded bg-accent-soft px-1.5 py-0.5 text-[10px] font-semibold text-accent-strong">
                           Walk-Up · Claimed
-                        </span>
-                      )}
-                      {tx.multiplier_applied > 1 && !isVoided && (
-                        <span className="rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-gold-ink">
-                          {tx.multiplier_applied}x
                         </span>
                       )}
                       {tx.hit_hidden_bounty && !isVoided && (
@@ -2392,7 +2380,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       {/* Charge confirmation: "Awaiting QRIS Payment" or cash high-value check */}
       {confirmStep && (
         <div
-          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
+          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4"
           role="dialog"
           aria-modal="true"
           aria-labelledby="charge-confirm-title"
@@ -2531,7 +2519,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       {/* Hourly Hidden Bounty Celebratory Alert Modal */}
       {hiddenBountyAlert && (
         <div
-          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
+          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4"
           role="dialog"
           aria-modal="true"
         >
@@ -2549,16 +2537,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             <div className="mt-4 rounded-xl border border-line bg-recess p-3.5 text-xs text-ink-muted">
               <p className="font-semibold text-ink">Cashier Action:</p>
               <p className="mt-1">
-                Award a surprise physical prize at the counter!{' '}
-                {hiddenBountyAlert.bonusIdr > 0 && (
-                  <>
-                    A flat{' '}
-                    <strong>
-                      +{formatPoints(Math.floor(hiddenBountyAlert.bonusIdr / scoringRules(event).spendPointStep))}
-                    </strong>{' '}
-                    bonus was also added to their leaderboard score.
-                  </>
-                )}
+                Award a surprise physical prize at the counter!
               </p>
             </div>
             <button
@@ -2575,7 +2554,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       {/* Organizer Admin PIN Void Confirmation Modal */}
       {voidTargetTx && (
         <div
-          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4 backdrop-blur-sm"
+          className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/80 p-4"
           role="dialog"
           aria-modal="true"
         >
@@ -2586,7 +2565,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
             </div>
             <p className="mt-2 text-xs text-ink-muted">
               Voiding <strong>{formatIdr(voidTargetTx.actual_amount_idr)}</strong> automatically
-              deducts Dual-IDR totals and reverses any stamp unlocked solely by this order.
+              takes it off the buyer&apos;s total and reverses any stamp unlocked solely by this order.
               The receipt lines below are kept for the audit trail.
             </p>
             <TransactionItemsList

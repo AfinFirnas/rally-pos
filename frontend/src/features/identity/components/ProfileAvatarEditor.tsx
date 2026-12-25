@@ -1,12 +1,13 @@
 import React, { useCallback, useState } from 'react';
 import { Camera, Loader2, Trash2, Upload } from 'lucide-react';
-import { useApp } from '../../../context/AppContext';
+import { useAppActions, useSession } from '../../../context/AppContext';
 import { UserAvatar } from '../../../components/UserAvatar';
 import { useSquareImageFile } from '../../../components/SquareImagePicker';
 
 /** Upload / remove the signed-in user's 1:1 profile photo (PATCH /api/auth/me). */
 function useProfileAvatar() {
-  const { currentUser, updateProfile } = useApp();
+  const { currentUser } = useSession();
+  const { updateProfile } = useAppActions();
   const [saving, setSaving] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
 

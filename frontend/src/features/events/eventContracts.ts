@@ -4,7 +4,6 @@
  * backend/app/events), so Demo Mode and the live API read the same.
  */
 import type { EventScheduleInput } from './eventSchedule';
-import type { EventScoringInput } from './scoringDraft';
 import type { TicketingConfigInput, TicketVerification } from './ticketVerification';
 import type {
   CheckInMode,
@@ -99,7 +98,7 @@ export type CreateEventRequest = {
   check_in_mode?: CheckInMode;
   /** Phase 15: optional 3rd-party ticketing API, saved with the event. */
   ticketing_verification?: TicketingConfigInput | null;
-} & EventScheduleInput & Partial<EventScoringInput>;
+} & EventScheduleInput;
 
 export type CreateEventTicketsRequest =
   | { mode: 'generate'; role_type: TicketRoleType; count: number }

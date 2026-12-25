@@ -72,7 +72,7 @@ INSERT INTO public.user_role_assignments (id, user_id, user_type_code, event_id,
 
 -- 2. EVENTS (1 Archived + 1 Active Comifuro Demo)
 INSERT INTO public.events (id, name, description, status, min_stamp_spend_idr, admin_void_pin, cold_bounty_multiplier, hidden_bounty_bonus_idr, venue_zones, meetup_locations, event_date, start_date, end_date, event_time, venue_location, started_at, ended_at, created_by, created_at, updated_at) VALUES ('10000000-0000-4000-8000-000000000001', 'Creators Super Fest 2024', 'Jakarta flagship creator exhibition & cosplay rally (Archived historical standings).', 'archived', 25000, '882024', 1.25, 25000, ARRAY['Main Stage', 'Creator Alley', 'Cosplay Zone']::TEXT[], ARRAY['Main Stage', 'Photo Zone A', 'Cosplay Lounge', 'Food Court']::TEXT[], '2024-11-16T09:00:00.000Z', '2024-11-16', '2024-11-17', '10:00 – 20:00 WIB', 'JIExpo Kemayoran, Hall C, Jakarta', '2024-11-16T09:00:00.000Z', '2024-11-16T19:00:00.000Z', '20000000-0000-4000-8000-000000000001', '2024-11-15T09:00:00.000Z', '2024-11-16T19:00:00.000Z') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.events (id, name, description, status, min_stamp_spend_idr, admin_void_pin, cold_bounty_multiplier, hidden_bounty_bonus_idr, venue_zones, meetup_locations, event_date, start_date, end_date, event_time, venue_location, started_at, ended_at, created_by, created_at, updated_at) VALUES ('10000000-0000-4000-8000-000000000002', 'Comifuro Demo', 'Live doujin, illustration, cosplay & indie merch rally powered by Dual-IDR POS tracking.', 'active', 20000, '123456', 1.25, 25000, ARRAY['Main Stage', 'Photo Zone A', 'Photo Zone B', 'Cosplay Lounge', 'Food Court']::TEXT[], ARRAY['Main Stage', 'Photo Zone A', 'Cosplay Lounge', 'Food Court']::TEXT[], '2025-05-17T10:00:00.000Z', '2026-12-05', '2026-12-06', '10:00 – 18:00 WIB', 'ICE BSD City, Hall 5–7, Tangerang', '2025-05-17T10:00:00.000Z', NULL, '20000000-0000-4000-8000-000000000001', '2025-05-15T10:00:00.000Z', '2025-05-17T13:00:00.000Z') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.events (id, name, description, status, min_stamp_spend_idr, admin_void_pin, cold_bounty_multiplier, hidden_bounty_bonus_idr, venue_zones, meetup_locations, event_date, start_date, end_date, event_time, venue_location, started_at, ended_at, created_by, created_at, updated_at) VALUES ('10000000-0000-4000-8000-000000000002', 'Comifuro Demo', 'Live doujin, illustration, cosplay & indie merch rally with booth stamps and a Rupiah leaderboard.', 'active', 20000, '123456', 1.25, 25000, ARRAY['Main Stage', 'Photo Zone A', 'Photo Zone B', 'Cosplay Lounge', 'Food Court']::TEXT[], ARRAY['Main Stage', 'Photo Zone A', 'Cosplay Lounge', 'Food Court']::TEXT[], '2025-05-17T10:00:00.000Z', '2026-12-05', '2026-12-06', '10:00 – 18:00 WIB', 'ICE BSD City, Hall 5–7, Tangerang', '2025-05-17T10:00:00.000Z', NULL, '20000000-0000-4000-8000-000000000001', '2025-05-15T10:00:00.000Z', '2025-05-17T13:00:00.000Z') ON CONFLICT (id) DO NOTHING;
 
 -- 3. TICKET UIDS (Includes TKT-DEMO-BYR & TKT-DEMO-SLR)
 INSERT INTO public.ticket_uids (id, event_id, uid_code, role_type, claimed_by_user_id, claimed_at, created_at) VALUES ('80000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002', 'TKT-DEMO-BYR', 'buyer', NULL, NULL, '2025-05-16T10:00:00.000Z') ON CONFLICT (id) DO NOTHING;
@@ -324,8 +324,8 @@ INSERT INTO public.transaction_items (id, transaction_id, tenant_item_id, item_n
 INSERT INTO public.transaction_items (id, transaction_id, tenant_item_id, item_name_snapshot, unit_price_idr, quantity, subtotal_idr, created_at) VALUES ('61000000-0000-4000-8000-000000430001', '60000000-0000-4000-8000-000000001402', '50000000-0000-4000-8000-000000000401', 'LED Star Hairpin', 45000, 1, 45000, '2025-05-17T12:30:10.000Z') ON CONFLICT (id) DO NOTHING;
 
 -- 11. EVENT CHAT MESSAGES (Announcements & Meetup Board)
-INSERT INTO public.event_chat_messages (id, event_id, sender_user_id, sender_username, sender_role, message_type, announcement_text, target_character, target_location, target_activity, interested_user_ids, is_pinned, created_at) VALUES ('90000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', 'ComifuroAdmin', 'organizer', 'admin_announcement', 'Welcome to Comifuro Demo! Visit 3 distinct booths within 60 minutes to activate a 1.25x Leaderboard Spend Multiplier!', NULL, NULL, NULL, ARRAY['20000000-0000-4000-8000-000000000201', '20000000-0000-4000-8000-000000000202', '20000000-0000-4000-8000-000000000204']::UUID[], TRUE, '2025-05-17T10:02:00.000Z') ON CONFLICT (id) DO NOTHING;
-INSERT INTO public.event_chat_messages (id, event_id, sender_user_id, sender_username, sender_role, message_type, announcement_text, target_character, target_location, target_activity, interested_user_ids, is_pinned, created_at) VALUES ('90000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', 'ComifuroAdmin', 'organizer', 'admin_announcement', 'GOLD COLD-BOOTH BOUNTY LIVE (30m): Booth C-09 Shibuya Vinyl & Pins and Booth D-02 Chibi Charm Atelier now grant a 1.25x Leaderboard Spend Boost!', NULL, NULL, NULL, ARRAY['20000000-0000-4000-8000-000000000201', '20000000-0000-4000-8000-000000000206']::UUID[], TRUE, '2025-05-17T11:10:00.000Z') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.event_chat_messages (id, event_id, sender_user_id, sender_username, sender_role, message_type, announcement_text, target_character, target_location, target_activity, interested_user_ids, is_pinned, created_at) VALUES ('90000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', 'ComifuroAdmin', 'organizer', 'admin_announcement', 'Welcome to Comifuro Demo! Collect a stamp at every booth. The leaderboard ranks everybody by the Rupiah they spent.', NULL, NULL, NULL, ARRAY['20000000-0000-4000-8000-000000000201', '20000000-0000-4000-8000-000000000202', '20000000-0000-4000-8000-000000000204']::UUID[], TRUE, '2025-05-17T10:02:00.000Z') ON CONFLICT (id) DO NOTHING;
+INSERT INTO public.event_chat_messages (id, event_id, sender_user_id, sender_username, sender_role, message_type, announcement_text, target_character, target_location, target_activity, interested_user_ids, is_pinned, created_at) VALUES ('90000000-0000-4000-8000-000000000002', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000001', 'ComifuroAdmin', 'organizer', 'admin_announcement', 'GOLD COLD-BOOTH BOUNTY LIVE (30m): Booth C-09 Shibuya Vinyl & Pins and Booth D-02 Chibi Charm Atelier are in the spotlight. Stop by!', NULL, NULL, NULL, ARRAY['20000000-0000-4000-8000-000000000201', '20000000-0000-4000-8000-000000000206']::UUID[], TRUE, '2025-05-17T11:10:00.000Z') ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.event_chat_messages (id, event_id, sender_user_id, sender_username, sender_role, message_type, announcement_text, target_character, target_location, target_activity, interested_user_ids, is_pinned, created_at) VALUES ('90000000-0000-4000-8000-000000000003', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000202', 'SoraAoi', 'buyer', 'looking_for', NULL, 'Ahri (Spirit Blossom)', 'Photo Zone A', 'Photoshoot', ARRAY['20000000-0000-4000-8000-000000000204', '20000000-0000-4000-8000-000000000208']::UUID[], FALSE, '2025-05-17T10:45:00.000Z') ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.event_chat_messages (id, event_id, sender_user_id, sender_username, sender_role, message_type, announcement_text, target_character, target_location, target_activity, interested_user_ids, is_pinned, created_at) VALUES ('90000000-0000-4000-8000-000000000004', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000203', 'KenjiWatanabe', 'buyer', 'looking_for', NULL, 'Leon S. Kennedy', 'Booth B-12 (Starlight Cosplay Props)', 'Reels / TikTok Collab', ARRAY['20000000-0000-4000-8000-000000000201', '20000000-0000-4000-8000-000000000104']::UUID[], FALSE, '2025-05-17T11:06:00.000Z') ON CONFLICT (id) DO NOTHING;
 INSERT INTO public.event_chat_messages (id, event_id, sender_user_id, sender_username, sender_role, message_type, announcement_text, target_character, target_location, target_activity, interested_user_ids, is_pinned, created_at) VALUES ('90000000-0000-4000-8000-000000000005', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000101', 'KitsuneInk', 'merchant', 'looking_for', NULL, 'Naruto / Sasuke Duo', 'Booth A-01 (Kitsune Ink Studio)', 'Group Meetup', ARRAY['20000000-0000-4000-8000-000000000205', '20000000-0000-4000-8000-000000000209', '20000000-0000-4000-8000-000000000211']::UUID[], FALSE, '2025-05-17T11:38:00.000Z') ON CONFLICT (id) DO NOTHING;
@@ -359,7 +359,7 @@ WHERE id = '31000000-0000-4000-8000-000000000004' AND supporter_board_visibility
 INSERT INTO public.booth_supporter_perks (id, tenant_id, event_id, buyer_user_id, perk_claimed, perk_note, claimed_at) VALUES ('80000000-0000-4000-8000-000000000001', '31000000-0000-4000-8000-000000000001', '10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000206', TRUE, 'Signed cheki', '2025-05-17T12:30:00.000Z') ON CONFLICT DO NOTHING;
 INSERT INTO public.booth_supporter_perks (id, tenant_id, event_id, buyer_user_id, perk_claimed, perk_note, claimed_at) VALUES ('80000000-0000-4000-8000-000000000002', '31000000-0000-4000-8000-000000000001', NULL, '20000000-0000-4000-8000-000000000201', TRUE, 'Shoutout + free sticker', '2025-05-17T12:30:00.000Z') ON CONFLICT DO NOTHING;
 
--- 14. PHASE 19 STANDINGS: the leaderboard rollups of the sales above. The API
+-- 14. STANDINGS (Phase 19, 20): the leaderboard rollups of the sales above. The API
 --     keeps them up to date from here on.
 INSERT INTO public.booth_supporter_standings (
     scope_type, brand_id, event_id_key, user_id,
@@ -384,27 +384,20 @@ WHERE tx.status = 'completed'
 GROUP BY GROUPING SETS ((te.tenant_id, ep.user_id, tx.event_id), (te.tenant_id, ep.user_id))
 ON CONFLICT DO NOTHING;
 
--- Points by each event's scoring rules (backend/app/sales/scoring.py).
 INSERT INTO public.event_user_standings (
-    event_id, user_id, total_points, unique_stamps, total_spend_idr, first_tx_at, last_tx_at
-) VALUES
-    ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000204', 188, 2, 150000, '2024-11-16T10:55:00.000Z', '2024-11-16T10:55:00.000Z'),
-    ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000201', 150, 2, 225000, '2024-11-16T10:00:00.000Z', '2024-11-16T10:00:00.000Z'),
-    ('10000000-0000-4000-8000-000000000001', '20000000-0000-4000-8000-000000000202', 150, 2, 165000, '2024-11-16T10:30:00.000Z', '2024-11-16T10:30:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000201', 1326, 8, 1310000, '2025-05-17T10:20:00.000Z', '2025-05-17T11:42:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000202', 864, 6, 1200000, '2025-05-17T10:22:00.000Z', '2025-05-17T11:48:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000203', 676, 5, 1010000, '2025-05-17T10:25:00.000Z', '2025-05-17T11:32:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000206', 537, 4, 600000, '2025-05-17T11:00:00.000Z', '2025-05-17T11:52:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000204', 525, 4, 800000, '2025-05-17T10:30:00.000Z', '2025-05-17T11:12:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000205', 488, 4, 720000, '2025-05-17T10:45:00.000Z', '2025-05-17T11:30:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000207', 300, 3, 550000, '2025-05-17T11:10:00.000Z', '2025-05-17T12:15:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000208', 300, 3, 470000, '2025-05-17T11:18:00.000Z', '2025-05-17T12:22:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000209', 300, 3, 410000, '2025-05-17T11:20:00.000Z', '2025-05-17T12:25:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000210', 300, 3, 330000, '2025-05-17T11:35:00.000Z', '2025-05-17T12:38:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000214', 254, 3, 110000, '2025-05-17T12:30:00.000Z', '2025-05-17T12:30:10.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000212', 157, 2, 200000, '2025-05-17T12:00:00.000Z', '2025-05-17T12:12:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000211', 150, 2, 240000, '2025-05-17T11:58:00.000Z', '2025-05-17T11:58:00.000Z'),
-    ('10000000-0000-4000-8000-000000000002', '20000000-0000-4000-8000-000000000213', 150, 2, 140000, '2025-05-17T12:20:00.000Z', '2025-05-17T12:20:00.000Z')
+    event_id, user_id, total_spend_idr, unique_stamps, first_tx_at, last_tx_at
+)
+SELECT
+    ep.event_id,
+    ep.user_id,
+    SUM(tx.actual_amount_idr)::BIGINT,
+    (SELECT COUNT(*) FROM public.stamps st WHERE st.participant_id = ep.id)::INTEGER,
+    MIN(tx.created_at),
+    MAX(tx.created_at)
+FROM public.transactions tx
+JOIN public.event_participants ep ON ep.id = tx.participant_id
+WHERE tx.status = 'completed'
+GROUP BY ep.id
 ON CONFLICT DO NOTHING;
 
 COMMIT;

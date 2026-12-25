@@ -251,20 +251,15 @@ Each `Event` includes `meetup_locations`; each `TenantEvent` includes server-com
 ```
 
 ### `GET /api/events/:eventId/leaderboard`
-Fetch ranked public leaderboard standings for an event (privacy-safe: omits `actual_spent_idr`). Users with `anonymous_leaderboard = true` appear with `"username": "Anonymous"` and an id that is not their account id; ranking is computed before masking.
+Fetch the event leaderboard (privacy-safe: omits `actual_spent_idr`). Users with `anonymous_leaderboard = true` appear with `"username": "Anonymous"`, no photo and an id that is not their account id; ranking is computed before masking.
 
-Ranked by `points`, then stamps, then the earliest first purchase, then the user id. `leaderboard_idr` is still returned but does not decide the rank. Answers `503` until migration 017 is applied.
+**Pure Rupiah (Phase 20, migration 018).** Ranked by `total_spend_idr`: the exact Rupiah of a visitor's completed sales at the event. No points, multiplier, bonus or per-booth cap. Ties go to more stamps, then the earliest first purchase, then the user id. Voided sales and unclaimed walk-ups count for nobody. Visitors without a purchase are listed after everybody who bought.
 
-**Points (Phase 17a, migration 014).** Computed from the completed sales. Since Phase 19 each visitor's total is kept in `event_user_standings` and recomputed from their own sales in the transaction of every sale, claim, revoke and void; editing the event's rules recomputes the event. Per visitor and booth:
+`gap_to_next_rank_idr` is the least extra spend that passes the visitor one rank ahead (`null` for #1).
 
-1. `stamp_bonus_points` (default 100) once, on the first sale of at least `min_stamp_spend_idr` (`0` = any purchase).
-2. +1 per `spend_point_step` Rupiah (default 2000), counting at most `max_pointable_spend_per_booth` (default 100000, `null` = no cap) across all their sales at that booth.
-3. Each sale's points are multiplied by its `multiplier_applied` (1.25x streak, Gold Boost).
-4. A hidden bounty adds `floor(hidden_bounty_bonus_idr / spend_point_step)` outside the cap and multiplier.
+Totals are kept in `event_user_standings` and recomputed from the visitor's own sales in the transaction of every sale, claim, revoke and void. Answers `503` until migrations 017 and 018 are applied.
 
-Example: Rp 15.000.000 at one booth = 150 points; three booths at Rp 40.000 each, the third with the streak = 390.
-
-`EventParticipant` payloads carry the same total as `leaderboard_points` (`null` when the endpoint does not compute it).
+`EventParticipant` payloads carry the same standing as `total_spend_idr`, `stamps_count`, `rank_position` and `gap_to_next_rank_idr` (all `null` when the endpoint does not compute them). Show `total_spend_idr` as a visitor's total, never `actual_spent_idr`: that one is masked to `0` for other people.
 
 **Response (`200 OK`):**
 ```json
@@ -276,11 +271,11 @@ Example: Rp 15.000.000 at one booth = 150 points; three booths at Rp 40.000 each
       "event_id": "event-uuid",
       "user_id": "user-uuid",
       "username": "RizkyPatron",
-      "points": 515,
-      "leaderboard_idr": 625000,
-      "streak_expires_at": "2025-05-01T12:30:00.000Z",
-      "stamps_count": 4,
-      "rank_position": 1
+      "total_spend_idr": 720000,
+      "stamps_count": 8,
+      "rank_position": 5,
+      "gap_to_next_rank_idr": 80001,
+      "avatar_url": null
     }
   ]
 }
@@ -336,7 +331,6 @@ New ticket codes have 8 random characters (`TKT-XXXXXXXX-SLR`); older, shorter o
     "qr_code": "EV-9X4K2M",
     "actual_spent_idr": 0,
     "leaderboard_idr": 0,
-    "streak_expires_at": null,
     "created_at": "2025-05-01T10:00:00.000Z",
     "updated_at": "2025-05-01T10:00:00.000Z"
   },
@@ -633,7 +627,7 @@ Rules:
 - **Server-side pricing (Phase 9):** lines with a `tenant_item_id` are priced from the booth brand's current menu (`tenant_items.price_idr` / `item_name`); client-sent `unit_price_idr`, `item_name` and `actual_amount_idr` are ignored for them. Ad-hoc lines (`tenant_item_id: null`) keep the typed amount. The order total is always the server-computed sum. Catalog items from another brand (or unknown ids) are `422`; a total of zero is `422`.
 - `items` omitted / `null` / `[]` stores a single `"Custom Amount"` line for `actual_amount_idr`.
 - A visitor can hold at most one booth stamp per booth (unique index + `ON CONFLICT DO NOTHING`), even under concurrent checkouts.
-- Minimum stamp spend, 60-minute streak, cooldown, cold-booth and hidden-bounty rules are unchanged.
+- Minimum stamp spend, cooldown, cold-booth and hidden-bounty rules are unchanged. The 60-minute streak is gone (Phase 20). `leaderboard_amount_idr`, `multiplier_applied` and `hidden_bounty_bonus_idr` record Gold Boosts and Hidden Bounties for the ledger; they do not affect the leaderboard, which adds up `actual_amount_idr`.
 - Legacy keys `tenant_id` (booth id) and `item_summary` (`item_id` → `tenant_item_id`) are still accepted, so pre-Phase-1 offline queues replay correctly.
 
 **Request Body:**
@@ -699,13 +693,10 @@ Rules:
   "unlocked_stamp": { "...Stamp (tenant_event_id set) | null" },
   "hidden_bounty_triggered": false,
   "hidden_bounty_bonus_idr": 0,
-  "points_awarded": 34,
   "unlocked_albums": [ { "album_id": "album-uuid", "title": "Twilight Shrine: Fox Spirit" } ]
 }
 ```
 `unlocked_albums` (Phase 17b) lists the photo packs this sale put into the visitor's My Collection. A walk-up sale unlocks nothing until its Claim QR is claimed; the claim response carries the same field. Each receipt line has the `digital_album_id` it sold (`null` for plain merch).
-
-`points_awarded` is what this sale added to the visitor's leaderboard points (`0` for an unclaimed walk-up).
 
 **Claiming a walk-up receipt** (`POST /api/orders/claim`): at an `open` event the claim also creates the pass, and the response has `"joined_event": true`. At a `ticket_required` event it is `428` until the visitor checks in; the token is not used up.
 
@@ -823,7 +814,7 @@ Create a new draft convention event.
 
 **Schedule & venue (migration 008), all optional:** `start_date` / `end_date` are ISO dates (`YYYY-MM-DD`); `end_date` is only for multi-day events, needs a `start_date` on or before it, and is stored as `null` when equal to it. `event_time` (max 60 chars) and `venue_location` (max 160 chars) are free text, whitespace-collapsed; blank means "not set". Violations return `422`. Every `Event` response carries the four fields (`null` when unset). Sending them before migration 008 is applied returns `503`.
 
-**Leaderboard scoring (migration 014), all optional:** `stamp_bonus_points` (0 to 1,000,000, default 100), `spend_point_step` (1 to 1,000,000,000, default 2000) and `max_pointable_spend_per_booth` (0 to 1,000,000,000, default 100000, `null` = no cap). See the leaderboard endpoint for how they are used.
+**Removed in Phase 20:** `stamp_bonus_points`, `spend_point_step` and `max_pointable_spend_per_booth`. The columns stay in the database, unused; older clients that still send them are not refused, the values are ignored.
 
 **Response (`201 Created` / `200 OK`):**
 ```json
@@ -833,7 +824,7 @@ Create a new draft convention event.
 ```
 
 ### `PATCH /api/organizer/events/:eventId`
-Partially update an event's configuration. Organizer only. Supports `meetup_locations`, the scoring fields above (`"max_pointable_spend_per_booth": null` removes the cap; every sale so far is re-scored) and the schedule fields `start_date`, `end_date`, `event_time`, `venue_location` (written only when sent; `null` / `""` clears; the date range is checked against the stored values).
+Partially update an event's configuration. Organizer only. Supports `meetup_locations` and the schedule fields `start_date`, `end_date`, `event_time`, `venue_location` (written only when sent; `null` / `""` clears; the date range is checked against the stored values).
 
 **Request Body:**
 ```json

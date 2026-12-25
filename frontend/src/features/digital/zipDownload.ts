@@ -1,5 +1,4 @@
 /** Downloads: one photo, or a whole pack zipped here in the browser. */
-import { Zip, ZipPassThrough } from 'fflate';
 import { ApiHttpError } from '../../services/api/http';
 import { digitalApi } from './digitalApi';
 import { uniqueFilenames } from './photoRules';
@@ -28,6 +27,9 @@ export const zipProgressLabel = (packed: number, total: number) =>
  */
 export async function zipPhotos(photos: readonly ZipSource[], options: ZipOptions): Promise<Blob> {
   const { signal, onProgress, fetchPhoto = fetchMaster } = options;
+  // Only "Download All" needs the ZIP library.
+  const { Zip, ZipPassThrough } = await import('fflate');
+  signal.throwIfAborted();
   const parts: Blob[] = [];
   let chunks: Uint8Array[] = [];
   let failure: Error | null = null;

@@ -11,8 +11,7 @@ from .common import (
     DEFAULT_MEETUP_LOCATIONS,
     EVENT_DESCRIPTION_MAX_LENGTH,
     EVENT_TIME_MAX_LENGTH,
-    MAX_SCORING_IDR,
-    MAX_STAMP_BONUS_POINTS,
+    MAX_EVENT_IDR_SETTING,
     MAX_TICKETS_PER_IMPORT,
     MAX_VENUE_NAMES,
     TICKET_CODE_MAX_LENGTH,
@@ -36,11 +35,6 @@ from .domain import (
     TicketUidOut,
     TransactionOut,
     UserOut,
-)
-from ..sales.scoring import (
-    DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH,
-    DEFAULT_SPEND_POINT_STEP,
-    DEFAULT_STAMP_BONUS_POINTS,
 )
 from .ticketing import TicketVerificationOut, TicketingConfigIn
 
@@ -184,18 +178,12 @@ class EventScheduleFields(BaseModel):
 class CreateEventRequest(EventScheduleFields):
     name: str = Field(min_length=2, max_length=120)
     description: str = Field(default="", max_length=EVENT_DESCRIPTION_MAX_LENGTH)
-    min_stamp_spend_idr: int = Field(ge=0, le=MAX_SCORING_IDR)
-    stamp_bonus_points: int = Field(default=DEFAULT_STAMP_BONUS_POINTS, ge=0, le=MAX_STAMP_BONUS_POINTS)
-    spend_point_step: int = Field(default=DEFAULT_SPEND_POINT_STEP, gt=0, le=MAX_SCORING_IDR)
-    # null = no cap.
-    max_pointable_spend_per_booth: int | None = Field(
-        default=DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH, ge=0, le=MAX_SCORING_IDR
-    )
+    min_stamp_spend_idr: int = Field(ge=0, le=MAX_EVENT_IDR_SETTING)
     admin_void_pin: str = Field(min_length=4, max_length=32)
     # Left out: ticket-only when the event verifies tickets, else open.
     check_in_mode: CheckInMode | None = None
     cold_bounty_multiplier: float = Field(default=1.5, ge=1.0, le=5.0)
-    hidden_bounty_bonus_idr: int = Field(default=25000, ge=0, le=MAX_SCORING_IDR)
+    hidden_bounty_bonus_idr: int = Field(default=25000, ge=0, le=MAX_EVENT_IDR_SETTING)
     venue_zones: list[Annotated[str, Field(max_length=VENUE_NAME_MAX_LENGTH)]] | None = Field(
         default=None, max_length=MAX_VENUE_NAMES
     )
@@ -217,16 +205,11 @@ class CreateEventRequest(EventScheduleFields):
 
 class UpdateEventRequest(EventScheduleFields):
     """Partial update: omitted fields leave stored values unchanged.
-
-    `max_pointable_spend_per_booth: null` removes the cap; null for the other
-    two scoring fields and for check_in_mode means unchanged.
+    null for check_in_mode means unchanged.
     """
 
     check_in_mode: CheckInMode | None = None
     meetup_locations: list[str] | None = None
-    stamp_bonus_points: int | None = Field(default=None, ge=0, le=MAX_STAMP_BONUS_POINTS)
-    spend_point_step: int | None = Field(default=None, gt=0, le=MAX_SCORING_IDR)
-    max_pointable_spend_per_booth: int | None = Field(default=None, ge=0, le=MAX_SCORING_IDR)
 
     @field_validator("meetup_locations")
     @classmethod

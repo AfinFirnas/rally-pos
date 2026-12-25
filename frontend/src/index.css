@@ -35,7 +35,6 @@
     --bg-canvas: #0b1026;
     --bg-surface-1: #131a38;
     --bg-surface-2: #1b2350;
-    --bg-chrome: rgba(11, 16, 38, 0.72);
     --border-subtle: rgba(110, 90, 147, 0.28);
     --border-strong: #3a3f7a;
     --text-primary: #f8fafc;
@@ -62,7 +61,7 @@
     --tm-raised: 27 35 80;
     --tm-overlay: 23 31 69;
     --tm-chrome: 11 16 38;
-    --tm-chrome-alpha: 0.72;
+    --tm-chrome-low: 39 37 69;
     --tm-scrim: 3 5 15;
     --tm-line: 110 90 147;
     --tm-line-alpha: 0.28;
@@ -103,7 +102,6 @@
     --bg-canvas: #04060f;
     --bg-surface-1: #0a1024;
     --bg-surface-2: #14213f;
-    --bg-chrome: rgba(4, 6, 15, 0.72);
     --border-subtle: rgba(59, 130, 246, 0.16);
     --border-strong: #22355e;
     --text-primary: #f8fafc;
@@ -130,7 +128,7 @@
     --tm-raised: 20 33 63;
     --tm-overlay: 14 22 48;
     --tm-chrome: 4 6 15;
-    --tm-chrome-alpha: 0.72;
+    --tm-chrome-low: 12 19 37;
     --tm-scrim: 0 0 0;
     --tm-line: 59 130 246;
     --tm-line-alpha: 0.16;
@@ -179,7 +177,6 @@
     --bg-canvas: #160e26;
     --bg-surface-1: #211538;
     --bg-surface-2: #2b1b4a;
-    --bg-chrome: rgba(22, 14, 38, 0.8);
     --border-subtle: rgba(232, 85, 74, 0.22);
     --border-strong: #562751;
     --text-primary: #fff7f2;
@@ -202,8 +199,8 @@
     --tm-surface: 33 21 56;
     --tm-raised: 43 27 74;
     --tm-overlay: 38 24 63;
-    --tm-chrome: 22 14 38;
-    --tm-chrome-alpha: 0.8;
+    --tm-chrome: 23 15 40;
+    --tm-chrome-low: 45 22 42;
     --tm-scrim: 10 5 18;
     --tm-line: 232 85 74;
     --tm-line-alpha: 0.22;
@@ -244,7 +241,6 @@
     --bg-canvas: #f7efe2;
     --bg-surface-1: #ffffff;
     --bg-surface-2: #edf2f7;
-    --bg-chrome: rgba(255, 255, 255, 0.72);
     --border-subtle: rgba(51, 65, 85, 0.22);
     --border-strong: rgba(51, 65, 85, 0.42);
     --text-primary: #0f172a;
@@ -270,8 +266,8 @@
     --tm-surface: 255 255 255;
     --tm-raised: 237 242 247;
     --tm-overlay: 255 255 255;
-    --tm-chrome: 255 255 255;
-    --tm-chrome-alpha: 0.72;
+    --tm-chrome: 224 235 246;
+    --tm-chrome-low: 253 250 247;
     --tm-scrim: 15 23 42;
     /* line = rgba(51, 65, 85, 0.22); line-strong = rgba(51, 65, 85, 0.42) composited on white */
     --tm-line: 51 65 85;
@@ -320,9 +316,9 @@
   }
 
   /*
-   * The sky canvas. Desktop paints the gradient on <body> with a fixed
-   * attachment; touch devices (where background-attachment: fixed jitters or is
-   * ignored) get a fixed full-viewport layer behind all content instead.
+   * The sky canvas: one fixed full-viewport layer behind all content. It is
+   * painted once and the page scrolls over it. (background-attachment: fixed on
+   * <body> repaints the whole gradient, and every card on it, on each frame.)
    */
   html {
     background-color: var(--bg-canvas);
@@ -332,29 +328,20 @@
   body {
     min-height: 100vh;
     min-height: 100dvh;
-    background-color: var(--bg-canvas);
-    background-image: var(--sky-noise), var(--sky-gradient);
-    background-attachment: fixed, fixed;
-    background-repeat: repeat, no-repeat;
-    background-size: 160px 160px, 100% 100%;
     color: var(--text-primary);
     font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
   }
 
-  @media (hover: none), (pointer: coarse) {
-    body {
-      background: transparent;
-    }
-    body::before {
-      content: '';
-      position: fixed;
-      inset: 0;
-      z-index: -1;
-      background-image: var(--sky-noise), var(--sky-gradient);
-      background-repeat: repeat, no-repeat;
-      background-size: 160px 160px, 100% 100%;
-      pointer-events: none;
-    }
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background-image: var(--sky-noise), var(--sky-gradient);
+    background-repeat: repeat, no-repeat;
+    background-size: 160px 160px, 100% 100%;
+    pointer-events: none;
+    will-change: transform;
   }
 
   /* Set for two frames by applyTheme() so the whole UI swaps skies at once. */
@@ -477,21 +464,29 @@
     @apply text-ink after:absolute after:inset-x-2 after:bottom-0 after:h-0.5 after:rounded-full after:bg-brand after:content-[''];
   }
 
-  /* Frosted navigation chrome: the sky glows softly through it. */
+  /*
+   * Navigation bars. No backdrop-filter anywhere in the app: a blur behind a bar
+   * that content scrolls under is recomputed on every frame. The colors are what
+   * the frosted bars looked like over each sky, mixed once: --tm-chrome over the
+   * top of the sky, --tm-chrome-low over the bottom.
+   */
   .sky-chrome {
-    @apply bg-chrome backdrop-blur-md;
+    background-color: rgb(var(--tm-chrome));
+  }
+  .sky-chrome-low {
+    background-color: rgb(var(--tm-chrome-low));
   }
 
   /*
-   * Glass plate for page titles, breadcrumbs and helper text that would
+   * Plate for page titles, breadcrumbs and helper text that would
    * otherwise float on the raw gradient (e.g. low on Sunset Fire's #FFB45E).
    */
   .sky-glass {
-    @apply rounded-2xl border border-line bg-surface/90 backdrop-blur-md;
+    @apply rounded-2xl border border-line bg-surface/90;
   }
-  /* Compact glass pill for a section heading row that sits on the sky. */
+  /* Compact pill for a section heading row that sits on the sky. */
   .sky-heading {
-    @apply inline-flex max-w-full items-center gap-2 rounded-xl border border-line bg-surface/90 px-3 py-1.5 backdrop-blur-md;
+    @apply inline-flex max-w-full items-center gap-2 rounded-xl border border-line bg-surface/90 px-3 py-1.5;
   }
 
   /* Faint tints layered over a solid surface (keeps cards opaque on the sky). */
@@ -519,6 +514,14 @@
 }
 
 @layer utilities {
+  /*
+   * Items of lists that can get long: a change inside one never relayouts or
+   * repaints its neighbors. Not content-visibility: auto; that was measured to
+   * double the scrolling work on these lists (rows get painted as they enter).
+   */
+  .contain-item {
+    contain: content;
+  }
   .no-scrollbar::-webkit-scrollbar {
     display: none;
   }
@@ -718,7 +721,7 @@
   color: #fff;
   background-image: linear-gradient(135deg, rgb(var(--scale-flame-700)), rgb(var(--scale-danger-700)));
   box-shadow: 0 8px 24px -8px rgb(var(--scale-flame-700) / 0.6);
-  transition: transform 200ms var(--motion-ease), box-shadow 200ms var(--motion-ease);
+  transition: transform 200ms var(--motion-ease);
 }
 .landing-cta:hover {
   transform: translateY(-1px);
@@ -810,7 +813,7 @@
 }
 
 /*
- * Morning Haze navbar: the frosted bar sits over a blue sky, so step the
+ * Morning Haze navbar: the bar has the tint of the blue sky, so step the
  * section links and the theme / sync controls up to the strong ink tokens.
  */
 [data-theme='morning'] .landing-nav-link {

@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Megaphone, Send, X } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useSession } from '../../context/AppContext';
 import { isOrganizer } from '../../features/identity/roles';
 import {
   MEETUP_DURATION_DEFAULT_MINUTES,
@@ -41,7 +41,7 @@ export const MeetupComposerForm: React.FC<MeetupComposerFormProps> = ({
   senderRole,
   onMessageCreated,
 }) => {
-  const { currentUser } = useApp();
+  const { currentUser } = useSession();
   const viewerIsOrganizer = isOrganizer(currentUser);
 
   const [composerMode, setComposerMode] = useState<'announcement' | 'looking_for'>(() =>
@@ -205,7 +205,7 @@ export const MeetupComposerForm: React.FC<MeetupComposerFormProps> = ({
                 setAnnouncementText(e.target.value);
                 clearError();
               }}
-              placeholder="Share stage schedules, Gold Boost alerts, or closing reminders..."
+              placeholder="Share stage schedules, Gold Spotlight alerts, or closing reminders..."
               className="tm-input w-full px-3.5 py-2.5 text-sm"
             />
           </div>

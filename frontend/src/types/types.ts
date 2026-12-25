@@ -117,12 +117,6 @@ export interface Event {
   /** Migration 017. Missing (older APIs) = ticket_required. */
   check_in_mode?: CheckInMode;
   min_stamp_spend_idr: number;
-  /** Migration 014, leaderboard points (features/sales/scoring.ts). Missing = defaults. */
-  stamp_bonus_points?: number;
-  /** Rupiah per +1 spend point. */
-  spend_point_step?: number;
-  /** Spend per visitor per booth that earns points; null = no cap. */
-  max_pointable_spend_per_booth?: number | null;
   admin_void_pin: string;
   cold_bounty_multiplier: number;
   hidden_bounty_bonus_idr: number;
@@ -170,11 +164,18 @@ export interface EventParticipant {
   qr_code: string;
   actual_spent_idr: number;
   leaderboard_idr: number;
-  /** Event leaderboard points from the server; missing / null = compute them (scoring.ts). */
-  leaderboard_points?: number | null;
-  /** Stamps collected, from the server; missing / null = count dataset.stamps. */
+  /**
+   * The event leaderboard's figures (migration 018), from the server; missing /
+   * null = compute them from the sales (features/sales/eventStandings.ts).
+   * `total_spend_idr` is the only total to show: `actual_spent_idr` is masked
+   * to 0 on other people's passes.
+   */
+  total_spend_idr?: number | null;
+  /** Stamps collected; missing / null = count dataset.stamps. */
   stamps_count?: number | null;
-  streak_expires_at: string | null;
+  rank_position?: number | null;
+  /** Least extra spend to pass the next rank; null for #1 too. */
+  gap_to_next_rank_idr?: number | null;
   created_at: string;
   updated_at: string;
   /**
@@ -465,7 +466,7 @@ export type ClientDataset = Omit<
 };
 
 // ============================================================================
-// PUBLIC LEADERBOARD PROJECTION (PRIVACY-SAFE: NO actual_spent_idr)
+// EVENT LEADERBOARD ROW (ranked by confirmed Rupiah spend)
 // ============================================================================
 
 export interface LeaderboardEntry {
@@ -473,32 +474,25 @@ export interface LeaderboardEntry {
   event_id: string;
   user_id: string;
   username: string;
-  /** What the board ranks by (features/sales/scoring.ts). */
-  points: number;
-  leaderboard_idr: number;
-  streak_expires_at: string | null;
+  /** Confirmed, non-voided spend at the event: what the board ranks by. */
+  total_spend_idr: number;
+  /** Breaks ties; the check-in stamp counts too. */
   stamps_count: number;
-  /** Tie-break, when the sales are at hand (Demo Mode): the visitor's first purchase. */
+  /** Next tie-break, when the sales are at hand (Demo Mode): the visitor's first purchase. */
   first_purchase_ms?: number | null;
   /** 0 = not ranked yet. */
   rank_position: number;
+  /** Least extra spend that passes the visitor one rank up; null for #1. */
+  gap_to_next_rank_idr: number | null;
   /** Phase 6: profile photo; always null for anonymous users. */
   avatar_url?: string | null;
 }
 
 // ============================================================================
-// DUAL-IDR ENGINE, STREAK & ANTI-FRAUD DTOs
+// DUAL-IDR ENGINE & ANTI-FRAUD DTOs
 // ============================================================================
 
-export type MultiplierStackMode = 'additive' | 'multiplicative' | 'max';
-
 export interface LedgerEngineOptions {
-  multiplierStackMode?: MultiplierStackMode;
-  streakMultiplier?: number;
-  streakWindowMinutes?: number;
-  streakDurationMinutes?: number;
-  streakDistinctBoothsRequired?: number;
-  applyStreakOnActivatingPurchase?: boolean;
   cooldownSeconds?: number;
   crossBoothTeleportSeconds?: number;
   rapidFireWindowSeconds?: number;
@@ -552,45 +546,13 @@ export interface AntiFraudValidationResult {
   scansInBurstWindow: number;
 }
 
-export type StreakStatus = 'inactive' | 'already_active' | 'activated' | 'extended';
-
-export interface StreakEvaluationInput {
-  currentTenantEventId: string;
-  currentStreakExpiresAt: string | null;
-  recentParticipantTransactions: ReadonlyArray<
-    Pick<Transaction, 'tenant_event_id' | 'status' | 'created_at'>
-  >;
-  now?: Date | string | number;
-  options?: Pick<
-    LedgerEngineOptions,
-    | 'streakMultiplier'
-    | 'streakWindowMinutes'
-    | 'streakDurationMinutes'
-    | 'streakDistinctBoothsRequired'
-    | 'applyStreakOnActivatingPurchase'
-  >;
-}
-
-export interface StreakEvaluationResult {
-  isStreakActive: boolean;
-  status: StreakStatus;
-  distinctBoothsCount: number;
-  distinctBoothIds: string[];
-  multiplierFromStreak: number;
-  streakExpiresAt: string | null;
-  windowStartIso: string;
-}
-
 export interface DualIdrCheckoutInput {
   actualAmountIdr: number;
   event: Pick<
     Event,
     'id' | 'min_stamp_spend_idr' | 'cold_bounty_multiplier' | 'hidden_bounty_bonus_idr'
   >;
-  participant: Pick<
-    EventParticipant,
-    'id' | 'event_id' | 'actual_spent_idr' | 'leaderboard_idr' | 'streak_expires_at'
-  >;
+  participant: Pick<EventParticipant, 'id' | 'event_id' | 'actual_spent_idr' | 'leaderboard_idr'>;
   /** The booth (tenant_events row) the sale is booked against. */
   booth: Pick<
     TenantEvent,
@@ -613,7 +575,6 @@ export interface DualIdrCheckoutResult {
   allowed: boolean;
   blockReason: string | null;
   cooldown: AntiFraudValidationResult;
-  streak: StreakEvaluationResult;
   coldBooth: {
     isActive: boolean;
     multiplierFromColdBooth: number;
@@ -629,7 +590,6 @@ export interface DualIdrCheckoutResult {
   shouldUnlockBoothStamp: boolean;
   newParticipantActualSpentIdr: number;
   newParticipantLeaderboardIdr: number;
-  newStreakExpiresAt: string | null;
 }
 
 export interface VoidReversalInput {

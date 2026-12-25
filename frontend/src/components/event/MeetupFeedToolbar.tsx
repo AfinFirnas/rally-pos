@@ -72,7 +72,7 @@ export const MeetupFeedToolbar: React.FC<MeetupFeedToolbarProps> = ({
   const showToolbar = showMeetupFilters || pinnedAnnouncements.length > 0;
 
   return (
-    <div className="relative z-20 shrink-0 space-y-2 border-b border-line bg-chrome px-3 py-2.5 backdrop-blur-md">
+    <div className="relative z-20 shrink-0 space-y-2 border-b border-line bg-recess px-3 py-2.5">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <MessageSquare className="h-4 w-4 shrink-0 text-ink-muted" aria-hidden="true" />

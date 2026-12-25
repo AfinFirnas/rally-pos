@@ -1,14 +1,14 @@
-"""Leaderboard rollups (migration 017): booth_supporter_standings, event_user_standings.
+"""Leaderboard rollups: booth_supporter_standings (migration 017) and
+event_user_standings (017, in Rupiah since 018).
 
 Reads walk idx_booth_standings_rank / idx_event_standings_rank in board order
 and never add up sales. Writes rewrite one visitor's rows from that visitor's
-completed sales. Scoring stays in sales/scoring.py: this file only stores the
-points it is given.
+completed sales.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,8 +18,9 @@ Row = dict[str, Any]
 
 ALL_TIME_EVENT_KEY = "00000000-0000-0000-0000-000000000000"
 
-# Positive-only cache: once migration 017 is applied it does not go away.
+# Positive-only caches: once a migration is applied it does not go away.
 _standings_seen = False
+_event_standings_seen = False
 
 
 def standings_present(cur: Cursor[Row]) -> bool:
@@ -29,6 +30,24 @@ def standings_present(cur: Cursor[Row]) -> bool:
         cur.execute("SELECT to_regclass('public.event_user_standings') IS NOT NULL AS present")
         _standings_seen = bool(cur.fetchone()["present"])
     return _standings_seen
+
+
+def event_standings_present(cur: Cursor[Row]) -> bool:
+    """True once migration 018 is applied: event_user_standings without its points column."""
+    global _event_standings_seen
+    if not _event_standings_seen:
+        cur.execute(
+            """
+            SELECT to_regclass('public.event_user_standings') IS NOT NULL
+               AND NOT EXISTS (
+                   SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = 'public' AND table_name = 'event_user_standings'
+                     AND column_name = 'total_points'
+               ) AS present
+            """
+        )
+        _event_standings_seen = bool(cur.fetchone()["present"])
+    return _event_standings_seen
 
 
 @dataclass(frozen=True)
@@ -225,137 +244,107 @@ def recompute_supporter(cur: Cursor[Row], board: Board, user_id: Any) -> None:
 # ----------------------------------------------------------------------------
 # Event leaderboard
 # ----------------------------------------------------------------------------
-_EVENT_ENTRY_COLUMNS = """
-    ep.id AS participant_id, ep.event_id, ep.user_id, ep.leaderboard_idr, ep.streak_expires_at,
-    u.username, u.anonymous_leaderboard, u.avatar_url
-"""
+_EVENT_ENTRY_COLUMNS = "ep.id AS participant_id, ep.event_id, ep.user_id, u.username, u.anonymous_leaderboard, u.avatar_url"
+_EVENT_BOARD_ORDER = "s.total_spend_idr DESC, s.unique_stamps DESC, s.first_tx_at ASC, s.user_id ASC"
 
+# The inner query is idx_event_standings_rank in order; LIMIT NULL means everybody.
 EVENT_RANKED_SQL = f"""
     SELECT {_EVENT_ENTRY_COLUMNS},
-           s.total_points AS points, s.unique_stamps AS stamps_count, s.first_tx_at
-    FROM public.event_user_standings s
+           s.total_spend_idr, s.unique_stamps AS stamps_count, s.first_tx_at
+    FROM (
+        SELECT s.event_id, s.user_id, s.total_spend_idr, s.unique_stamps, s.first_tx_at
+        FROM public.event_user_standings s
+        WHERE s.event_id = %(event_id)s AND s.total_spend_idr > 0
+        ORDER BY {_EVENT_BOARD_ORDER}
+        LIMIT %(limit)s
+    ) s
     JOIN public.event_participants ep ON ep.event_id = s.event_id AND ep.user_id = s.user_id
     JOIN public.users u ON u.id = s.user_id
-    WHERE s.event_id = %(event_id)s AND s.total_points > 0
-    ORDER BY s.total_points DESC, s.unique_stamps DESC, s.first_tx_at ASC, s.user_id ASC
+    ORDER BY {_EVENT_BOARD_ORDER}
 """
 
-# Checked in, but nothing scored yet: listed below everybody with points.
+# Joined, but nothing bought yet: listed below everybody with a purchase.
 _EVENT_UNRANKED_SQL = f"""
     SELECT {_EVENT_ENTRY_COLUMNS},
-           0 AS points, s.first_tx_at,
+           0 AS total_spend_idr, NULL::TIMESTAMPTZ AS first_tx_at,
            (SELECT COUNT(*) FROM public.stamps st WHERE st.participant_id = ep.id)::INT AS stamps_count
     FROM public.event_participants ep
     JOIN public.users u ON u.id = ep.user_id
-    LEFT JOIN public.event_user_standings s ON s.event_id = ep.event_id AND s.user_id = ep.user_id
-    WHERE ep.event_id = %(event_id)s AND COALESCE(s.total_points, 0) = 0
+    WHERE ep.event_id = %(event_id)s
+      AND NOT EXISTS (
+          SELECT 1 FROM public.event_user_standings s
+          WHERE s.event_id = ep.event_id AND s.user_id = ep.user_id AND s.total_spend_idr > 0
+      )
 """
 
 
 def event_leaderboard(cur: Cursor[Row], event_id: Any) -> list[Row]:
-    """Everybody at the event: the ranked visitors in board order, then those without points."""
+    """Everybody at the event: the ranked visitors in board order, then those without a purchase."""
     rows: list[Row] = []
     for sql in (EVENT_RANKED_SQL, _EVENT_UNRANKED_SQL):
-        cur.execute(sql, {"event_id": event_id})
+        cur.execute(sql, {"event_id": event_id, "limit": None})
         rows.extend(cur.fetchall())
     return rows
 
 
-def event_points(cur: Cursor[Row], event_ids: Iterable[Any]) -> dict[tuple[str, str], int]:
-    """Points by (event id, user id); visitors without a sale are absent."""
+def event_totals(cur: Cursor[Row], event_ids: Iterable[Any]) -> dict[tuple[str, str], Row]:
+    """total_spend_idr and first_tx_at by (event id, user id); visitors without a sale are absent."""
     cur.execute(
         """
-        SELECT event_id, user_id, total_points FROM public.event_user_standings
+        SELECT event_id, user_id, total_spend_idr, first_tx_at FROM public.event_user_standings
         WHERE event_id = ANY(%s::UUID[])
         """,
         ([str(event_id) for event_id in event_ids],),
     )
-    return {(str(row["event_id"]), str(row["user_id"])): int(row["total_points"]) for row in cur.fetchall()}
+    return {(str(row["event_id"]), str(row["user_id"])): row for row in cur.fetchall()}
 
 
-def write_event_standings(cur: Cursor[Row], event_id: Any, points_by_participant: Mapping[str, int]) -> None:
-    """Rewrite the event rows of these visitors: the given points, the rest from
-    their completed sales and stamps. Visitors without a sale left lose their row."""
-    params = {
-        "event_id": event_id,
-        "participant_ids": list(points_by_participant),
-        "points": list(points_by_participant.values()),
-    }
+def recompute_event_visitor(cur: Cursor[Row], participant_id: Any) -> None:
+    """Rewrite one visitor's event row from their completed sales and stamps;
+    remove it when no sale is left."""
+    params = {"participant_id": participant_id}
     cur.execute(
         """
         INSERT INTO public.event_user_standings (
-            event_id, user_id, total_points, unique_stamps, total_spend_idr, first_tx_at, last_tx_at, updated_at
+            event_id, user_id, total_spend_idr, unique_stamps, first_tx_at, last_tx_at, updated_at
         )
         SELECT
             ep.event_id,
             ep.user_id,
-            given.points,
+            SUM(tx.actual_amount_idr)::BIGINT,
             (SELECT COUNT(*) FROM public.stamps st WHERE st.participant_id = ep.id)::INT,
-            sales.total_spend_idr,
-            sales.first_tx_at,
-            sales.last_tx_at,
+            MIN(tx.created_at),
+            MAX(tx.created_at),
             clock_timestamp()
-        FROM unnest(%(participant_ids)s::UUID[], %(points)s::BIGINT[]) AS given (participant_id, points)
-        JOIN public.event_participants ep ON ep.id = given.participant_id AND ep.event_id = %(event_id)s
-        CROSS JOIN LATERAL (
-            SELECT SUM(tx.actual_amount_idr)::BIGINT AS total_spend_idr,
-                   MIN(tx.created_at) AS first_tx_at,
-                   MAX(tx.created_at) AS last_tx_at
-            FROM public.transactions tx
-            WHERE tx.event_id = ep.event_id AND tx.participant_id = ep.id AND tx.status = 'completed'
-        ) sales
-        WHERE sales.total_spend_idr IS NOT NULL
+        FROM public.event_participants ep
+        JOIN public.transactions tx
+          ON tx.event_id = ep.event_id AND tx.participant_id = ep.id AND tx.status = 'completed'
+        WHERE ep.id = %(participant_id)s
+        GROUP BY ep.id
         ON CONFLICT (event_id, user_id) DO UPDATE SET
-            total_points = EXCLUDED.total_points,
-            unique_stamps = EXCLUDED.unique_stamps,
             total_spend_idr = EXCLUDED.total_spend_idr,
+            unique_stamps = EXCLUDED.unique_stamps,
             first_tx_at = EXCLUDED.first_tx_at,
             last_tx_at = EXCLUDED.last_tx_at,
             updated_at = EXCLUDED.updated_at
         """,
         params,
     )
-    cur.execute(
-        """
-        DELETE FROM public.event_user_standings s
-        USING public.event_participants ep
-        WHERE s.event_id = %(event_id)s
-          AND ep.id = ANY(%(participant_ids)s::UUID[])
-          AND ep.event_id = s.event_id AND ep.user_id = s.user_id
-          AND NOT EXISTS (
-              SELECT 1 FROM public.transactions tx
-              WHERE tx.event_id = ep.event_id AND tx.participant_id = ep.id AND tx.status = 'completed'
-          )
-        """,
-        params,
-    )
+    if cur.rowcount == 0:
+        cur.execute(
+            """
+            DELETE FROM public.event_user_standings s
+            USING public.event_participants ep
+            WHERE ep.id = %(participant_id)s AND s.event_id = ep.event_id AND s.user_id = ep.user_id
+            """,
+            params,
+        )
 
 
 # ----------------------------------------------------------------------------
-# What the write path reads and locks
+# What the write path locks
 # ----------------------------------------------------------------------------
 def lock_visitor(cur: Cursor[Row], user_id: Any) -> None:
     """One standings update per visitor at a time: their all-time row also
     counts sales at other booths and events that may be committing right now."""
     cur.execute("SELECT 1 FROM public.users WHERE id = %s FOR NO KEY UPDATE", (user_id,))
-
-
-def lock_scoring_rules(cur: Cursor[Row], event_id: Any) -> Row:
-    """The event with its current rules, kept from changing until this commits.
-    (An organizer's edit locks the event FOR UPDATE and then rescores it.)"""
-    cur.execute("SELECT * FROM public.events WHERE id = %s FOR KEY SHARE", (event_id,))
-    return cur.fetchone()
-
-
-def completed_event_sales(cur: Cursor[Row], event_id: Any) -> list[Row]:
-    """What scoring needs of every credited sale at the event."""
-    cur.execute(
-        """
-        SELECT id, participant_id, tenant_event_id, actual_amount_idr, multiplier_applied,
-               hidden_bounty_bonus_idr, status, created_at
-        FROM public.transactions
-        WHERE event_id = %s AND status = 'completed' AND participant_id IS NOT NULL
-        """,
-        (event_id,),
-    )
-    return cur.fetchall()

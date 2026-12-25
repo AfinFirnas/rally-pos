@@ -13,7 +13,6 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.sales.rules import (  # noqa: E402
     calculate_dual_idr_checkout,
-    compute_leaderboard_standing,
     evaluate_void_reversal,
 )
 from app.events.codes import generate_cryptographic_qr_code, generate_ticket_code  # noqa: E402
@@ -32,7 +31,6 @@ class LedgerTests(unittest.TestCase):
             "id": "part-1",
             "actual_spent_idr": 100_000,
             "leaderboard_idr": 100_000,
-            "streak_expires_at": None,
         }
 
     def _make_tenant(
@@ -89,7 +87,7 @@ class LedgerTests(unittest.TestCase):
         self.assertTrue(allowed.allowed)
         self.assertFalse(allowed.cooldown.cooldown_blocked)
 
-    def test_sixty_minute_three_booth_streak_and_additive_cold_bounty(self) -> None:
+    def test_cold_booth_boost_and_hidden_bounty_credit(self) -> None:
         cold_tenant = self._make_tenant(
             "tenant-c",
             is_cold_bounty=True,
@@ -98,41 +96,22 @@ class LedgerTests(unittest.TestCase):
             is_hidden_bounty=True,
             hidden_bounty_bonus_idr=25_000,
         )
-        recent_txs = [
-            {
-                "id": "tx-1",
-                "tenant_event_id": "tenant-a",
-                "status": "completed",
-                "created_at": self.now - timedelta(minutes=30),
-            },
-            {
-                "id": "tx-2",
-                "tenant_event_id": "tenant-b",
-                "status": "completed",
-                "created_at": self.now - timedelta(minutes=15),
-            },
-        ]
-
         result = calculate_dual_idr_checkout(
             actual_amount_idr=100_000,
             event=self.event,
             participant=self.participant,
             tenant=cold_tenant,
-            recent_participant_txs=recent_txs,
+            recent_participant_txs=[],
             now=self.now,
         )
         self.assertTrue(result.allowed)
-        self.assertTrue(result.streak.is_streak_active)
-        self.assertEqual(result.streak.status, "activated")
-        self.assertEqual(result.streak.distinct_booths_count, 3)
-        # Additive stacking: 1.0 + (1.25 - 1.0) + (1.50 - 1.0) = 1.75
-        self.assertEqual(result.multiplier_applied, 1.75)
+        self.assertEqual(result.multiplier_applied, 1.50)
         self.assertTrue(result.hidden_bounty_triggered)
         self.assertEqual(result.hidden_bounty_bonus_idr, 25_000)
-        # 100,000 * 1.75 + 25,000 = 200,000
-        self.assertEqual(result.leaderboard_amount_idr, 200_000)
+        # 100,000 * 1.50 + 25,000 = 175,000
+        self.assertEqual(result.leaderboard_amount_idr, 175_000)
         self.assertEqual(result.new_participant_actual_spent_idr, 200_000)
-        self.assertEqual(result.new_participant_leaderboard_idr, 300_000)
+        self.assertEqual(result.new_participant_leaderboard_idr, 275_000)
         self.assertTrue(result.should_unlock_booth_stamp)
 
     def test_stamp_threshold_uses_actual_amount_not_hidden_bounty_leaderboard_amount(self) -> None:
@@ -185,38 +164,6 @@ class LedgerTests(unittest.TestCase):
         )
         self.assertTrue(with_other_qualifying.valid)
         self.assertFalse(with_other_qualifying.should_reverse_booth_stamp)
-
-    def test_leaderboard_standing_omits_actual_spent_idr(self) -> None:
-        ranked = compute_leaderboard_standing(
-            [
-                {
-                    "participant_id": "p2",
-                    "event_id": "e1",
-                    "user_id": "u2",
-                    "username": "Beta",
-                    "actual_spent_idr": 999_999,
-                    "points": 260,
-                    "leaderboard_idr": 500_000,
-                    "streak_expires_at": None,
-                    "stamps_count": 3,
-                },
-                {
-                    "participant_id": "p1",
-                    "event_id": "e1",
-                    "user_id": "u1",
-                    "username": "Alpha",
-                    "actual_spent_idr": 600_000,
-                    "points": 440,
-                    "leaderboard_idr": 750_000,
-                    "streak_expires_at": None,
-                    "stamps_count": 5,
-                },
-            ]
-        )
-        self.assertEqual([r["participant_id"] for r in ranked], ["p1", "p2"])
-        self.assertEqual([r["rank_position"] for r in ranked], [1, 2])
-        for row in ranked:
-            self.assertNotIn("actual_spent_idr", row)
 
     def test_qr_and_ticket_code_generation(self) -> None:
         qr = generate_cryptographic_qr_code({"EV-AAAAAA"})

@@ -28,6 +28,18 @@ function cspPlugin(apiBaseUrl: string): Plugin {
   };
 }
 
+/**
+ * Pages are split by React.lazy (src/App.tsx, EventHubPage.tsx). This only names
+ * what they share. The photo encoders are left out on purpose: they must stay in
+ * files that nothing but a photo upload loads.
+ */
+const SHARED_CHUNKS: Record<string, RegExp> = {
+  // One file; otherwise every icon that two pages share is its own request.
+  icons: /\/node_modules\/lucide-react\//,
+  'qr-reader': /\/node_modules\/html5-qrcode\//,
+  zip: /\/node_modules\/fflate\//,
+};
+
 export default defineConfig(({ mode }) => ({
   plugins: [react(), cspPlugin(loadEnv(mode, process.cwd(), 'VITE_').VITE_API_BASE_URL ?? '')],
   // Localhost only: a dev server serves your source and can run local tools, so
@@ -56,5 +68,11 @@ export default defineConfig(({ mode }) => ({
   build: {
     outDir: 'dist',
     sourcemap: false,
+    rollupOptions: {
+      output: {
+        manualChunks: (id) =>
+          Object.entries(SHARED_CHUNKS).find(([, pattern]) => pattern.test(id.replace(/\\/g, '/')))?.[0],
+      },
+    },
   },
 }));

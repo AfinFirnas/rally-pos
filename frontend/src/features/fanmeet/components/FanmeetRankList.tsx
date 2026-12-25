@@ -19,7 +19,7 @@ export const FanmeetRankList: React.FC<{
       className="divide-y divide-line rounded-2xl border border-line bg-surface px-3 sm:px-5"
     >
       {rows.map((s) => (
-        <li key={s.rank} className="flex items-center gap-2.5 py-2.5 sm:gap-3 sm:py-3">
+        <li key={s.rank} className="contain-item flex items-center gap-2.5 py-2.5 sm:gap-3 sm:py-3">
           <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-line bg-raised text-xs font-semibold tabular-nums text-ink-muted">
             #{s.rank}
           </span>

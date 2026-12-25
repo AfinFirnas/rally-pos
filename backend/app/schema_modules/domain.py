@@ -7,11 +7,6 @@ from pydantic import Field, computed_field, field_validator, model_validator
 from ..identity.passwords import account_has_password
 from ..identity.roles import MERCHANT, ORGANIZER
 from ..meetup_timers import MeetupStatus, meetup_status
-from ..sales.scoring import (
-    DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH,
-    DEFAULT_SPEND_POINT_STEP,
-    DEFAULT_STAMP_BONUS_POINTS,
-)
 from ..services.ticketing.redaction import mask_ticket_code
 from .common import (
     ApiBaseModel,
@@ -123,10 +118,6 @@ class EventOut(ApiBaseModel):
     description: str
     status: EventStatus
     min_stamp_spend_idr: int
-    # Leaderboard points (migration 014). max_pointable_spend_per_booth: None = no cap.
-    stamp_bonus_points: int = DEFAULT_STAMP_BONUS_POINTS
-    spend_point_step: int = DEFAULT_SPEND_POINT_STEP
-    max_pointable_spend_per_booth: int | None = DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH
     admin_void_pin: str = ""
     # Ticket-only until migration 017 adds the setting.
     check_in_mode: CheckInMode = "ticket_required"
@@ -167,11 +158,13 @@ class EventParticipantOut(ApiBaseModel):
     qr_code: str
     actual_spent_idr: int
     leaderboard_idr: int
-    # Event leaderboard points; None where a response does not compute them.
-    leaderboard_points: int | None = None
-    # Stamps collected at the event; None where a response does not count them.
+    # The event leaderboard's figures: confirmed spend, stamps, rank and the
+    # least extra spend to the next rank (None for #1). None where a response
+    # does not compute them.
+    total_spend_idr: int | None = None
     stamps_count: int | None = None
-    streak_expires_at: OptionalIsoDatetime = None
+    rank_position: int | None = None
+    gap_to_next_rank_idr: int | None = None
     created_at: IsoDatetime
     updated_at: IsoDatetime
     external_ticket_masked: str | None = None

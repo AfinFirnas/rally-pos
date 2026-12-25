@@ -1,6 +1,6 @@
 """Top Supporters as the seller sees them: the whole board and its perks.
 
-Ranks by plain, non-voided spend (no multipliers, no points), from the rollup
+Ranks by plain, non-voided spend (no multipliers), from the rollup
 in repositories/standings_repository.py. Unclaimed walk-up sales have no
 visitor and are left out until they are claimed.
 

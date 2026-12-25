@@ -1,4 +1,3 @@
-import type { EventScoringInput } from '../features/events/scoringDraft';
 import type { TicketingConfigInput } from '../features/events/ticketVerification';
 import type { DemoPresetRole, UpdateProfileRequest } from '../features/identity/identityApi';
 import type { DemoKyuuconAccount } from '../features/identity/kyuuconSso';
@@ -8,7 +7,6 @@ import type {
   Event,
   EventBooth,
   EventParticipant,
-  OfflineQueueStatusSnapshot,
   Stamp,
   Tenant,
   TenantEvent,
@@ -44,8 +42,6 @@ export interface CreateEventPayload {
   event_time?: string;
   venue_location?: string;
   ticketing_verification?: TicketingConfigInput | null;
-  /** Leaderboard scoring; omitted = the defaults. */
-  scoring?: EventScoringInput;
 }
 
 export interface CreateTenantProfilePayload {
@@ -82,20 +78,28 @@ export interface JoinEventParams {
   tenantId?: string;
 }
 
-export interface AppContextValue {
+/** Who is here and where: changes on sign-in, a profile edit or a view switch. */
+export interface AppSession {
   isLoading: boolean;
   isDemoMode: boolean;
   currentUser: User | null;
   activeViewMode: ViewMode;
   activeEventId: string | null;
+  userTenants: Tenant[];
+}
+
+/** The loaded tables and what follows from them: changes with every sale. */
+export interface AppData {
   activeEvent: Event | null;
   dataset: ClientDataset;
-  offlineStatus: OfflineQueueStatusSnapshot;
-
   userParticipants: EventParticipant[];
-  userTenants: Tenant[];
   userBooths: EventBooth[];
+  getParticipantForEvent: (eventId: string) => EventParticipant | null;
+  getBoothForEvent: (eventId: string) => EventBooth | null;
+}
 
+/** Everything the app can do. The object and its functions never change. */
+export interface AppActions {
   registerWithEmail: (payload: RegisterPayload) => Promise<User>;
   loginWithEmail: (payload: LoginPayload) => Promise<User>;
   loginWithGoogle: () => Promise<void>;
@@ -115,7 +119,6 @@ export interface AppContextValue {
   createEvent: (payload: CreateEventPayload) => Promise<Event>;
   updateEventMeetupLocations: (eventId: string, locations: string[]) => Promise<Event>;
   updateEventCheckInMode: (eventId: string, mode: CheckInMode) => Promise<Event>;
-  updateEventScoring: (eventId: string, scoring: EventScoringInput) => Promise<Event>;
   createTenantProfile: (payload: CreateTenantProfilePayload) => Promise<{ user: User; tenant: Tenant }>;
   joinEventAsBooth: (
     payload: JoinEventAsBoothPayload
@@ -123,8 +126,6 @@ export interface AppContextValue {
 
   setActiveEventId: (eventId: string | null) => void;
   joinEventWithTicketUid: (params: JoinEventParams) => Promise<JoinEventResult>;
-  getParticipantForEvent: (eventId: string) => EventParticipant | null;
-  getBoothForEvent: (eventId: string) => EventBooth | null;
 
   updateDataset: (updater: (prev: ClientDataset) => ClientDataset) => void;
   refreshDataset: () => Promise<void>;
@@ -134,13 +135,4 @@ export interface AppContextValue {
   resetDemoState: () => void;
 }
 
-export const INITIAL_OFFLINE_STATUS: OfflineQueueStatusSnapshot = {
-  isOnline: typeof navigator !== 'undefined' ? navigator.onLine : true,
-  pendingCount: 0,
-  syncingCount: 0,
-  failedCount: 0,
-  totalQueuedCount: 0,
-  isSyncing: false,
-  lastSyncedAt: null,
-  badgeState: 'synced',
-};
+export interface AppContextValue extends AppSession, AppData, AppActions {}

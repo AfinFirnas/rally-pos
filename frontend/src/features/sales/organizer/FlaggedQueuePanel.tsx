@@ -57,8 +57,7 @@ export const FlaggedQueuePanel: React.FC<{ selectedEvent: Event; queue: FlaggedQ
                     </span>
                   </div>
                   <p className="mt-1 text-[11px] text-ink-muted">
-                    Actual: {formatIdr(tx.actual_amount_idr)} &middot; Leaderboard:{' '}
-                    {formatIdr(tx.leaderboard_amount_idr)} &middot;{' '}
+                    Paid: {formatIdr(tx.actual_amount_idr)} &middot;{' '}
                     {new Date(tx.created_at).toLocaleString('id-ID')}
                   </p>
                 </div>

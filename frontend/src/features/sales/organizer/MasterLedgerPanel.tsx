@@ -19,11 +19,11 @@ export const MasterLedgerPanel: React.FC<{ ledger: MasterLedger }> = ({ ledger }
         <div>
           <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
             <FileSpreadsheet className="h-5 w-5 text-success-400" />
-            Master Dual-IDR Ledger ({ledgerTotal})
+            Master Ledger ({ledgerTotal})
           </h2>
           <p className="mt-1 text-xs text-ink-muted">
-            Full audit log comparing real <code>actual_amount_idr</code> vs boosted{' '}
-            <code>leaderboard_amount_idr</code>.
+            Full audit log. The leaderboard ranks by the paid amount; bounty credit is kept for the
+            record only.
           </p>
         </div>
 
@@ -83,8 +83,7 @@ export const MasterLedgerPanel: React.FC<{ ledger: MasterLedger }> = ({ ledger }
               <th className="py-2 pr-3">Time / Event</th>
               <th className="py-2 pr-3">Visitor</th>
               <th className="py-2 pr-3">Booth</th>
-              <th className="py-2 pr-3">Actual IDR</th>
-              <th className="py-2 pr-3">Leaderboard IDR</th>
+              <th className="py-2 pr-3">Paid</th>
               <th className="py-2">Status</th>
             </tr>
           </thead>
@@ -114,14 +113,6 @@ export const MasterLedgerPanel: React.FC<{ ledger: MasterLedger }> = ({ ledger }
                 </td>
                 <td className="py-2.5 pr-3 font-mono font-bold text-ink">
                   {formatIdr(row.tx.actual_amount_idr)}
-                </td>
-                <td className="py-2.5 pr-3 font-mono font-bold text-warning-300">
-                  {formatIdr(row.tx.leaderboard_amount_idr)}
-                  {row.tx.multiplier_applied > 1 && (
-                    <span className="ml-1 text-[10px] text-success-300">
-                      ({row.tx.multiplier_applied}x)
-                    </span>
-                  )}
                 </td>
                 <td className="py-2.5">
                   <span

@@ -13,7 +13,7 @@ from ..identity.roles import is_organizer
 from ..repositories.standings_repository import event_leaderboard
 from ..sales.rules import compute_leaderboard_standing
 from ..schemas import LeaderboardEntryOut, LeaderboardResponse
-from ..services.standings_service import require_standings
+from ..services.standings_service import require_event_standings
 
 router = APIRouter(prefix="/api/events", tags=["leaderboard"])
 
@@ -24,13 +24,14 @@ def get_event_leaderboard(
     viewer: dict[str, Any] | None = Depends(get_optional_current_user),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> LeaderboardResponse:
-    """Points from the event_user_standings rollup. Privacy rule: Rupiah spent
-    at the event (total_spend_idr, actual_spent_idr) is never selected here."""
+    """Everybody at the event by confirmed Rupiah spend, from the
+    event_user_standings rollup. The board is public: totals and handles are on
+    it, account ids are not, and anonymous visitors have no handle or photo."""
     with conn.cursor() as cur:
         event = require_event(cur, event_id)
         if event["status"] == "draft" and not is_organizer(viewer):
             raise event_not_found()
-        require_standings(cur)
+        require_event_standings(cur)
         rows = event_leaderboard(cur, event_id)
 
     ranked = anonymize_leaderboard_entries(

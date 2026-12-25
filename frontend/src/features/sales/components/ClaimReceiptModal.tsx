@@ -1,10 +1,11 @@
-import React, { useEffect, useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
+import React, { useEffect } from 'react';
 import { Check, CheckCircle2, Copy, Link2, ReceiptText, RefreshCw, RotateCcw, TimerOff } from 'lucide-react';
 import { ModalShell } from '../../../components/ModalShell';
 import { useCopyFeedback } from '../../../lib/useCopyFeedback';
+import { useNow } from '../../../lib/useNow';
 import { formatIdr } from '../ledgerEngine';
 import { claimUrl, formatCountdown, secondsUntil } from '../walkUp';
+import { QrImage } from '../../../components/QrImage';
 
 export interface WalkUpClaimState {
   transactionId: string;
@@ -27,7 +28,7 @@ interface ClaimReceiptModalProps {
 
 /**
  * Walk-up sale receipt: a single-use QR the buyer scans to claim the order
- * (Dual-IDR credit + booth stamp). The cashier can tap "Done / Next Customer"
+ * (Rupiah total + booth stamp). The cashier can tap "Done / Next Customer"
  * at once; the token stays claimable until it expires.
  */
 export const ClaimReceiptModal: React.FC<ClaimReceiptModalProps> = ({
@@ -38,15 +39,8 @@ export const ClaimReceiptModal: React.FC<ClaimReceiptModalProps> = ({
   onDone,
   onRevoke,
 }) => {
-  const [nowMs, setNowMs] = useState(() => Date.now());
+  const nowMs = useNow(isOpen);
   const { copiedKey, copy, reset: resetCopied } = useCopyFeedback(2000);
-
-  useEffect(() => {
-    if (!isOpen) return undefined;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, [isOpen, claim?.token]);
 
   useEffect(() => resetCopied(), [claim?.token, resetCopied]);
 
@@ -75,12 +69,12 @@ export const ClaimReceiptModal: React.FC<ClaimReceiptModalProps> = ({
     >
       <div className="flex flex-col items-center gap-3">
         <div
-          className={`relative rounded-xl bg-white p-3 shadow-sm transition ${
+          className={`relative rounded-xl bg-white p-3 shadow-sm transition-opacity ${
             expired || claimed ? 'opacity-25' : ''
           }`}
           aria-hidden={expired || claimed}
         >
-          <QRCodeSVG
+          <QrImage
             value={url}
             size={200}
             level="M"

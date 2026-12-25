@@ -4,18 +4,20 @@ import { BoothTopSupporters } from '../../features/sales/components/SupporterPod
 import { formatIdr } from '../../features/sales/ledgerEngine';
 import { resolveBoothStampImage } from '../../lib/stampBadge';
 import type { Event, EventBooth } from '../../types/types';
-import { formatCountdownMmSs, type ColdBountyState } from './buyerUtils';
+import { CountdownText } from './CountdownText';
+import { coldBountyEndsAt } from './buyerUtils';
 
 interface BoothDetailsModalProps {
   event: Event;
   booth: EventBooth | null;
   unlocked: boolean;
-  bounty: ColdBountyState;
+  /** Its Gold Spotlight is running. */
+  inSpotlight: boolean;
   onClose: () => void;
 }
 
 /**
- * Phase 13: Displays booth identity, stamp status, and active boost only, plus
+ * Phase 13: Displays booth identity, stamp status, and Gold Spotlight only, plus
  * the Top Supporters card when the seller made it public. Merchandise lists,
  * prices, and stock stay hidden so visitors explore in person.
  */
@@ -23,7 +25,7 @@ export const BoothDetailsModal: React.FC<BoothDetailsModalProps> = ({
   event,
   booth,
   unlocked,
-  bounty,
+  inSpotlight,
   onClose,
 }) => {
   useEffect(() => {
@@ -42,10 +44,11 @@ export const BoothDetailsModal: React.FC<BoothDetailsModalProps> = ({
     booth.booth_number,
     booth.brand_name
   );
+  const spotlightEndsAt = coldBountyEndsAt(booth);
 
   return (
     <div
-      className="motion-fade fixed inset-0 !mt-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="motion-fade fixed inset-0 !mt-0 z-50 flex items-end justify-center bg-scrim/80 p-0 sm:items-center sm:p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -113,15 +116,20 @@ export const BoothDetailsModal: React.FC<BoothDetailsModalProps> = ({
             </dd>
           </div>
 
-          {bounty.isActive && (
+          {inSpotlight && (
             <div className="flex items-center justify-between gap-3 rounded-xl border border-warning-400/50 bg-warning-500/10 px-3.5 py-2.5">
               <dt className="flex items-center gap-1.5 font-semibold text-warning-300">
                 <Zap className="h-3.5 w-3.5" />
-                Boost
+                Gold Spotlight
               </dt>
               <dd className="font-semibold text-warning-300 tabular-nums">
-                {booth.cold_bounty_multiplier ?? event.cold_bounty_multiplier}x
-                {bounty.remainingMs !== null && ` · ${formatCountdownMmSs(bounty.remainingMs)} left`}
+                {spotlightEndsAt !== null ? (
+                  <>
+                    <CountdownText endsAtMs={spotlightEndsAt} /> left
+                  </>
+                ) : (
+                  'On now'
+                )}
               </dd>
             </div>
           )}

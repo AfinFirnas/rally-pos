@@ -24,7 +24,7 @@ test('ledgerEngine formats and parses IDR cleanly', () => {
   assert.equal(isValidEventQrCode(qr, true), true);
 });
 
-test('ledgerEngine enforces 180s same-booth cooldown and dual-IDR math', () => {
+test('ledgerEngine enforces 180s same-booth cooldown and applies booth boosts, never a streak', () => {
   const event = DEMO_SEED_DATA.events.find((e) => e.id === EVENT_IDS.ACTIVE_COMIFURO)!;
   const participant = {
     ...DEMO_SEED_DATA.event_participants.find((p) => p.event_id === event.id)!,
@@ -55,10 +55,10 @@ test('ledgerEngine enforces 180s same-booth cooldown and dual-IDR math', () => {
 
   assert.equal(calc.allowed, true);
   assert.equal(calc.actualAmountIdr, 50_000);
-  // Additive streak (1.25) + cold bounty (1.25) = 1.50x -> 50,000 * 1.50 = 75,000 + 25,000 hidden bounty = 100,000
-  assert.equal(calc.multiplierApplied, 1.5);
-  assert.equal(calc.leaderboardAmountIdr, 100_000);
-  assert.equal(calc.newParticipantLeaderboardIdr, 200_000);
+  // Cold bounty only (1.25): 50,000 * 1.25 = 62,500 + 25,000 hidden bounty = 87,500
+  assert.equal(calc.multiplierApplied, 1.25);
+  assert.equal(calc.leaderboardAmountIdr, 87_500);
+  assert.equal(calc.newParticipantLeaderboardIdr, 187_500);
   assert.equal(calc.shouldUnlockBoothStamp, true);
 
   const cooldownBlocked = validateAntiFraudAndCooldown({

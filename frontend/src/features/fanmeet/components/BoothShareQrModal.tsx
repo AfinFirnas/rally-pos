@@ -1,11 +1,11 @@
 import React, { useRef } from 'react';
 import { Link } from 'react-router-dom';
-import { QRCodeSVG } from 'qrcode.react';
 import { Check, Copy, Download, ExternalLink, QrCode } from 'lucide-react';
 import { ModalShell } from '../../../components/ModalShell';
 import { downloadText } from '../../../lib/csv';
 import { useCopyFeedback } from '../../../lib/useCopyFeedback';
 import { fanmeetPath, fanmeetUrl } from '../fanmeetContracts';
+import { QrImage } from '../../../components/QrImage';
 
 export interface BoothShareQrModalProps {
   eventId: string;
@@ -72,7 +72,7 @@ export const BoothShareQrModal: React.FC<BoothShareQrModalProps> = ({
 
       {/* Always black on white, with a full quiet zone, so any phone can read it. */}
       <div className="mx-auto w-full max-w-[260px] rounded-2xl bg-white p-2">
-        <QRCodeSVG
+        <QrImage
           ref={qrRef}
           value={url}
           size={1024}

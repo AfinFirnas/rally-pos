@@ -1,38 +1,35 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { CheckCircle2, Lock, Sparkles, Zap } from 'lucide-react';
 import { formatIdr } from '../../features/sales/ledgerEngine';
 import { resolveBoothStampImage } from '../../lib/stampBadge';
 import type { Event, EventBooth } from '../../types/types';
-import {
-  formatCountdownMmSs,
-  getColdBountyState,
-  type AlbumFilter,
-  type EventStamp,
-} from './buyerUtils';
+import { CountdownText } from './CountdownText';
+import { coldBountyEndsAt, type AlbumFilter, type EventStamp } from './buyerUtils';
 
 interface StampPassportSectionProps {
   event: Event;
   eventBooths: readonly EventBooth[];
   filteredBooths: readonly EventBooth[];
   stampedBoothIds: ReadonlySet<string>;
+  /** Booths with a running Gold Spotlight. */
+  spotlightBoothIds: ReadonlySet<string>;
   /** false = not in this open event yet: the first purchase brings Stamp #1. */
   joined: boolean;
   checkInStamp: EventStamp | null;
   albumFilter: AlbumFilter;
-  nowMs: number;
   onFilterChange: (filter: AlbumFilter) => void;
   onSelectBooth: (booth: EventBooth) => void;
 }
 
-export const StampPassportSection: React.FC<StampPassportSectionProps> = ({
+export const StampPassportSection: React.FC<StampPassportSectionProps> = memo(({
   event,
   eventBooths,
   filteredBooths,
   stampedBoothIds,
+  spotlightBoothIds,
   joined,
   checkInStamp,
   albumFilter,
-  nowMs,
   onFilterChange,
   onSelectBooth,
 }) => {
@@ -43,13 +40,13 @@ export const StampPassportSection: React.FC<StampPassportSectionProps> = ({
       id: 'remaining',
       label: `Left (${Math.max(0, eventBooths.length - stampedBoothIds.size)})`,
     },
-    { id: 'bounty', label: 'Gold Boost' },
+    { id: 'bounty', label: 'Gold Spotlight' },
   ];
 
   const showCheckInCard = albumFilter === 'all' || albumFilter === (joined ? 'unlocked' : 'remaining');
 
   return (
-    <section className="relative overflow-hidden rounded-2xl border border-line bg-surface/95 p-4 shadow-xl sm:p-6">
+    <section className="relative overflow-hidden rounded-2xl border border-line bg-surface p-4 shadow-md sm:p-6">
       <span className="sky-strip" aria-hidden="true" />
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -87,85 +84,108 @@ export const StampPassportSection: React.FC<StampPassportSectionProps> = ({
       <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
         {showCheckInCard && (joined ? <CheckInStampCard checkInStamp={checkInStamp} /> : <FirstPurchaseCard />)}
 
-        {filteredBooths.map((booth) => {
-          const unlocked = stampedBoothIds.has(booth.id);
-          const bounty = getColdBountyState(booth, nowMs);
-          const stampImg = resolveBoothStampImage(
-            booth.resolved_stamp_image_url,
-            booth.booth_number,
-            booth.brand_name
-          );
-
-          return (
-            <button
-              key={booth.id}
-              type="button"
-              onClick={() => onSelectBooth(booth)}
-              className={`group flex flex-col items-center justify-between rounded-2xl border p-3 text-center transition active:scale-[0.98] ${
-                bounty.isActive
-                  ? 'border-warning-400/80 bg-surface bg-gradient-to-b from-warning-950/40 via-surface to-recess shadow-[0_0_20px_rgba(251,191,36,0.16)]'
-                  : unlocked
-                    ? 'border-success-500/60 bg-surface bg-gradient-to-b from-success-950/25 to-recess'
-                    : 'border-line bg-recess/70 hover:border-line-strong'
-              }`}
-            >
-              <div className="flex w-full items-center justify-between gap-1 text-[11px] font-semibold">
-                <span className="font-mono text-ink-soft">{booth.booth_number}</span>
-                {bounty.isActive ? (
-                  <span className="inline-flex items-center gap-0.5 text-warning-300">
-                    <Zap className="h-3 w-3" />
-                    {booth.cold_bounty_multiplier ?? event.cold_bounty_multiplier}x
-                  </span>
-                ) : unlocked ? (
-                  <span className="inline-flex items-center gap-0.5 text-success-300">
-                    <CheckCircle2 className="h-3 w-3" />
-                    Stamped
-                  </span>
-                ) : (
-                  <span className="text-ink-dim">Locked</span>
-                )}
-              </div>
-
-              <div
-                className={`relative my-2.5 aspect-square w-full max-w-[96px] overflow-hidden rounded-2xl border-2 transition ${
-                  bounty.isActive
-                    ? 'border-warning-400'
-                    : unlocked
-                      ? 'border-success-400/70'
-                      : 'border-line opacity-45 grayscale group-hover:opacity-75'
-                }`}
-              >
-                <img
-                  src={stampImg}
-                  alt={`${booth.brand_name} stamp`}
-                  className="h-full w-full object-cover"
-                />
-                {!unlocked && (
-                  <div className="absolute inset-0 flex items-center justify-center bg-recess/45">
-                    <Lock className="h-5 w-5 text-ink" />
-                  </div>
-                )}
-              </div>
-
-              <div className="w-full">
-                <p className="truncate text-xs font-bold text-ink sm:text-sm">{booth.brand_name}</p>
-                {bounty.isActive && bounty.remainingMs !== null ? (
-                  <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-warning-300 tabular-nums">
-                    {formatCountdownMmSs(bounty.remainingMs)} left
-                  </p>
-                ) : (
-                  <p className="mt-0.5 truncate text-[11px] text-ink-muted tabular-nums">
-                    {unlocked ? 'In passport' : `Min ${formatIdr(event.min_stamp_spend_idr)}`}
-                  </p>
-                )}
-              </div>
-            </button>
-          );
-        })}
+        {filteredBooths.map((booth) => (
+          <BoothStampCard
+            key={booth.id}
+            booth={booth}
+            minSpendIdr={event.min_stamp_spend_idr}
+            unlocked={stampedBoothIds.has(booth.id)}
+            inSpotlight={spotlightBoothIds.has(booth.id)}
+            onSelect={onSelectBooth}
+          />
+        ))}
       </div>
     </section>
   );
-};
+});
+StampPassportSection.displayName = 'StampPassportSection';
+
+interface BoothStampCardProps {
+  booth: EventBooth;
+  minSpendIdr: number;
+  unlocked: boolean;
+  inSpotlight: boolean;
+  onSelect: (booth: EventBooth) => void;
+}
+
+const BoothStampCard: React.FC<BoothStampCardProps> = memo(
+  ({ booth, minSpendIdr, unlocked, inSpotlight, onSelect }) => {
+    const stampImg = resolveBoothStampImage(
+      booth.resolved_stamp_image_url,
+      booth.booth_number,
+      booth.brand_name
+    );
+    const spotlightEndsAt = inSpotlight ? coldBountyEndsAt(booth) : null;
+
+    return (
+      <button
+        type="button"
+        onClick={() => onSelect(booth)}
+        className={`contain-item group flex flex-col items-center justify-between rounded-2xl border p-3 text-center transition-colors ${
+          inSpotlight
+            ? 'border-warning-400/80 bg-surface bg-gradient-to-b from-warning-950/40 via-surface to-recess'
+            : unlocked
+              ? 'border-success-500/60 bg-surface bg-gradient-to-b from-success-950/25 to-recess'
+              : 'border-line bg-recess/70 hover:border-line-strong'
+        }`}
+      >
+        <div className="flex w-full items-center justify-between gap-1 text-[11px] font-semibold">
+          <span className="font-mono text-ink-soft">{booth.booth_number}</span>
+          {inSpotlight ? (
+            <span className="inline-flex items-center gap-0.5 text-warning-300">
+              <Zap className="h-3 w-3" />
+              Spotlight
+            </span>
+          ) : unlocked ? (
+            <span className="inline-flex items-center gap-0.5 text-success-300">
+              <CheckCircle2 className="h-3 w-3" />
+              Stamped
+            </span>
+          ) : (
+            <span className="text-ink-dim">Locked</span>
+          )}
+        </div>
+
+        <div
+          className={`relative my-2.5 aspect-square w-full max-w-[96px] overflow-hidden rounded-2xl border-2 transition-opacity ${
+            inSpotlight
+              ? 'border-warning-400'
+              : unlocked
+                ? 'border-success-400/70'
+                : 'border-line opacity-45 grayscale group-hover:opacity-75'
+          }`}
+        >
+          <img
+            src={stampImg}
+            alt={`${booth.brand_name} stamp`}
+            loading="lazy"
+            decoding="async"
+            className="h-full w-full object-cover"
+          />
+          {!unlocked && (
+            <div className="absolute inset-0 flex items-center justify-center bg-recess/45">
+              <Lock className="h-5 w-5 text-ink" />
+            </div>
+          )}
+        </div>
+
+        <div className="w-full">
+          <p className="truncate text-xs font-bold text-ink sm:text-sm">{booth.brand_name}</p>
+          {spotlightEndsAt !== null ? (
+            <p className="mt-0.5 truncate font-mono text-[11px] font-semibold text-warning-300 tabular-nums">
+              <CountdownText endsAtMs={spotlightEndsAt} /> left
+            </p>
+          ) : (
+            <p className="mt-0.5 truncate text-[11px] text-ink-muted tabular-nums">
+              {unlocked ? 'In passport' : `Min ${formatIdr(minSpendIdr)}`}
+            </p>
+          )}
+        </div>
+      </button>
+    );
+  }
+);
+BoothStampCard.displayName = 'BoothStampCard';
 
 /** Stamp #1 before the visitor joined an open event. */
 const FirstPurchaseCard: React.FC = () => (

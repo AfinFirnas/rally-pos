@@ -7,8 +7,8 @@ booth at once (booth sales, tenant lifetime sales) and gets a claim token:
     claim_expires_at  sale time + CLAIM_TTL
 
 A signed-in visitor who opens /claim/<token> before it expires binds the sale
-to their event pass (POST /api/orders/claim): their Dual-IDR balances, streak
-and the booth stamp are applied then. The booth can revoke a sniped claim
+to their event pass (POST /api/orders/claim): their Dual-IDR balances and the
+booth stamp are applied then. The booth can revoke a sniped claim
 (POST /api/orders/{id}/revoke-claim), which reverses the visitor credit and
 issues a fresh token.
 """

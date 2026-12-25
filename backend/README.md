@@ -180,9 +180,9 @@ pg_dump -U postgres -d rallypos -Fc -f rallypos_before_009.dump
 psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\009_phase12_ticketing_verification.sql
 ```
 
-#### Balanced scoring & supporter boards (migration 014)
+#### Supporter boards (migration 014)
 
-Phase 17a ranks the event leaderboard by points instead of boosted Rupiah, so one expensive purchase cannot take Rank #1 on its own. `events` gets `stamp_bonus_points` (default `100`, once per booth), `spend_point_step` (default `2000`, Rupiah per +1 point) and `max_pointable_spend_per_booth` (default `100000`, `NULL` = no cap). It also adds `tenants.supporter_board_visibility` (`private` / `top3` / `top10`) and the `booth_supporter_perks` table. The migration is additive and idempotent. Points are computed from the sales whenever they are read, so existing sales and Dual-IDR totals stay as they are, and voids and rule changes apply at once. Before it runs, every event scores with the defaults and supporter boards stay private; changing those settings or opening the Supporters tab returns `503`. Back up first, then:
+Phase 17a adds `tenants.supporter_board_visibility` (`private` / `top3` / `top10`) and the `booth_supporter_perks` table. It also added the points rules `stamp_bonus_points`, `spend_point_step` and `max_pointable_spend_per_booth` to `events`; Phase 20 retired them, and the API no longer reads or writes them. The migration is additive and idempotent. Before it runs, supporter boards stay private, and changing that setting or opening the Supporters tab returns `503`. Back up first, then:
 
 ```powershell
 pg_dump -U postgres -d rallypos -Fc -f rallypos_before_014.dump
@@ -217,7 +217,7 @@ It prints `Migration 016 verified: ...`.
 
 Phase 19 adds `events.check_in_mode` (`open` / `ticket_required`), a permanent `users.user_qr_code`, the fanmeet goal and tiers on `tenants`, the `top20` visibility, and two rollup tables, `booth_supporter_standings` and `event_user_standings`, filled from the existing completed sales. Existing events become `open`, except those with external ticket verification, which stay `ticket_required`. No sale, stamp or total changes.
 
-Update the API first, then run the migration. Until it has run, selling works as before, events stay ticket-only, and leaderboards and fanmeet pages answer `503`. It needs migration 016, runs in one transaction and is idempotent: if an older API version sold something afterwards, run the file again to rebuild the rollups. Back up first, then:
+Update the API first, then run the migration. Until it has run, selling works as before, events stay ticket-only, and leaderboards and fanmeet pages answer `503`. It needs migration 016, runs in one transaction and is idempotent until migration 018, which changes one of its tables; after that, run 018 again to rebuild the event leaderboard. Back up first, then:
 
 ```powershell
 pg_dump -U postgres -d rallypos -Fc -f rallypos_before_017.dump
@@ -225,6 +225,19 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\017_phase19_ti
 ```
 
 It prints `Migration 017 verified: ...`.
+
+#### All-Rupiah leaderboards (migration 018)
+
+Phase 20 ranks the event leaderboard by confirmed Rupiah, like the booth boards: `(total_spend_idr DESC, unique_stamps DESC, first_tx_at ASC, user_id ASC)`. There are no points, streak multiplier or booth caps any more. The migration drops `event_user_standings.total_points`, recounts every visitor from the completed sales and replaces the covering index `idx_event_standings_rank`. No sale, stamp or pass changes. The columns `events.stamp_bonus_points`, `events.spend_point_step`, `events.max_pointable_spend_per_booth` and `event_participants.streak_expires_at` stay, marked as deprecated, so nothing is lost; the API ignores them.
+
+Update the API first, then run the migration. Until it has run, selling, claiming, voiding and fanmeet pages work as before, and the event leaderboard answers `503`. It needs migration 017, runs in one transaction and can run again at any time. Back up first, then:
+
+```powershell
+pg_dump -U postgres -d rallypos -Fc -f rallypos_before_018.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\018_phase20_all_rupiah_leaderboards.sql
+```
+
+It prints `Migration 018 verified: ...`.
 
 > **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
 
@@ -270,7 +283,7 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs` (only wit
 
   `--forwarded-allow-ips` is the address of **your proxy**, never `*`: with `*` anybody can invent an address and slip past the limits.
 - [ ] The database user owns only this database (no superuser), and PostgreSQL is not reachable from the internet.
-- [ ] Migrations up to 017 applied.
+- [ ] Migrations up to 018 applied.
 - [ ] No event still has the old default Void PIN, which every booth could read on its own void screen. New events get a random one; for older events:
 
   ```sql
@@ -370,7 +383,7 @@ python -m unittest discover -s tests -v
 
 ## Key Security & Business Rules Enforced Server-Side
 
-- **Dual-IDR Privacy:** `actual_spent_idr` and `leaderboard_idr` are stored separately. `GET /api/events/{event_id}/leaderboard` never returns `actual_spent_idr`, and `GET /api/events` masks `actual_spent_idr` and `admin_void_pin` for non-owners/non-organizers.
+- **Spend Totals & Privacy:** `total_spend_idr` is the sum of a visitor's completed sales at an event, and the only thing the leaderboard ranks by. `GET /api/events/{event_id}/leaderboard` returns it with `gap_to_next_rank_idr`, without the name, photo or account id of anonymous visitors. `GET /api/events` masks the private counters `actual_spent_idr` and `leaderboard_idr`, and `admin_void_pin`, for non-owners/non-organizers: a masked counter reads `0`, so apps must show `total_spend_idr`.
 - **Atomic Checkout & Idempotency:** `POST /api/pos/checkout` runs inside a PostgreSQL transaction (`FOR UPDATE` row locks). An optional `Idempotency-Key` header is claimed and its response stored in that same transaction (replay = identical response, different body = `409`), and `client_tx_id` (`transaction_uuid` alias supported) still de-duplicates offline queue replays, so retries never double-charge or double-award stamps. A 10-second duplicate-scan cooldown per visitor + booth still applies.
 - **Server-Side Pricing:** catalog lines are priced from `tenant_items`; client unit prices and totals are never trusted.
 - **One Stamp per Visitor per Booth:** enforced by a unique index; concurrent inserts use `ON CONFLICT DO NOTHING`.

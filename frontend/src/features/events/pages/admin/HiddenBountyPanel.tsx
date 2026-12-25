@@ -1,15 +1,12 @@
 import React from 'react';
 import { Gift, Shuffle } from 'lucide-react';
-import { formatIdr } from '../../../sales/ledgerEngine';
-import { formatPoints, scoringRules } from '../../../sales/scoring';
-import type { Event } from '../../../../types/types';
 import type { BountyTools } from './useBounties';
 
-/** Hourly Hidden Bounty Scheduler: 3-5 secret booths that pay a surprise bonus. */
-export const HiddenBountyPanel: React.FC<{ selectedEvent: Event; bounties: BountyTools }> = ({ selectedEvent, bounties }) => {
+/** Hourly Hidden Bounty Scheduler: 3-5 secret booths whose sales win a surprise prize. */
+export const HiddenBountyPanel: React.FC<{ bounties: BountyTools }> = ({ bounties }) => {
   const { radarBooths, handleToggleHiddenBounty, handleRotateHourlyHiddenBounties } = bounties;
   return (
-    <section className="rounded-2xl border border-line bg-surface/95 p-6 shadow-xl">
+    <section className="rounded-2xl border border-line bg-surface p-6 shadow-md">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
@@ -17,13 +14,8 @@ export const HiddenBountyPanel: React.FC<{ selectedEvent: Event; bounties: Bount
             Hourly Hidden Bounty Scheduler (3–5 Secret Booths)
           </h2>
           <p className="mt-1 text-xs text-ink-muted">
-            Secret booths trigger surprise prize alerts at POS checkout and award +
-            {formatPoints(
-              Math.floor(
-                selectedEvent.hidden_bounty_bonus_idr / scoringRules(selectedEvent).spendPointStep
-              )
-            )}{' '}
-            on the leaderboard ({formatIdr(selectedEvent.hidden_bounty_bonus_idr)} bonus).
+            A sale at a secret booth tells the seller to hand over a surprise prize. It doesn&apos;t
+            change the leaderboard, which counts exact Rupiah only.
           </p>
         </div>
 
@@ -45,7 +37,7 @@ export const HiddenBountyPanel: React.FC<{ selectedEvent: Event; bounties: Bount
             onClick={() =>
               void handleToggleHiddenBounty(booth.id, !booth.is_hidden_bounty)
             }
-            className={`flex items-center justify-between rounded-xl border p-3 text-left text-xs transition ${
+            className={`flex items-center justify-between rounded-xl border p-3 text-left text-xs transition-colors ${
               booth.is_hidden_bounty
                 ? 'border-accent-400/60 bg-accent-500/15 text-ink'
                 : 'border-line bg-recess/60 text-ink-muted hover:border-line-strong'

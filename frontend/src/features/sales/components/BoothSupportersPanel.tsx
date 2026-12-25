@@ -30,6 +30,7 @@ import {
 } from '../supporterContracts';
 import { supportersCsv, supportersCsvFilename } from '../supporterCsv';
 import { supportersApi } from '../supportersApi';
+import { reuseUnchanged } from '../../../lib/structuralShare';
 
 const SCOPES: ReadonlyArray<{ value: SupporterScope; label: string }> = [
   { value: 'event', label: 'This Event' },
@@ -72,7 +73,7 @@ export const BoothSupportersPanel: React.FC<BoothSupportersPanelProps> = ({
       .getBoothSupporters(booth.id, scope)
       .then((res) => {
         if (!active) return;
-        setBoard(res);
+        setBoard((prev) => reuseUnchanged(prev, res));
         setError(null);
       })
       .catch((err: unknown) => {
@@ -358,7 +359,7 @@ const SupporterRow: React.FC<{
   };
 
   return (
-    <li className={`rounded-2xl border bg-surface p-3 sm:px-4 ${getPodiumTint(supporter.rank)}`}>
+    <li className={`contain-item rounded-2xl border bg-surface p-3 sm:px-4 ${getPodiumTint(supporter.rank)}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2.5">
         <span
           className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-xs font-semibold tabular-nums ${

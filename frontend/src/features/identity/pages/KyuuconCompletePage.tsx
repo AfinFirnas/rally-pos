@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AlertCircle, ArrowRight, BadgeCheck, CheckCircle2, Loader2, Mail } from 'lucide-react';
-import { useApp } from '../../../context/AppContext';
+import { useAppActions } from '../../../context/AppContext';
 import { KyuuconMark } from '../components/KyuuconSignIn';
 import { displayNameFormatError } from '../accountSettings';
 import {
@@ -31,7 +31,7 @@ type Stage =
  * #onboarding_token shows the 1-step "pick your display name" screen.
  */
 export const KyuuconCompletePage: React.FC = () => {
-  const { completeKyuuconLoginTicket, finishKyuuconOnboarding } = useApp();
+  const { completeKyuuconLoginTicket, finishKyuuconOnboarding } = useAppActions();
   const location = useLocation();
   const navigate = useNavigate();
   const [stage, setStage] = useState<Stage>({ kind: 'loading' });

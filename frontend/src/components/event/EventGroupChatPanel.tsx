@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUp, MessageSquare } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useSession } from '../../context/AppContext';
 import { isOpenEvent } from '../../features/events/attendance';
 import { isOrganizer } from '../../features/identity/roles';
 import { buildEventBooths } from '../../lib/booths';
@@ -8,7 +8,7 @@ import { mergeEventMeetups } from '../../lib/eventScope';
 import { getMeetupStatus } from '../../lib/meetupTimers';
 import { soundFeedback } from '../../lib/soundFeedback';
 import { LG_MEDIA_QUERY, useMediaQuery } from '../../lib/useMediaQuery';
-import { useNow } from '../../lib/useNow';
+import { useDeadlineClock } from '../../lib/useNow';
 import { useViewportFillHeight } from '../../lib/useViewportFillHeight';
 import { ApiHttpError, apiClient } from '../../services/apiClient';
 import type { ChatSenderRole, ClientDataset, Event, EventChatMessage } from '../../types/types';
@@ -32,9 +32,8 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
   dataset,
   onDatasetChange,
 }) => {
-  const { currentUser, activeViewMode } = useApp();
+  const { currentUser, activeViewMode } = useSession();
   const { showToast, toast } = useToast();
-  const nowMs = useNow();
   const isDesktop = useMediaQuery(LG_MEDIA_QUERY);
 
   const [characterFilter, setCharacterFilter] = useState('');
@@ -148,6 +147,14 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
         .filter((m) => m.event_id === event.id && (hasJoined || m.message_type === 'admin_announcement'))
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
     [dataset.event_chat_messages, event.id, hasJoined]
+  );
+
+  // Re-renders the feed when a meetup ends, not every second.
+  const nowMs = useDeadlineClock(
+    useMemo(
+      () => allEventMessages.flatMap((m) => (m.expires_at ? [Date.parse(m.expires_at)] : [])),
+      [allEventMessages]
+    )
   );
 
   const pinnedAnnouncements = useMemo(
@@ -398,7 +405,6 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                 <MeetupCard
                   key={msg.id}
                   msg={msg}
-                  nowMs={nowMs}
                   avatarSrc={avatarByUserId.get(msg.sender_user_id)}
                   currentUserId={currentUser?.id}
                   viewerIsOrganizer={viewerIsOrganizer}
@@ -407,8 +413,8 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
                   isFresh={msg.id === freshMeetupId}
                   isClosing={closingId === msg.id}
                   isConfirmingClose={confirmCloseId === msg.id}
-                  onToggleInterested={(item) => void handleToggleInterested(item)}
-                  onCloseMeetup={(item) => void handleCloseMeetup(item)}
+                  onToggleInterested={handleToggleInterested}
+                  onCloseMeetup={handleCloseMeetup}
                 />
               )
             )

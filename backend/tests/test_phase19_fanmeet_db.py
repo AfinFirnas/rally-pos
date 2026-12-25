@@ -7,44 +7,34 @@ name contains "test": its public schema is dropped and rebuilt.
 
 from __future__ import annotations
 
-import dataclasses
-import json
-import os
 import unittest
 import uuid
-from collections import defaultdict
-from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest import mock
 
-import httpx
-from fastapi.testclient import TestClient
-
-from app.database import get_db
-from app.identity.tokens import create_access_token
-from app.main import app
 from app.repositories import standings_repository
-from app.repositories.standings_repository import ALL_TIME_EVENT_KEY, EVENT_RANKED_SQL, TOP_SUPPORTERS_SQL, Board
-from app.sales.scoring import score_participants, scoring_rules
+from app.repositories.standings_repository import EVENT_RANKED_SQL, TOP_SUPPORTERS_SQL, Board
+from live_db import (
+    ACTIVE_EVENT,
+    ARCHIVED_EVENT,
+    KITSUNE,
+    KITSUNE_BOOTH,
+    KITSUNE_BRAND,
+    ORGANIZER,
+    PIXEL_BOOTH,
+    PIXEL_NEKO,
+    SQL_DIR,
+    STARLIGHT_BOOTH,
+    TEST_DB_URL,
+    VOID_PIN,
+    LiveDbCase,
+)
 
-TEST_DB_URL = os.getenv("RALLYPOS_TEST_DATABASE_URL", "").strip()
-SQL_DIR = Path(__file__).resolve().parents[1] / "sql"
-MIGRATION_017 = SQL_DIR / "migrations" / "017_phase19_ticketless_and_fanmeet.sql"
-
-ACTIVE_EVENT = "10000000-0000-4000-8000-000000000002"
-ARCHIVED_EVENT = "10000000-0000-4000-8000-000000000001"
-ORGANIZER = "20000000-0000-4000-8000-000000000001"
-KITSUNE = "20000000-0000-4000-8000-000000000101"
-PIXEL_NEKO = "20000000-0000-4000-8000-000000000102"
-KITSUNE_BRAND = "31000000-0000-4000-8000-000000000001"
-KITSUNE_BOOTH = "30000000-0000-4000-8000-000000000101"
-PIXEL_BOOTH = "30000000-0000-4000-8000-000000000102"
-STARLIGHT_BOOTH = "30000000-0000-4000-8000-000000000104"
-VOID_PIN = "123456"
+MIGRATIONS = [
+    SQL_DIR / "migrations" / name
+    for name in ("017_phase19_ticketless_and_fanmeet.sql", "018_phase20_all_rupiah_leaderboards.sql")
+]
 
 BOARD_FIELDS = {
     "event_id", "event_name", "event_status", "booth_id", "booth_number", "brand_name", "image_url", "scope",
@@ -53,179 +43,7 @@ BOARD_FIELDS = {
 SUPPORTER_FIELDS = {"rank", "display_name", "avatar_url", "is_anonymous", "total_spend_idr", "tier"}
 
 
-@unittest.skipUnless(
-    TEST_DB_URL and "test" in TEST_DB_URL.rsplit("/", 1)[-1].split("?", 1)[0].lower(),
-    "set RALLYPOS_TEST_DATABASE_URL to a disposable *test* database to run DB tests",
-)
-class Phase19DbTests(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls) -> None:
-        import psycopg
-        from psycopg.rows import dict_row
-
-        cls.psycopg = psycopg
-        cls.dict_row = staticmethod(dict_row)
-
-    def setUp(self) -> None:
-        from app import live_events
-        from app.sales import checkout
-
-        with self.psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
-            conn.execute("DROP SCHEMA IF EXISTS public CASCADE")
-            conn.execute("CREATE SCHEMA public")
-            conn.execute((SQL_DIR / "schema.sql").read_text(encoding="utf-8"))
-            conn.execute((SQL_DIR / "seed.sql").read_text(encoding="utf-8"))
-        for patcher in (
-            mock.patch.object(checkout, "settings", dataclasses.replace(checkout.settings, pos_cooldown_seconds=0)),
-            mock.patch.object(live_events.hub, "publish", lambda *a, **k: None),
-            mock.patch.object(standings_repository, "_standings_seen", False),
-        ):
-            patcher.start()
-            self.addCleanup(patcher.stop)
-
-        def request_db() -> Iterator[Any]:
-            with self.request_conn() as conn:
-                yield conn
-
-        app.dependency_overrides[get_db] = request_db
-        self.addCleanup(app.dependency_overrides.clear)
-        self.client = TestClient(app)
-
-    # ------------------------------------------------------------------ helpers
-    @contextmanager
-    def request_conn(self) -> Iterator[Any]:
-        conn = self.psycopg.connect(TEST_DB_URL, row_factory=self.dict_row)
-        try:
-            yield conn
-            conn.commit()
-        except BaseException:
-            conn.rollback()
-            raise
-        finally:
-            conn.close()
-
-    def sql(self, statement: str, params: Any = ()) -> list[dict[str, Any]]:
-        with self.request_conn() as conn:
-            cur = conn.execute(statement, params or None)
-            return cur.fetchall() if cur.description else []
-
-    def send(self, method: str, path: str, user: str | None, **kwargs: Any) -> httpx.Response:
-        headers = dict(kwargs.pop("headers", {}))
-        if user:
-            headers["Authorization"] = f"Bearer {create_access_token({'id': user, 'email': 'x@test.local'})}"
-        return self.client.request(method, path, headers=headers, **kwargs)
-
-    def call(self, method: str, path: str, user: str | None, status: int = 200, **kwargs: Any) -> Any:
-        response = self.send(method, path, user, **kwargs)
-        self.assertEqual(response.status_code, status, f"{method} {path}: {response.text}")
-        return response.json() if response.content else None
-
-    def newcomer(self, name: str | None = None, *, anonymous: bool = False, avatar: str | None = None) -> SimpleNamespace:
-        """An account that never checked in anywhere."""
-        person = SimpleNamespace(id=str(uuid.uuid4()), name=name or f"Fan{uuid.uuid4().hex[:8]}")
-        (row,) = self.sql(
-            """INSERT INTO public.users (id, email, username, password_hash, anonymous_leaderboard, avatar_url)
-               VALUES (%s, %s, %s, 'OAUTH_KYUUCON', %s, %s) RETURNING user_qr_code""",
-            (person.id, f"{person.name.lower()}@fans.test", person.name, anonymous, avatar),
-        )
-        person.qr = row["user_qr_code"]
-        return person
-
-    def sale(self, qr: str | None, amount: int, booth: str = KITSUNE_BOOTH, status: int = 200) -> Any:
-        body = {
-            "client_tx_id": f"tx-{uuid.uuid4()}", "event_id": ACTIVE_EVENT, "tenant_event_id": booth,
-            "buyer_qr_code": qr, "actual_amount_idr": amount, "items": None,
-        }
-        return self.call("POST", "/api/pos/checkout", ORGANIZER, status, json=body)
-
-    def claim(self, token: str, user: str, status: int = 200) -> Any:
-        return self.call("POST", "/api/orders/claim", user, status, json={"claim_token": token})
-
-    def void(self, transaction_id: str, user: str = KITSUNE, status: int = 200) -> Any:
-        return self.call(
-            "POST", "/api/pos/reverse", user, status,
-            json={"transaction_id": transaction_id, "admin_void_pin": VOID_PIN},
-        )
-
-    def set_mode(self, mode: str) -> None:
-        self.call("PATCH", f"/api/organizer/events/{ACTIVE_EVENT}", ORGANIZER, json={"check_in_mode": mode})
-
-    def settings(self, status: int = 200, *, user: str = KITSUNE, booth: str = KITSUNE_BOOTH, **body: Any) -> Any:
-        return self.call("PATCH", f"/api/booths/{booth}/supporters/settings", user, status, json=body)
-
-    def board_path(self, scope: str = "event", booth: str = KITSUNE_BOOTH, event: str = ACTIVE_EVENT) -> str:
-        return f"/api/events/{event}/booths/{booth}/fanmeet?scope={scope}"
-
-    def board(self, scope: str = "event", booth: str = KITSUNE_BOOTH) -> Any:
-        return self.call("GET", self.board_path(scope, booth), None)
-
-    def me(self, user: str, scope: str = "event") -> Any:
-        return self.call("GET", f"/api/events/{ACTIVE_EVENT}/booths/{KITSUNE_BOOTH}/fanmeet/me?scope={scope}", user)
-
-    def leaderboard(self, event: str = ACTIVE_EVENT) -> Any:
-        return self.call("GET", f"/api/events/{event}/leaderboard", None)["entries"]
-
-    def participant(self, user_id: str, event: str = ACTIVE_EVENT) -> dict[str, Any] | None:
-        rows = self.sql(
-            "SELECT * FROM public.event_participants WHERE event_id = %s AND user_id = %s", (event, user_id)
-        )
-        self.assertLessEqual(len(rows), 1)
-        return rows[0] if rows else None
-
-    def assert_rollups_match_the_sales(self) -> None:
-        """Both tables against a from-scratch count of the ledger, scored by scoring.py."""
-        sales = self.sql(
-            """
-            SELECT tx.*, ep.user_id, te.tenant_id,
-                   COALESCE((SELECT SUM(quantity) FROM public.transaction_items ti WHERE ti.transaction_id = tx.id), 0)
-                       AS items
-            FROM public.transactions tx
-            JOIN public.event_participants ep ON ep.id = tx.participant_id
-            JOIN public.tenant_events te ON te.id = tx.tenant_event_id
-            WHERE tx.status = 'completed'
-            """
-        )
-        boards: dict[tuple[str, ...], list[dict[str, Any]]] = defaultdict(list)
-        visitors: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-        for tx in sales:
-            user, brand, event = str(tx["user_id"]), str(tx["tenant_id"]), str(tx["event_id"])
-            boards["event", brand, event, user].append(tx)
-            boards["all_time", brand, ALL_TIME_EVENT_KEY, user].append(tx)
-            visitors[event, user].append(tx)
-
-        def summary(rows: list[dict[str, Any]]) -> tuple[Any, ...]:
-            times = [r["created_at"] for r in rows]
-            return sum(r["actual_amount_idr"] for r in rows), min(times), max(times)
-
-        self.assertEqual(
-            {
-                (r["scope_type"], str(r["brand_id"]), str(r["event_id_key"]), str(r["user_id"])): (
-                    r["total_spend_idr"], r["first_tx_at"], r["last_tx_at"], r["transaction_count"], r["items_count"])
-                for r in self.sql("SELECT * FROM public.booth_supporter_standings")
-            },
-            {key: (*summary(rows), len(rows), sum(r["items"] for r in rows)) for key, rows in boards.items()},
-        )
-
-        points: dict[str, int] = {}
-        for event in self.sql("SELECT * FROM public.events"):
-            points |= score_participants([s for s in sales if s["event_id"] == event["id"]], scoring_rules(event))
-        stamps = {
-            str(r["participant_id"]): r["n"]
-            for r in self.sql("SELECT participant_id, COUNT(*) AS n FROM public.stamps GROUP BY 1")
-        }
-        self.assertEqual(
-            {
-                (str(r["event_id"]), str(r["user_id"])): (
-                    r["total_spend_idr"], r["first_tx_at"], r["last_tx_at"], r["total_points"], r["unique_stamps"])
-                for r in self.sql("SELECT * FROM public.event_user_standings")
-            },
-            {
-                key: (*summary(rows), points.get(str(rows[0]["participant_id"]), 0),
-                      stamps.get(str(rows[0]["participant_id"]), 0))
-                for key, rows in visitors.items()
-            },
-        )
-
+class Phase19DbTests(LiveDbCase):
     # ------------------------------------------------------------------ 1. ticketless events
     def test_first_purchase_and_first_claim_join_an_open_event(self) -> None:
         self.settings(supporter_board_visibility="top20")
@@ -242,7 +60,7 @@ class Phase19DbTests(unittest.TestCase):
 
         sold = self.sale(buyer.qr, 500_000)
         self.assertEqual(sold["participant"]["user_id"], buyer.id)
-        self.assertGreater(sold["points_awarded"], 0)
+        self.assertEqual(sold["participant"]["total_spend_idr"], 500_000)
         walk_up = self.sale(None, 480_000)
         claimed = self.claim(walk_up["claim_token"], claimer.id)
         self.assertTrue(claimed["joined_event"])
@@ -252,7 +70,7 @@ class Phase19DbTests(unittest.TestCase):
             self.assertIn((person.name, total),
                           [(s["display_name"], s["total_spend_idr"]) for s in self.board()["supporters"]])
             entry = next(e for e in self.leaderboard() if e["username"] == person.name)
-            self.assertGreater(entry["points"], 0)
+            self.assertEqual(entry["total_spend_idr"], total)
             self.assertEqual(entry["stamps_count"], 2)  # joined + booth
             self.assertEqual(
                 self.sql("SELECT events_count FROM public.users WHERE id = %s", (person.id,))[0]["events_count"], 1)
@@ -266,10 +84,6 @@ class Phase19DbTests(unittest.TestCase):
         self.assertEqual(by_pass["participant"]["id"], sold["participant"]["id"])
         self.assertFalse(self.claim(self.sale(None, 30_000)["claim_token"], claimer.id)["joined_event"])
         self.assert_rollups_match_the_sales()
-
-    def my_pass(self, user_id: str) -> Any:
-        boot = self.call("GET", f"/api/events?event_id={ACTIVE_EVENT}", user_id)
-        return next(p for p in boot["participants"] if p["user_id"] == user_id)
 
     def test_ticket_required_events_still_need_a_ticket(self) -> None:
         self.set_mode("ticket_required")
@@ -292,17 +106,12 @@ class Phase19DbTests(unittest.TestCase):
             "POST", f"/api/events/{ACTIVE_EVENT}/check-in", stranger.id, json={"uid_code": "TKT-PHASE19X-BYR"})
         self.assertTrue(checked_in["participant"]["is_verified_attendee"])
         self.assertFalse(self.claim(walk_up["claim_token"], stranger.id)["joined_event"])
-        self.assertTrue(self.sale(stranger.qr, 25_000)["points_awarded"] > 0)
+        self.assertEqual(self.sale(stranger.qr, 25_000)["participant"]["total_spend_idr"], 75_000)
         self.assertTrue(self.my_pass(stranger.id)["is_verified_attendee"])
         # Other visitors do not learn who has a ticket.
         self.set_mode("open")
         others = self.call("GET", f"/api/events?event_id={ACTIVE_EVENT}", self.joined().id)["participants"]
         self.assertEqual({p["is_verified_attendee"] for p in others}, {None, False})  # False: their own pass
-
-    def joined(self) -> SimpleNamespace:
-        person = self.newcomer()
-        self.sale(person.qr, 20_000)
-        return person
 
     def test_the_user_qr_is_private_and_unknown_codes_are_refused(self) -> None:
         fan = self.joined()
@@ -360,7 +169,6 @@ class Phase19DbTests(unittest.TestCase):
         self.assert_rollups_match_the_sales()  # the seed
         fan, other = self.newcomer(), self.newcomer()
         sales = [self.sale(fan.qr, 60_000, booth) for booth in (KITSUNE_BOOTH, PIXEL_BOOTH, STARLIGHT_BOOTH)]
-        self.assertGreater(sales[-1]["transaction"]["multiplier_applied"], 1)
         self.assert_rollups_match_the_sales()
 
         walk_up = self.sale(None, 70_000)
@@ -382,30 +190,13 @@ class Phase19DbTests(unittest.TestCase):
         self.assertEqual(self.sql(first_seen, (fan.id, KITSUNE_BRAND)), [])
         self.assert_rollups_match_the_sales()
 
-        for rules in (
-            {"stamp_bonus_points": 0, "spend_point_step": 1_000_000},
-            {"stamp_bonus_points": 250, "spend_point_step": 1_000, "max_pointable_spend_per_booth": None},
-            {"max_pointable_spend_per_booth": 50_000},
-        ):
-            self.call("PATCH", f"/api/organizer/events/{ACTIVE_EVENT}", ORGANIZER, json=rules)
-            self.assert_rollups_match_the_sales()
-
     def test_sales_at_the_same_moment_are_all_counted(self) -> None:
         fans = [self.newcomer() for _ in range(3)]
         jobs = [(fan, booth) for fan in fans for booth in (KITSUNE_BOOTH, PIXEL_BOOTH, STARLIGHT_BOOTH)]
-        with ThreadPoolExecutor(len(jobs) + 1) as pool:
-            edit = pool.submit(
-                self.call, "PATCH", f"/api/organizer/events/{ACTIVE_EVENT}", ORGANIZER, json={"stamp_bonus_points": 70})
+        with ThreadPoolExecutor(len(jobs)) as pool:
             sold = list(pool.map(lambda job: self.sale(job[0].qr, 45_000, job[1]), jobs))
-            edit.result()
         self.assertEqual(len(sold), len(jobs))
         self.assert_rollups_match_the_sales()
-
-    def test_the_bootstrap_shows_the_same_points_as_the_leaderboard(self) -> None:
-        fan = self.joined()
-        board = {e["participant_id"]: e["points"] for e in self.leaderboard()}
-        self.assertEqual(self.my_pass(fan.id)["leaderboard_points"], 110)
-        self.assertIn(110, board.values())
 
     # ------------------------------------------------------------------ 3. the public page
     def test_visibility_limits_the_public_board(self) -> None:
@@ -623,48 +414,24 @@ class Phase19DbTests(unittest.TestCase):
                    FROM public.users WHERE username LIKE 'Load%%' ON CONFLICT DO NOTHING""", (ACTIVE_EVENT,))
             conn.execute(
                 """INSERT INTO public.event_user_standings
-                       (event_id, user_id, total_points, unique_stamps, total_spend_idr, first_tx_at, last_tx_at)
-                   SELECT %s, id, 1 + (random() * 900)::INT, 1, 1000, NOW(), NOW()
+                       (event_id, user_id, total_spend_idr, unique_stamps, first_tx_at, last_tx_at)
+                   SELECT %s, id, 1000 + (random() * 1000000)::INT, 1, NOW(), NOW()
                    FROM public.users WHERE username LIKE 'Load%%'""", (ACTIVE_EVENT,))
         with self.psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
             conn.execute("VACUUM ANALYZE")
 
-        def nodes(sql: str, params: dict[str, Any]) -> list[dict[str, Any]]:
-            with self.psycopg.connect(TEST_DB_URL, row_factory=self.dict_row) as conn:
-                raw = conn.execute(f"EXPLAIN (ANALYZE, FORMAT JSON) {sql}", params).fetchone()["QUERY PLAN"]
-            plan = raw if isinstance(raw, list) else json.loads(raw)
-            found, todo = [], [plan[0]["Plan"]]
-            while todo:
-                node = todo.pop()
-                found.append(node)
-                todo += node.get("Plans", [])
-            return found
-
-        def scan(plan: list[dict[str, Any]], table: str) -> dict[str, Any]:
-            return next(n for n in plan if n.get("Relation Name") == table)
-
         board = Board(KITSUNE_BRAND, ACTIVE_EVENT)
-        top = scan(nodes(TOP_SUPPORTERS_SQL, {**board.key, "limit": 20}), "booth_supporter_standings")
+        top = self.plan_scan(TOP_SUPPORTERS_SQL, {**board.key, "limit": 20}, "booth_supporter_standings")
         self.assertEqual((top["Node Type"], top["Index Name"]), ("Index Only Scan", "idx_booth_standings_rank"))
         self.assertLessEqual(top["Actual Rows"], 21)  # read 20 rows, not 4,000
 
-        ranked = nodes(f"{EVENT_RANKED_SQL} LIMIT 20", {"event_id": ACTIVE_EVENT})
-        self.assertEqual(scan(ranked, "event_user_standings")["Index Name"], "idx_event_standings_rank")
+        ranked = self.plan_scan(EVENT_RANKED_SQL, {"event_id": ACTIVE_EVENT, "limit": 20}, "event_user_standings")
+        self.assertEqual((ranked["Node Type"], ranked["Index Name"]), ("Index Only Scan", "idx_event_standings_rank"))
+        self.assertLessEqual(ranked["Actual Rows"], 21)
 
         for index in ("idx_booth_standings_rank", "idx_event_standings_rank"):
             (row,) = self.sql("SELECT indisvalid, indisready FROM pg_index WHERE indexrelid = %s::regclass", (index,))
             self.assertEqual(row, {"indisvalid": True, "indisready": True})
-
-    def shape(self) -> dict[str, set[tuple[Any, ...]]]:
-        queries = {
-            "columns": """SELECT table_name, column_name, data_type, is_nullable, column_default
-                          FROM information_schema.columns WHERE table_schema = 'public'""",
-            "constraints": """SELECT conrelid::regclass::TEXT, conname, pg_get_constraintdef(oid)
-                              FROM pg_constraint WHERE connamespace = 'public'::regnamespace""",
-            "indexes": "SELECT indexname, indexdef FROM pg_indexes WHERE schemaname = 'public'",
-            "triggers": "SELECT tgrelid::regclass::TEXT, tgname, pg_get_triggerdef(oid) FROM pg_trigger WHERE NOT tgisinternal",
-        }
-        return {name: {tuple(row.values()) for row in self.sql(sql)} for name, sql in queries.items()}
 
     def undo_migration(self) -> None:
         self.sql(
@@ -681,10 +448,12 @@ class Phase19DbTests(unittest.TestCase):
             """
         )
         standings_repository._standings_seen = False
+        standings_repository._event_standings_seen = False
 
     def migrate(self) -> None:
         with self.psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
-            conn.execute(MIGRATION_017.read_text(encoding="utf-8"))
+            for migration in MIGRATIONS:
+                conn.execute(migration.read_text(encoding="utf-8"))
 
     def test_the_migration_builds_the_same_schema_and_the_right_rollups(self) -> None:
         fresh = self.shape()
@@ -693,22 +462,21 @@ class Phase19DbTests(unittest.TestCase):
                 ((30_000, KITSUNE_BOOTH), (30_000, PIXEL_BOOTH), (130_000, STARLIGHT_BOOTH), (90_000, KITSUNE_BOOTH))]
         self.void(kept[0]["transaction"]["id"])
         self.sale(None, 44_000)  # nobody's yet
-        self.call("PATCH", f"/api/organizer/events/{ACTIVE_EVENT}", ORGANIZER,
-                  json={"stamp_bonus_points": 33, "spend_point_step": 7_000, "max_pointable_spend_per_booth": 100_000})
         self.sql("INSERT INTO public.event_ticketing_configs (event_id, enabled) VALUES (%s, TRUE)", (ARCHIVED_EVENT,))
 
         self.undo_migration()
         self.migrate()
         self.assertEqual(self.shape(), fresh)
-        self.assert_rollups_match_the_sales()  # the backfill agrees with scoring.py
+        self.assert_rollups_match_the_sales()
         modes = {str(r["id"]): r["check_in_mode"] for r in self.sql("SELECT id, check_in_mode FROM public.events")}
         self.assertEqual((modes[ACTIVE_EVENT], modes[ARCHIVED_EVENT]), ("open", "ticket_required"))
 
-        # A second run keeps what people chose since and repairs a damaged rollup.
+        # Upgrading keeps what people chose since and repairs a damaged rollup.
+        # (Migration 017 runs again on its own schema only: 018 changes it.)
         self.set_mode("ticket_required")
         self.settings(supporter_board_visibility="top20")
         self.sql("UPDATE public.booth_supporter_standings SET total_spend_idr = 1")
-        self.sql("DELETE FROM public.event_user_standings")
+        self.sql("DROP TABLE public.event_user_standings")
         self.migrate()
         self.assertEqual(self.shape(), fresh)
         self.assert_rollups_match_the_sales()
@@ -720,13 +488,13 @@ class Phase19DbTests(unittest.TestCase):
         guest = self.joined()
         pass_code = self.participant(guest.id)["qr_code"]
         self.undo_migration()
-        self.assertGreater(self.sale(pass_code, 50_000)["points_awarded"], 0)
+        self.assertEqual(self.sale(pass_code, 50_000)["participant"]["total_spend_idr"], 70_000)
         walk_up = self.sale(None, 50_000)
         self.void(self.claim(walk_up["claim_token"], guest.id)["transaction"]["id"])
         self.sale("RP-0123456789AB", 50_000, status=404)
         boot = self.call("GET", f"/api/events?event_id={ACTIVE_EVENT}", guest.id)
         self.assertEqual(boot["events"][0]["check_in_mode"], "ticket_required")
-        self.assertIsNone(self.my_pass(guest.id)["leaderboard_points"])
+        self.assertIsNone(self.my_pass(guest.id)["total_spend_idr"])
         self.settings(supporter_board_visibility="top10")
         for method, path, user, body in (
             ("GET", f"/api/events/{ACTIVE_EVENT}/leaderboard", None, None),

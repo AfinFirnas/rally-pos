@@ -1,7 +1,14 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { eventsApi } from '../features/events/eventsApi';
 import { organizerApi } from '../features/events/organizerApi';
-import type { EventScoringInput } from '../features/events/scoringDraft';
 import { NEW_PASSWORD_MIN_LENGTH, normalizeDisplayName } from '../features/identity/accountSettings';
 import {
   identityApi,
@@ -16,9 +23,10 @@ import { posApi } from '../features/sales/posApi';
 import { tenantApi } from '../features/sales/tenantApi';
 import { buildEventBooths, findUserBooth, upsertById } from '../lib/booths';
 import { mergeEventMeetups, mergeEventScope } from '../lib/eventScope';
+import { reuseUnchanged } from '../lib/structuralShare';
+import { subscribeLocalDataset } from '../services/api/localStore';
 import {
   API_BASE_URL,
-  DEMO_STORE_KEY,
   apiClient,
   isRemoteApiConfigured,
   loadClientDataset,
@@ -31,7 +39,6 @@ import type {
   Event,
   EventBooth,
   EventParticipant,
-  OfflineQueueStatusSnapshot,
   OfflineQueuedTransaction,
   Tenant,
   TenantEvent,
@@ -44,16 +51,18 @@ import {
   mergeBootstrapDataset,
   upsertUserInDataset,
 } from './appContextHelpers';
-import {
-  INITIAL_OFFLINE_STATUS,
-  type AppContextValue,
-  type CreateEventPayload,
-  type CreateTenantProfilePayload,
-  type JoinEventAsBoothPayload,
-  type JoinEventParams,
-  type JoinEventResult,
-  type LoginPayload,
-  type RegisterPayload,
+import type {
+  AppActions,
+  AppContextValue,
+  AppData,
+  AppSession,
+  CreateEventPayload,
+  CreateTenantProfilePayload,
+  JoinEventAsBoothPayload,
+  JoinEventParams,
+  JoinEventResult,
+  LoginPayload,
+  RegisterPayload,
 } from './appContextTypes';
 
 export type { DemoPresetRole } from '../features/identity/identityApi';
@@ -71,10 +80,16 @@ export type {
 const ACTIVE_EVENT_ID_KEY = 'rallypos_active_event_id_v1';
 const DEMO_SESSION_USER_KEY = 'rallypos_demo_session_user_id_v1';
 
+// Three contexts, so a sale re-renders what shows sales and nothing else:
+// components that only need the user or an action skip dataset changes.
+const SessionContext = createContext<AppSession | undefined>(undefined);
+const ActionsContext = createContext<AppActions | undefined>(undefined);
 const AppContext = createContext<AppContextValue | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [dataset, setDataset] = useState<ClientDataset>(() => loadClientDataset());
+  const [dataset, setDataset] = useState<ClientDataset>(() =>
+    isRemoteApiConfigured ? emptyDataset() : loadClientDataset()
+  );
   const [currentUserId, setCurrentUserId] = useState<string | null>(() =>
     typeof window !== 'undefined' ? window.localStorage.getItem(DEMO_SESSION_USER_KEY) : null
   );
@@ -83,53 +98,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [isLoading, setIsLoading] = useState<boolean>(isRemoteApiConfigured);
   const [isFallbackMode, setIsFallbackMode] = useState<boolean>(!isRemoteApiConfigured);
-  const [offlineStatus, setOfflineStatus] =
-    useState<OfflineQueueStatusSnapshot>(INITIAL_OFFLINE_STATUS);
 
   const isDemoMode = !isRemoteApiConfigured || isFallbackMode;
+  /**
+   * True while `dataset` is a live server's answer. That answer is masked for
+   * this viewer (other people's totals read 0, their sales are left out), so it
+   * must never be saved as the Demo Mode store: that is how a pass with 8 stamps
+   * and rank #5 ended up with "Total Spent: Rp 0".
+   */
+  const holdsLiveData = useRef(isRemoteApiConfigured);
+
+  /** Replace the tables, keeping every unchanged row (see structuralShare.ts). */
+  const applyDataset = useCallback((merge: (prev: ClientDataset) => ClientDataset) => {
+    setDataset((prev) => reuseUnchanged(prev, merge(prev)));
+  }, []);
+
+  const showDemoStore = useCallback(() => {
+    holdsLiveData.current = false;
+    applyDataset(loadClientDataset);
+  }, [applyDataset]);
 
   const updateDataset = useCallback(
     (updater: (prev: ClientDataset) => ClientDataset) => {
+      const isDemoData = apiClient.isFallbackActive() && !holdsLiveData.current;
       setDataset((prev) => {
-        const next = updater(prev);
-        if (isDemoMode) saveClientDataset(next);
+        const next = reuseUnchanged(prev, updater(prev));
+        if (isDemoData && next !== prev) saveClientDataset(next);
         return next;
       });
     },
-    [isDemoMode]
+    []
   );
 
-  // Sync Demo Mode across tabs when another tab mutates localStorage.
+  // Another tab changed the Demo Mode store.
   useEffect(() => {
-    if (!isDemoMode || typeof window === 'undefined') return undefined;
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === DEMO_STORE_KEY) setDataset(loadClientDataset());
-    };
-    window.addEventListener('storage', onStorage);
-    return () => window.removeEventListener('storage', onStorage);
-  }, [isDemoMode]);
+    if (!isDemoMode) return undefined;
+    return subscribeLocalDataset(() => {
+      if (!holdsLiveData.current) showDemoStore();
+    });
+  }, [isDemoMode, showDemoStore]);
 
   const refreshDataset = useCallback(async () => {
     const res = await eventsApi.getEvents();
-    setIsFallbackMode(apiClient.isFallbackActive());
-    setDataset((prev) => mergeBootstrapDataset(prev, res));
-  }, []);
+    const isFallback = apiClient.isFallbackActive();
+    setIsFallbackMode(isFallback);
+    if (isFallback) {
+      showDemoStore();
+      return;
+    }
+    holdsLiveData.current = true;
+    applyDataset((prev) => mergeBootstrapDataset(prev, res));
+  }, [applyDataset, showDemoStore]);
 
   const refreshEventScope = useCallback(async (eventId: string) => {
     const res = await eventsApi.getEventScope(eventId);
     if (apiClient.isFallbackActive()) {
       // Demo Mode's server is the local store. A dropped connection keeps the live data.
-      if (isDemoMode) setDataset(loadClientDataset());
+      if (!holdsLiveData.current) showDemoStore();
       return;
     }
-    setDataset((prev) => mergeEventScope(prev, eventId, res));
-  }, [isDemoMode]);
+    // The server is back: never mix its rows into the demo tables.
+    if (!holdsLiveData.current) return refreshDataset();
+    applyDataset((prev) => mergeEventScope(prev, eventId, res));
+  }, [applyDataset, refreshDataset, showDemoStore]);
 
   const refreshEventMeetups = useCallback(async (eventId: string) => {
     const res = await apiClient.getEventMeetups(eventId);
-    if (apiClient.isFallbackActive()) return;
-    setDataset((prev) => mergeEventMeetups(prev, eventId, res.messages));
-  }, []);
+    if (apiClient.isFallbackActive() || !holdsLiveData.current) return;
+    applyDataset((prev) => mergeEventMeetups(prev, eventId, res.messages));
+  }, [applyDataset]);
 
   useEffect(() => {
     let mounted = true;
@@ -186,12 +223,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   useEffect(() => {
-    const unsubStatus = offlineQueue.subscribe(setOfflineStatus);
-    const stopAutoSync = offlineQueue.startAutoSync(syncTransactionHandler);
-    return () => {
-      unsubStatus();
-      stopAutoSync();
-    };
+    return offlineQueue.startAutoSync(syncTransactionHandler);
   }, [syncTransactionHandler]);
 
   const currentUser = useMemo(
@@ -219,11 +251,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [dataset.tenants, currentUser]
   );
 
+  const { tenants, tenant_events: tenantEvents, event_participants: participants } = dataset;
   const userBooths = useMemo(
     () =>
-      currentUser ? buildEventBooths(dataset).filter((b) => b.owner_user_id === currentUser.id) : [],
-    [dataset, currentUser]
+      currentUser
+        ? buildEventBooths({ tenants, tenant_events: tenantEvents }).filter(
+            (b) => b.owner_user_id === currentUser.id
+          )
+        : [],
+    [tenants, tenantEvents, currentUser]
   );
+
+  /** What the actions read, so that they (and every child holding one) never change. */
+  const latest = useRef({ currentUser, isFallbackMode, tenants });
+  latest.current = { currentUser, isFallbackMode, tenants };
 
   const setActiveEventId = useCallback((eventId: string | null) => {
     setActiveEventIdState(eventId);
@@ -284,7 +325,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
 
   const loginWithGoogle = useCallback(async (): Promise<void> => {
-    if (!isRemoteApiConfigured || isFallbackMode) {
+    if (!isRemoteApiConfigured || latest.current.isFallbackMode) {
       throw new Error(
         'Google OAuth requires a running backend configured via VITE_API_BASE_URL. Use "Launch Demo Preview" for instant standalone testing.'
       );
@@ -294,7 +335,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         `${window.location.origin}/events`
       )}`
     );
-  }, [isFallbackMode]);
+  }, []);
 
   const loginWithDemoAccount = useCallback(
     async (preset: DemoPresetRole = 'fresh_buyer'): Promise<User> => {
@@ -340,12 +381,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setActiveEventId(null);
     if (!isRemoteApiConfigured || apiClient.isFallbackActive()) return;
     // Nothing the signed-out account could see stays in memory.
+    holdsLiveData.current = true;
     setDataset(emptyDataset());
     await refreshDataset().catch(() => undefined);
   }, [persistSessionUser, refreshDataset, setActiveEventId]);
 
   const switchViewMode = useCallback(
     async (mode: ViewMode): Promise<void> => {
+      const { currentUser } = latest.current;
       if (!currentUser) return;
       if (mode === 'merchant' && !isMerchant(currentUser)) {
         throw new Error('Complete "Register as Tenant" onboarding first.');
@@ -354,22 +397,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsFallbackMode(apiClient.isFallbackActive());
       updateDataset((prev) => upsertUserInDataset(prev, updatedUser));
     },
-    [currentUser, updateDataset]
+    [updateDataset]
   );
 
   const updateProfile = useCallback(
     async (payload: UpdateProfileRequest): Promise<User> => {
+      const { currentUser } = latest.current;
       if (!currentUser) throw new Error('Please sign in first.');
       const { user: updatedUser } = await identityApi.updateProfile(payload, currentUser.id);
       setIsFallbackMode(apiClient.isFallbackActive());
       updateDataset((prev) => upsertUserInDataset(prev, updatedUser));
       return updatedUser;
     },
-    [currentUser, updateDataset]
+    [updateDataset]
   );
 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string): Promise<void> => {
+      const { currentUser } = latest.current;
       if (!currentUser) throw new Error('Please sign in first.');
       await identityApi.changePassword({
         current_password: currentPassword,
@@ -377,18 +422,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       setIsFallbackMode(apiClient.isFallbackActive());
     },
-    [currentUser]
+    []
   );
 
   const createEvent = useCallback(
     async (payload: CreateEventPayload): Promise<Event> => {
-      const { scoring, ...fields } = payload;
-      const { event } = await organizerApi.createEvent({ ...fields, ...scoring }, currentUser?.id);
+      const { event } = await organizerApi.createEvent(payload, latest.current.currentUser?.id);
       setIsFallbackMode(apiClient.isFallbackActive());
       updateDataset((prev) => ({ ...prev, events: [event, ...prev.events] }));
       return event;
     },
-    [currentUser, updateDataset]
+    [updateDataset]
   );
 
   const updateEventMeetupLocations = useCallback(
@@ -417,30 +461,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [updateDataset]
   );
 
-  const updateEventScoring = useCallback(
-    async (eventId: string, scoring: EventScoringInput): Promise<Event> => {
-      const { event } = await organizerApi.updateEventScoring(eventId, scoring);
-      // Every visitor's points change with the rules: reload them from the server.
-      if (apiClient.isFallbackActive()) {
-        setIsFallbackMode(true);
-        updateDataset((prev) => ({
-          ...prev,
-          events: prev.events.map((item) => (item.id === eventId ? event : item)),
-        }));
-      } else {
-        setIsFallbackMode(false);
-        await refreshDataset();
-      }
-      return event;
-    },
-    [updateDataset, refreshDataset]
-  );
-
   const syncAfterMutation = useCallback(async () => {
     setIsFallbackMode(apiClient.isFallbackActive());
-    if (apiClient.isFallbackActive()) setDataset(loadClientDataset());
+    if (apiClient.isFallbackActive()) showDemoStore();
     else await refreshDataset();
-  }, [refreshDataset]);
+  }, [refreshDataset, showDemoStore]);
 
   const joinEventWithTicketUid = useCallback(
     async ({
@@ -451,6 +476,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       brandDescription,
       tenantId,
     }: JoinEventParams): Promise<JoinEventResult> => {
+      const { currentUser } = latest.current;
       if (!currentUser) throw new Error('Please sign in before joining an event.');
       const normalizedCode = uidCode.trim().toUpperCase();
       if (!normalizedCode) throw new Error('Please enter your Event Ticket Code.');
@@ -479,7 +505,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isNewJoin: res.is_new_join,
       };
     },
-    [currentUser, syncAfterMutation, setActiveEventId]
+    [syncAfterMutation, setActiveEventId]
   );
 
   const createTenantProfile = useCallback(
@@ -489,6 +515,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       qrisPayload,
       socialHandle,
     }: CreateTenantProfilePayload): Promise<{ user: User; tenant: Tenant }> => {
+      const { currentUser } = latest.current;
       if (!currentUser) throw new Error('Authentication required.');
       const cleanBrand = brandName.trim();
       if (cleanBrand.length < 2) {
@@ -507,7 +534,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setIsFallbackMode(apiClient.isFallbackActive());
 
       if (apiClient.isFallbackActive()) {
-        setDataset(loadClientDataset());
+        showDemoStore();
       } else {
         updateDataset((prev) => ({
           ...upsertUserInDataset(prev, res.user),
@@ -516,7 +543,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return res;
     },
-    [currentUser, updateDataset]
+    [updateDataset]
   );
 
   const joinEventAsBooth = useCallback(
@@ -526,11 +553,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       boothNumber,
       tenantId,
     }: JoinEventAsBoothPayload): Promise<{ user: User; tenant: Tenant; tenantEvent: TenantEvent }> => {
+      const { currentUser } = latest.current;
       if (!currentUser) throw new Error('Authentication required.');
       const normalizedCode = ticketUid.trim().toUpperCase();
       const cleanBoothNumber = boothNumber.trim().toUpperCase();
 
-      if (!dataset.tenants.some((t) => t.owner_user_id === currentUser.id)) {
+      if (!latest.current.tenants.some((t) => t.owner_user_id === currentUser.id)) {
         throw new Error('Create your Tenant profile first (Register as Tenant).');
       }
       if (!normalizedCode) throw new Error('Please enter your Booth Event Ticket Code.');
@@ -545,25 +573,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setActiveEventId(eventId);
       return { user: res.user, tenant: res.tenant, tenantEvent: res.tenant_event };
     },
-    [currentUser, dataset.tenants, syncAfterMutation, setActiveEventId]
+    [syncAfterMutation, setActiveEventId]
   );
 
   const getParticipantForEvent = useCallback(
     (eventId: string): EventParticipant | null => {
       if (!currentUser) return null;
       return (
-        dataset.event_participants.find(
-          (p) => p.event_id === eventId && p.user_id === currentUser.id
-        ) ?? null
+        participants.find((p) => p.event_id === eventId && p.user_id === currentUser.id) ?? null
       );
     },
-    [currentUser, dataset.event_participants]
+    [currentUser, participants]
   );
 
   const getBoothForEvent = useCallback(
     (eventId: string): EventBooth | null =>
-      currentUser ? findUserBooth(dataset, eventId, currentUser.id) : null,
-    [currentUser, dataset]
+      currentUser
+        ? findUserBooth({ tenants, tenant_events: tenantEvents }, eventId, currentUser.id)
+        : null,
+    [currentUser, tenants, tenantEvents]
   );
 
   const triggerManualSync = useCallback(async (): Promise<void> => {
@@ -572,28 +600,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const resetDemoState = useCallback(() => {
     apiClient.resetLocalState();
-    setDataset(loadClientDataset());
+    showDemoStore();
     if (typeof window !== 'undefined') {
       window.localStorage.removeItem(ACTIVE_EVENT_ID_KEY);
     }
     persistSessionUser(null);
     setActiveEventId(null);
     void offlineQueue.clearQueue();
-  }, [persistSessionUser, setActiveEventId]);
+  }, [persistSessionUser, setActiveEventId, showDemoStore]);
 
-  const value = useMemo<AppContextValue>(
+  const session = useMemo<AppSession>(
     () => ({
       isLoading,
       isDemoMode,
       currentUser,
       activeViewMode,
       activeEventId,
+      userTenants,
+    }),
+    [
+      isLoading,
+      isDemoMode,
+      currentUser,
+      activeViewMode,
+      activeEventId,
+      userTenants,
+    ]
+  );
+
+  const data = useMemo<AppData>(
+    () => ({
       activeEvent,
       dataset,
-      offlineStatus,
       userParticipants,
-      userTenants,
       userBooths,
+      getParticipantForEvent,
+      getBoothForEvent,
+    }),
+    [
+      activeEvent,
+      dataset,
+      userParticipants,
+      userBooths,
+      getParticipantForEvent,
+      getBoothForEvent,
+    ]
+  );
+
+  const actions = useMemo<AppActions>(
+    () => ({
       registerWithEmail,
       loginWithEmail,
       loginWithGoogle,
@@ -609,13 +664,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createEvent,
       updateEventMeetupLocations,
       updateEventCheckInMode,
-      updateEventScoring,
       createTenantProfile,
       joinEventAsBooth,
       setActiveEventId,
       joinEventWithTicketUid,
-      getParticipantForEvent,
-      getBoothForEvent,
       updateDataset,
       refreshDataset,
       refreshEventScope,
@@ -624,17 +676,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       resetDemoState,
     }),
     [
-      isLoading,
-      isDemoMode,
-      currentUser,
-      activeViewMode,
-      activeEventId,
-      activeEvent,
-      dataset,
-      offlineStatus,
-      userParticipants,
-      userTenants,
-      userBooths,
       registerWithEmail,
       loginWithEmail,
       loginWithGoogle,
@@ -650,13 +691,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       createEvent,
       updateEventMeetupLocations,
       updateEventCheckInMode,
-      updateEventScoring,
       createTenantProfile,
       joinEventAsBooth,
       setActiveEventId,
       joinEventWithTicketUid,
-      getParticipantForEvent,
-      getBoothForEvent,
       updateDataset,
       refreshDataset,
       refreshEventScope,
@@ -666,13 +704,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ]
   );
 
-  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+  const value = useMemo<AppContextValue>(
+    () => ({ ...session, ...data, ...actions }),
+    [session, data, actions]
+  );
+
+  return (
+    <ActionsContext.Provider value={actions}>
+      <SessionContext.Provider value={session}>
+        <AppContext.Provider value={value}>{children}</AppContext.Provider>
+      </SessionContext.Provider>
+    </ActionsContext.Provider>
+  );
 };
 
-export function useApp(): AppContextValue {
-  const ctx = useContext(AppContext);
-  if (!ctx) {
-    throw new Error('useApp must be used within an AppProvider');
-  }
-  return ctx;
+function useRequired<T>(context: React.Context<T | undefined>, hook: string): T {
+  const value = useContext(context);
+  if (!value) throw new Error(`${hook} must be used within an AppProvider`);
+  return value;
 }
+
+/** The signed-in user and view. Prefer it over useApp() where no table is read. */
+export const useSession = (): AppSession => useRequired(SessionContext, 'useSession');
+
+/** The app's actions. Never causes a render. */
+export const useAppActions = (): AppActions => useRequired(ActionsContext, 'useAppActions');
+
+/** Everything, the loaded tables included: re-renders on every change of them. */
+export const useApp = (): AppContextValue => useRequired(AppContext, 'useApp');

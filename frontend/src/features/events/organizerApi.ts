@@ -5,11 +5,6 @@
  */
 import { buildBoothMap, isOrganizerOwnedBooth, upsertById } from '../../lib/booths';
 import { formatIdr } from '../sales/ledgerEngine';
-import {
-  DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH,
-  DEFAULT_SPEND_POINT_STEP,
-  DEFAULT_STAMP_BONUS_POINTS,
-} from '../sales/scoring';
 import { getLocalSessionUserId } from '../../services/api/authStorage';
 import { ApiHttpError, requestWithFallback } from '../../services/api/http';
 import {
@@ -30,7 +25,6 @@ import {
   type EventStatusResponse,
 } from './eventContracts';
 import { normalizeEventSchedule, type EventSchedule } from './eventSchedule';
-import type { EventScoringInput } from './scoringDraft';
 import { defaultConfigView } from './ticketVerification';
 import type {
   CheckInMode,
@@ -160,7 +154,7 @@ function parseSchedule(payload: CreateEventRequest): EventSchedule {
 /** PATCH the given event fields; the rest stays unchanged. */
 async function patchEvent(
   eventId: string,
-  changes: Partial<Pick<Event, 'meetup_locations' | 'check_in_mode' | keyof EventScoringInput>>
+  changes: Partial<Pick<Event, 'meetup_locations' | 'check_in_mode'>>
 ): Promise<{ event: Event }> {
   const response = await requestWithFallback<{ event: Event }>(
     `/api/organizer/events/${encodeURIComponent(eventId)}`,
@@ -205,12 +199,6 @@ export const organizerApi = {
             status: 'draft',
             check_in_mode: payload.check_in_mode ?? (ticketingView?.enabled ? 'ticket_required' : 'open'),
             min_stamp_spend_idr: payload.min_stamp_spend_idr,
-            stamp_bonus_points: payload.stamp_bonus_points ?? DEFAULT_STAMP_BONUS_POINTS,
-            spend_point_step: payload.spend_point_step ?? DEFAULT_SPEND_POINT_STEP,
-            max_pointable_spend_per_booth:
-              payload.max_pointable_spend_per_booth === undefined
-                ? DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH
-                : payload.max_pointable_spend_per_booth,
             admin_void_pin: payload.admin_void_pin,
             cold_bounty_multiplier: payload.cold_bounty_multiplier ?? DEFAULT_COLD_BOUNTY_MULTIPLIER,
             hidden_bounty_bonus_idr: payload.hidden_bounty_bonus_idr ?? DEFAULT_HIDDEN_BOUNTY_BONUS_IDR,
@@ -246,11 +234,6 @@ export const organizerApi = {
     return patchEvent(eventId, { check_in_mode: mode });
   },
 
-  /** Leaderboard scoring rules; every sale so far is re-scored with them. */
-  async updateEventScoring(eventId: string, scoring: EventScoringInput): Promise<{ event: Event }> {
-    return patchEvent(eventId, scoring);
-  },
-
   /** Open (active) or close (archived) an event; the first opening posts a welcome. */
   async updateEventStatus(
     eventId: string,
@@ -282,7 +265,7 @@ export const organizerApi = {
                   actor,
                   `Welcome to ${updated.name}! Collect booth stamps (${formatIdr(
                     updated.min_stamp_spend_idr
-                  )}+ per booth) and visit 3 booths in 60 minutes for a 1.25x streak boost!`,
+                  )}+ per booth). The leaderboard ranks everybody by the Rupiah they spent.`,
                   nowIso
                 )
               : null;
@@ -364,7 +347,7 @@ export const organizerApi = {
                 actor,
                 `GOLD COLD-BOOTH BOUNTY LIVE (${durationMinutes}m): ${boostedNames.join(
                   ', '
-                )} now grant a ${payload.multiplier}x Leaderboard Spend Boost!`,
+                )} ${boostedNames.length > 1 ? 'are' : 'is'} in the spotlight. Stop by!`,
                 new Date().toISOString()
               )
             : null;

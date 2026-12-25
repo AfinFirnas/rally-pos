@@ -1,32 +1,21 @@
-import React, { useMemo } from 'react';
+import React, { memo } from 'react';
 import { Link } from 'react-router-dom';
 import { Gift, Images } from 'lucide-react';
 import { PACKS_PATH } from '../../features/digital/components/PackUnlockedBanner';
 import { unlocksPack } from '../../features/digital/packUnlocks';
 import { formatIdr } from '../../features/sales/ledgerEngine';
-import { formatPoints, scoreTransactions, scoringRules } from '../../features/sales/scoring';
 import { TransactionItemsList } from '../../features/sales/components/TransactionItemsList';
-import type { Event, EventBooth } from '../../types/types';
+import type { EventBooth } from '../../types/types';
 import type { EventTransaction } from './buyerUtils';
 
 interface PurchaseHistorySectionProps {
-  event: Event;
   transactions: readonly EventTransaction[];
   boothById: ReadonlyMap<string, EventBooth>;
 }
 
-export const PurchaseHistorySection: React.FC<PurchaseHistorySectionProps> = ({
-  event,
-  transactions,
-  boothById,
-}) => {
-  const pointsByTx = useMemo(
-    () => scoreTransactions(transactions, scoringRules(event)),
-    [transactions, event]
-  );
-
-  return (
-    <section className="rounded-2xl border border-line bg-surface/95 p-4 sm:p-6">
+export const PurchaseHistorySection: React.FC<PurchaseHistorySectionProps> = memo(
+  ({ transactions, boothById }) => (
+    <section className="rounded-2xl border border-line bg-surface p-4 sm:p-6">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-base font-bold text-ink">
           Your Purchase History ({transactions.length})
@@ -48,7 +37,7 @@ export const PurchaseHistorySection: React.FC<PurchaseHistorySectionProps> = ({
             return (
               <div
                 key={tx.id}
-                className={`flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
+                className={`contain-item flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-xs ${
                   isVoided ? 'border-line/60 bg-recess/30 opacity-55' : 'border-line bg-recess/70'
                 }`}
               >
@@ -58,15 +47,10 @@ export const PurchaseHistorySection: React.FC<PurchaseHistorySectionProps> = ({
                       {booth?.booth_number ?? 'BOOTH'}
                     </span>
                     <span className="font-bold text-ink">{booth?.brand_name ?? 'Creator Booth'}</span>
-                    {tx.multiplier_applied > 1 && !isVoided && (
-                      <span className="text-[11px] font-bold text-warning-300">
-                        &middot; {tx.multiplier_applied}x Boost
-                      </span>
-                    )}
                     {tx.hit_hidden_bounty && !isVoided && (
                       <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-accent-300">
                         <Gift className="h-3 w-3" />
-                        Secret Bonus
+                        Hidden Bounty
                       </span>
                     )}
                     {isVoided && (
@@ -90,9 +74,6 @@ export const PurchaseHistorySection: React.FC<PurchaseHistorySectionProps> = ({
 
                 <div className="text-right font-mono tabular-nums">
                   <p className="font-bold text-ink">Paid: {formatIdr(tx.actual_amount_idr)}</p>
-                  <p className="text-[11px] text-warning-300">
-                    +{formatPoints(pointsByTx.get(tx.id) ?? 0)}
-                  </p>
                 </div>
               </div>
             );
@@ -100,5 +81,6 @@ export const PurchaseHistorySection: React.FC<PurchaseHistorySectionProps> = ({
         </div>
       )}
     </section>
-  );
-};
+  )
+);
+PurchaseHistorySection.displayName = 'PurchaseHistorySection';

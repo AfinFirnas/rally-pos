@@ -43,7 +43,6 @@ export function newPass(ds: DemoSeedDataset, eventId: string, userId: string, no
     qr_code: generateCryptographicQrCode(existingCodes),
     actual_spent_idr: 0,
     leaderboard_idr: 0,
-    streak_expires_at: null,
     created_at: nowIso,
     updated_at: nowIso,
   };

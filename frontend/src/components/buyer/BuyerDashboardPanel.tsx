@@ -1,27 +1,28 @@
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, QrCode } from 'lucide-react';
+import { useSession } from '../../context/AppContext';
 import { PackUnlockedBanner } from '../../features/digital/components/PackUnlockedBanner';
 import { hasFreshPack } from '../../features/digital/packUnlocks';
 import { isOpenEvent, isVerifiedAttendee } from '../../features/events/attendance';
-import { leaderboardHandle } from '../../features/identity/accountSettings';
+import {
+  buildLeaderboardEntries,
+  canRankEvent,
+  computeLeaderboardStanding,
+  eventSpendIdr,
+} from '../../features/sales/eventStandings';
 import { buildEventBooths } from '../../lib/booths';
 import { useCopyFeedback } from '../../lib/useCopyFeedback';
+import { useDeadlineClock } from '../../lib/useNow';
 import type { ClientDataset, Event, EventBooth, EventParticipant } from '../../types/types';
 import { BoothDetailsModal } from './BoothDetailsModal';
-import { BuyerMetricsGrid, StreakBanner } from './BuyerMetricsGrid';
+import { BuyerMetricsGrid } from './BuyerMetricsGrid';
 import { OpenEventNotice } from './OpenEventNotice';
 import { PurchaseHistorySection } from './PurchaseHistorySection';
 import { ScanReceiptModal } from './ScanReceiptModal';
 import { StampPassportSection } from './StampPassportSection';
 import { EnlargedQrModal, VisitorQrCard } from './VisitorQrCard';
-import {
-  computeEventStanding,
-  computeStreakInfo,
-  getColdBountyState,
-  useLiveClock,
-  type AlbumFilter,
-} from './buyerUtils';
+import { coldBountyEndsAt, isColdBountyActive, type AlbumFilter } from './buyerUtils';
 
 interface BuyerDashboardPanelProps {
   event: Event;
@@ -42,6 +43,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
   userQrCode,
   onAddTicket,
 }) => {
+  const { isDemoMode } = useSession();
   const [albumFilter, setAlbumFilter] = useState<AlbumFilter>('all');
   const { copiedKey, copy } = useCopyFeedback(COPY_FEEDBACK_MS);
   const copiedQr = copiedKey !== null;
@@ -51,25 +53,23 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
 
   const eventBooths = useMemo(
     () =>
-      buildEventBooths(dataset, event.id).sort((a, b) =>
-        a.booth_number.localeCompare(b.booth_number)
-      ),
-    [dataset, event.id]
+      buildEventBooths(
+        { tenants: dataset.tenants, tenant_events: dataset.tenant_events },
+        event.id
+      ).sort((a, b) => a.booth_number.localeCompare(b.booth_number)),
+    [dataset.tenants, dataset.tenant_events, event.id]
   );
 
-  const hasLiveCountdown = useMemo(() => {
-    const hasStreakTimer = Boolean(participant?.streak_expires_at);
-    const hasBountyTimer = eventBooths.some(
-      (booth) => booth.is_cold_bounty && Boolean(booth.cold_bounty_expires_at)
-    );
-    return hasStreakTimer || hasBountyTimer;
-  }, [participant?.streak_expires_at, eventBooths]);
-
-  const nowMs = useLiveClock(hasLiveCountdown);
-
-  const userNameMap = useMemo(
-    () => new Map(dataset.users.map((u) => [u.id, leaderboardHandle(u)])),
-    [dataset.users]
+  // Moves on only when a Gold Spotlight ends; the countdowns tick on their own.
+  const nowMs = useDeadlineClock(
+    useMemo(
+      () => eventBooths.map(coldBountyEndsAt).filter((ms): ms is number => ms !== null),
+      [eventBooths]
+    )
+  );
+  const spotlightBoothIds = useMemo(
+    () => new Set(eventBooths.filter((booth) => isColdBountyActive(booth, nowMs)).map((b) => b.id)),
+    [eventBooths, nowMs]
   );
 
   const boothById = useMemo(
@@ -106,39 +106,39 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
       .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at));
   }, [dataset.transactions, event.id, participant]);
 
-  const standing = useMemo(
-    () => computeEventStanding(dataset, event.id, userNameMap, participant?.id),
-    [dataset, event.id, userNameMap, participant?.id]
-  );
-
-  const streakInfo = useMemo(
-    () => computeStreakInfo(participant, participantTxs, nowMs),
-    [participant, participantTxs, nowMs]
-  );
+  const standing = useMemo(() => {
+    const source = {
+      event_participants: dataset.event_participants,
+      stamps: dataset.stamps,
+      transactions: dataset.transactions,
+    };
+    if (!participant || !canRankEvent(source, event.id, isDemoMode)) return null;
+    return computeLeaderboardStanding(
+      buildLeaderboardEntries(source, event.id, () => 'Visitor'),
+      participant.id
+    );
+  }, [dataset.event_participants, dataset.stamps, dataset.transactions, event.id, participant, isDemoMode]);
 
   const filteredBooths = useMemo(() => {
     return eventBooths.filter((booth) => {
       const unlocked = stampedBoothIds.has(booth.id);
       if (albumFilter === 'unlocked') return unlocked;
       if (albumFilter === 'remaining') return !unlocked;
-      if (albumFilter === 'bounty') return getColdBountyState(booth, nowMs).isActive;
+      if (albumFilter === 'bounty') return spotlightBoothIds.has(booth.id);
       return true;
     });
-  }, [eventBooths, stampedBoothIds, albumFilter, nowMs]);
-
-  const selectedBoothBounty = useMemo(
-    () =>
-      selectedBooth
-        ? getColdBountyState(selectedBooth, nowMs)
-        : { isActive: false, remainingMs: null },
-    [selectedBooth, nowMs]
-  );
+  }, [eventBooths, stampedBoothIds, albumFilter, spotlightBoothIds]);
 
   const open = isOpenEvent(event);
   // Open events use the User QR, which stays the same before and after joining.
   const qrKind = open && userQrCode ? 'user' : 'pass';
   const qrCode = qrKind === 'user' ? userQrCode : participant?.qr_code;
   const verified = participant ? isVerifiedAttendee(participant, dataset.ticket_uids) : false;
+  const handleCopyQr = useCallback(() => {
+    if (qrCode) void copy(qrCode);
+  }, [copy, qrCode]);
+  const openEnlargedQr = useCallback(() => setEnlargedQrOpen(true), []);
+  const openScanReceipt = useCallback(() => setScanReceiptOpen(true), []);
 
   if (!qrCode || (!participant && event.status !== 'active')) {
     return (
@@ -161,8 +161,6 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
     );
   }
 
-  const handleCopyQr = () => void copy(qrCode);
-
   return (
     <div className="space-y-5">
       <VisitorQrCard
@@ -171,8 +169,8 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         verified={verified}
         copiedQr={copiedQr}
         onCopyQr={handleCopyQr}
-        onOpenEnlargedQr={() => setEnlargedQrOpen(true)}
-        onOpenScanReceipt={() => setScanReceiptOpen(true)}
+        onOpenEnlargedQr={openEnlargedQr}
+        onOpenScanReceipt={openScanReceipt}
       />
 
       {open && event.status === 'active' && (
@@ -182,15 +180,14 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
       {hasFreshPack(participantTxs, Date.now()) && <PackUnlockedBanner />}
 
       {participant && (
-        <>
-          <BuyerMetricsGrid
-            participant={participant}
-            standing={standing}
-            stampsCount={participantStamps.length}
-            totalStampSlots={eventBooths.length + 1}
-          />
-          <StreakBanner streakInfo={streakInfo} />
-        </>
+        <BuyerMetricsGrid
+          standing={standing}
+          totalSpendIdr={
+            standing?.targetEntry?.total_spend_idr ?? eventSpendIdr(participant, participantTxs)
+          }
+          stampsCount={participantStamps.length}
+          totalStampSlots={eventBooths.length + 1}
+        />
       )}
 
       <StampPassportSection
@@ -198,16 +195,16 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         eventBooths={eventBooths}
         filteredBooths={filteredBooths}
         stampedBoothIds={stampedBoothIds}
+        spotlightBoothIds={spotlightBoothIds}
         joined={Boolean(participant)}
         checkInStamp={checkInStamp}
         albumFilter={albumFilter}
-        nowMs={nowMs}
         onFilterChange={setAlbumFilter}
         onSelectBooth={setSelectedBooth}
       />
 
       {participant && (
-        <PurchaseHistorySection event={event} transactions={participantTxs} boothById={boothById} />
+        <PurchaseHistorySection transactions={participantTxs} boothById={boothById} />
       )}
 
       <EnlargedQrModal
@@ -224,7 +221,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         event={event}
         booth={selectedBooth}
         unlocked={selectedBooth ? stampedBoothIds.has(selectedBooth.id) : false}
-        bounty={selectedBoothBounty}
+        inSpotlight={selectedBooth ? spotlightBoothIds.has(selectedBooth.id) : false}
         onClose={() => setSelectedBooth(null)}
       />
 

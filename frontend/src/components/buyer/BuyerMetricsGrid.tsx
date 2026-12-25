@@ -1,166 +1,79 @@
-import React from 'react';
-import { Award, Clock, Flame, Lock, TrendingUp, Trophy } from 'lucide-react';
+import React, { memo } from 'react';
+import { Award, Trophy, Wallet } from 'lucide-react';
 import { formatIdr } from '../../features/sales/ledgerEngine';
-import { formatPoints } from '../../features/sales/scoring';
-import type { EventParticipant } from '../../types/types';
-import { formatCountdownMmSs, type LeaderboardStanding, type StreakInfo } from './buyerUtils';
+import type { LeaderboardStanding } from '../../features/sales/eventStandings';
 
 interface BuyerMetricsGridProps {
-  participant: EventParticipant;
-  standing: LeaderboardStanding;
+  /** null = the server sent no standings. */
+  standing: LeaderboardStanding | null;
+  /** What the visitor spent at the event: the figure the leaderboard ranks. */
+  totalSpendIdr: number;
   stampsCount: number;
   totalStampSlots: number;
 }
 
-export const BuyerMetricsGrid: React.FC<BuyerMetricsGridProps> = ({
-  participant,
-  standing,
-  stampsCount,
-  totalStampSlots,
-}) => {
-  const stampProgressPct = Math.min(
-    100,
-    Math.round((stampsCount / Math.max(1, totalStampSlots)) * 100)
-  );
+const CARD = 'rounded-2xl border border-line bg-surface p-3.5 sm:p-4';
+const CARD_LABEL = 'flex items-center justify-between gap-1 text-[11px] font-semibold text-ink-muted';
+const CARD_VALUE = 'mt-1.5 truncate font-mono text-lg font-extrabold tabular-nums sm:text-xl';
+const CARD_CAPTION = 'mt-1 truncate text-[11px] text-ink-muted tabular-nums';
 
-  return (
-    <section className="space-y-2.5">
-      <div className="sky-glass flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs text-ink-muted">
-        <span className="inline-flex items-center gap-1.5 font-medium text-ink-soft">
-          <Lock className="h-3.5 w-3.5 text-success-400" />
-          Personal Spend Summary &middot; Private
-        </span>
-        <span className="hidden text-ink-muted sm:inline">Live standings &amp; stamp progress</span>
-      </div>
+function rankCaption(standing: LeaderboardStanding | null, totalSpendIdr: number): string {
+  if (!standing?.targetEntry) return 'Not available right now';
+  const gap = standing.targetEntry.gap_to_next_rank_idr;
+  if (standing.leaderAhead && gap !== null) {
+    return `${formatIdr(gap)} to pass #${standing.leaderAhead.rank_position}`;
+  }
+  return totalSpendIdr > 0 ? 'Leading the rally' : 'No purchases yet';
+}
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <div className="rounded-2xl border border-line bg-surface/95 p-3.5 sm:p-4">
-          <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-ink-muted">
-            <span>Total Spent (Private)</span>
-            <Lock className="h-3.5 w-3.5 shrink-0 text-success-400" />
+export const BuyerMetricsGrid: React.FC<BuyerMetricsGridProps> = memo(
+  ({ standing, totalSpendIdr, stampsCount, totalStampSlots }) => {
+    const progress = Math.min(1, stampsCount / Math.max(1, totalStampSlots));
+
+    return (
+      <section className="grid grid-cols-2 gap-3 sm:grid-cols-3" aria-label="Your event standing">
+        <div className={`${CARD} col-span-2 sm:col-span-1`}>
+          <div className={CARD_LABEL}>
+            <span>Total Event Spend</span>
+            <Wallet className="h-3.5 w-3.5 shrink-0 text-gold-ink" aria-hidden="true" />
           </div>
-          <p className="mt-1.5 truncate font-mono text-lg font-extrabold text-ink tabular-nums sm:text-xl">
-            {formatIdr(participant.actual_spent_idr)}
-          </p>
-          <p className="mt-1 truncate text-[11px] text-ink-muted">Only visible to you</p>
+          <p className={`${CARD_VALUE} text-ink`}>{formatIdr(totalSpendIdr)}</p>
+          <p className={CARD_CAPTION}>Your leaderboard total</p>
         </div>
 
-        <div className="rounded-2xl border border-warning-500/30 bg-surface bg-gradient-to-br from-surface to-warning-950/20 p-3.5 sm:p-4">
-          <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-warning-300">
-            <span className="truncate">Leaderboard Points</span>
-            <TrendingUp className="h-3.5 w-3.5 shrink-0 text-warning-400" />
-          </div>
-          <p className="mt-1.5 truncate font-mono text-lg font-extrabold text-warning-300 tabular-nums sm:text-xl">
-            {formatPoints(standing.targetEntry?.points ?? 0)}
-          </p>
-          <p className="mt-1 truncate text-[11px] text-ink-soft">Public rally ranking</p>
-        </div>
-
-        <div className="rounded-2xl border border-line bg-surface/95 p-3.5 sm:p-4">
-          <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-ink-muted">
+        <div className={CARD}>
+          <div className={CARD_LABEL}>
             <span>Event Rank</span>
-            <Trophy className="h-3.5 w-3.5 shrink-0 text-brand-highlight" />
+            <Trophy className="h-3.5 w-3.5 shrink-0 text-brand-highlight" aria-hidden="true" />
           </div>
-          <p className="mt-1.5 font-mono text-lg font-extrabold text-brand-highlight tabular-nums sm:text-xl">
-            #{standing.targetEntry?.rank_position ?? '-'}
-            <span className="ml-1.5 font-sans text-[11px] font-medium text-ink-muted">
-              / {standing.ranked.length}
-            </span>
+          <p className={`${CARD_VALUE} text-brand-highlight`}>
+            #{standing?.targetEntry?.rank_position ?? '-'}
+            {standing && (
+              <span className="ml-1.5 font-sans text-[11px] font-medium text-ink-muted">
+                / {standing.ranked.length}
+              </span>
+            )}
           </p>
-          <p className="mt-1 truncate text-[11px] text-ink-soft tabular-nums">
-            {standing.leaderAhead
-              ? `${formatPoints(standing.gapToOvertakePoints)} to pass #${standing.leaderAhead.rank_position}`
-              : 'Leading the rally'}
-          </p>
+          <p className={CARD_CAPTION}>{rankCaption(standing, totalSpendIdr)}</p>
         </div>
 
-        <div className="rounded-2xl border border-line bg-surface/95 p-3.5 sm:p-4">
-          <div className="flex items-center justify-between gap-1 text-[11px] font-semibold text-ink-muted">
+        <div className={CARD}>
+          <div className={CARD_LABEL}>
             <span>Booth Stamps</span>
-            <Award className="h-3.5 w-3.5 shrink-0 text-success-400" />
+            <Award className="h-3.5 w-3.5 shrink-0 text-success-400" aria-hidden="true" />
           </div>
-          <p className="mt-1.5 font-mono text-lg font-extrabold text-success-300 tabular-nums sm:text-xl">
+          <p className={`${CARD_VALUE} text-success-300`}>
             {stampsCount} / {totalStampSlots}
           </p>
           <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-raised">
             <div
-              className="h-full rounded-full bg-gradient-to-r from-accent-500 to-success-400 transition-all duration-500"
-              style={{ width: `${stampProgressPct}%` }}
+              className="h-full w-full origin-left rounded-full bg-gradient-to-r from-accent-500 to-success-400 transition-transform duration-500"
+              style={{ transform: `scaleX(${progress})` }}
             />
           </div>
         </div>
-      </div>
-    </section>
-  );
-};
-
-interface StreakBannerProps {
-  streakInfo: StreakInfo;
-}
-
-const STREAK_STEPS = [1, 2, 3] as const;
-
-export const StreakBanner: React.FC<StreakBannerProps> = ({ streakInfo }) => (
-  <div
-    className={`rounded-2xl border p-4 transition ${
-      streakInfo.isActive
-        ? 'border-flame-400/50 bg-surface bg-gradient-to-r from-flame-950/55 via-surface to-warning-950/45'
-        : 'border-line bg-surface/95'
-    }`}
-  >
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex items-center gap-2.5">
-        <div
-          className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${
-            streakInfo.isActive ? 'bg-flame-500/25 text-flame-300' : 'bg-raised text-ink-muted'
-          }`}
-        >
-          <Flame className="h-5 w-5" />
-        </div>
-        <div>
-          <p className="text-sm font-bold text-ink">
-            {streakInfo.isActive
-              ? '1.25x Speedrunner Streak Active'
-              : '60-Minute Streak Bonus (1.25x)'}
-          </p>
-          <p className="text-xs text-ink-soft">
-            {streakInfo.isActive
-              ? 'Purchases earn 1.25x leaderboard points (stacks with Gold Boosts).'
-              : `Shop at 3 distinct booths within 60 min (${Math.min(3, streakInfo.distinctLast60m)}/3 so far).`}
-          </p>
-        </div>
-      </div>
-
-      {streakInfo.isActive ? (
-        <div className="flex items-center gap-1.5 rounded-xl border border-flame-400/40 bg-recess/80 px-3 py-1.5 font-mono text-sm font-extrabold text-flame-300 tabular-nums">
-          <Clock className="h-4 w-4" />
-          <span>{formatCountdownMmSs(streakInfo.remainingMs)}</span>
-        </div>
-      ) : (
-        <div className="flex items-center gap-1.5">
-          {STREAK_STEPS.map((step) => (
-            <span
-              key={step}
-              className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs font-bold tabular-nums ${
-                streakInfo.distinctLast60m >= step
-                  ? 'bg-flame-500 text-on-gold'
-                  : 'border border-line-strong bg-recess text-ink-dim'
-              }`}
-            >
-              {step}
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
-
-    {streakInfo.isActive && (
-      <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-recess/80">
-        <div
-          className="h-full rounded-full bg-gradient-to-r from-flame-500 to-warning-300 transition-all duration-1000"
-          style={{ width: `${streakInfo.progressPct}%` }}
-        />
-      </div>
-    )}
-  </div>
+      </section>
+    );
+  }
 );
+BuyerMetricsGrid.displayName = 'BuyerMetricsGrid';

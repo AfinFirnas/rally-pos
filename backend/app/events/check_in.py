@@ -84,10 +84,10 @@ def ensure_pass_and_checkin_stamp(
             """
             INSERT INTO public.event_participants (
                 id, event_id, user_id, qr_code,
-                actual_spent_idr, leaderboard_idr, streak_expires_at,
+                actual_spent_idr, leaderboard_idr,
                 created_at, updated_at
             )
-            VALUES (%s, %s, %s, %s, 0, 0, NULL, %s, %s)
+            VALUES (%s, %s, %s, %s, 0, 0, %s, %s)
             ON CONFLICT DO NOTHING
             RETURNING *
             """,

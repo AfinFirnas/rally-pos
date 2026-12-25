@@ -366,9 +366,7 @@ def lb_row(user_id: str, username: str, idr: int, stamps: int, **extra: Any) -> 
         "event_id": EVENT_ID,
         "user_id": user_id,
         "username": username,
-        "points": idr,
-        "leaderboard_idr": idr,
-        "streak_expires_at": None,
+        "total_spend_idr": idr,
         "stamps_count": stamps,
         **extra,
     }
@@ -386,11 +384,11 @@ def test_anonymizing_happens_after_ranking() -> None:
     assert [(e["participant_id"], e["username"], e["rank_position"]) for e in ranked] == [
         ("p-u3", "Top", 1),
         ("p-u2", "Amy", 2),
-        ("p-u1", ANONYMOUS_HANDLE, 3),  # same points: the later first purchase
+        ("p-u1", ANONYMOUS_HANDLE, 3),  # same total: the later first purchase
     ]
-    # Only the viewer's own account id and Rupiah total are on the board.
+    # Only the viewer's own account id is on the board; everybody's total is.
     assert [e["user_id"] in {"u1", "u2", "u3"} for e in ranked] == [False, True, False]
-    assert [e["leaderboard_idr"] for e in ranked] == [0, 100, 0]
+    assert [e["total_spend_idr"] for e in ranked] == [500, 100, 100]
 
 
 def test_leaderboard_endpoint_masks_opted_out_handles() -> None:
@@ -404,12 +402,11 @@ def test_leaderboard_endpoint_masks_opted_out_handles() -> None:
             return [{"id": EVENT_ID, "status": "active", "min_stamp_spend_idr": 20_000}]
         if "to_regclass" in sql:
             return [{"present": True}]
-        if "FROM public.event_user_standings" in sql:
-            assert "total_spend_idr" not in sql
-            return rows
-        if "FROM public.event_participants" in sql:
-            assert "actual_spent_idr" not in sql
+        assert "actual_spent_idr" not in sql
+        if "NOT EXISTS" in sql:  # visitors without a purchase
             return []
+        if "FROM public.event_user_standings" in sql:
+            return rows
         return no_db(sql, params)
 
     res = get_event_leaderboard(EVENT_ID, None, FakeConn(handler))  # type: ignore[arg-type]
@@ -417,7 +414,7 @@ def test_leaderboard_endpoint_masks_opted_out_handles() -> None:
         (ANONYMOUS_HANDLE, 1),
         ("OpenFan", 2),
     ]
-    assert [e.points for e in res.entries] == [150, 110]
+    assert [(e.total_spend_idr, e.gap_to_next_rank_idr) for e in res.entries] == [(150, None), (110, 41)]
     assert "SecretFan" not in res.model_dump_json()
 
 

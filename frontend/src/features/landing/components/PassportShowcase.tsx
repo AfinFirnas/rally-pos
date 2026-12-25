@@ -1,6 +1,6 @@
 import React from 'react';
-import { QRCodeSVG } from 'qrcode.react';
 import { Award, Cat, Check, Lock, Palette, Shirt, Sparkles, Star, type LucideIcon } from 'lucide-react';
+import { QrImage } from '../../../components/QrImage';
 
 // ============================================================================
 // Phase 16: Digital Stamp Passport showcase (pure vector: React + SVG + CSS).
@@ -13,7 +13,7 @@ import { Award, Cat, Check, Lock, Palette, Shirt, Sparkles, Star, type LucideIco
 export const SHOWCASE_PASS_ID = '#7429';
 export const SHOWCASE_STAMPS_COLLECTED = 12;
 export const SHOWCASE_STAMPS_TOTAL = 24;
-export const SHOWCASE_STREAK = '1.25x';
+export const SHOWCASE_RANK = '#5';
 
 interface ShowcaseStamp {
   label: string;
@@ -97,7 +97,7 @@ const PhoneMockup: React.FC = () => {
         {/* QR */}
         <div className="mt-3 flex flex-col items-center">
           <div className="rounded-2xl bg-white p-2.5 shadow-lg">
-            <QRCodeSVG value="RALLYPOS-PASS-7429" size={104} level="M" bgColor="#ffffff" fgColor="#0b1026" />
+            <QrImage value="RALLYPOS-PASS-7429" size={104} level="M" bgColor="#ffffff" fgColor="#0b1026" />
           </div>
           <p className="mt-1.5 text-[10px] font-medium text-white/65">Visitor Ticket QR</p>
         </div>
@@ -119,7 +119,7 @@ const PhoneMockup: React.FC = () => {
               <span className="block text-[9px] text-white/60">Stamps Collected</span>
             </p>
             <span className="whitespace-nowrap rounded-full bg-[#f97316]/20 px-2 py-0.5 text-[9px] font-semibold text-[#fdba74]">
-              Active {SHOWCASE_STREAK} Streak
+              Rank {SHOWCASE_RANK}
             </span>
           </div>
           <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-white/10">
@@ -155,7 +155,7 @@ const FloatingBadge: React.FC<{ spec: FloatingBadgeSpec }> = ({ spec }) => {
   if (spec.kind === 'check') {
     return (
       <span
-        className={`landing-float absolute flex items-center justify-center rounded-full border border-brand-highlight/50 bg-surface/60 text-brand-highlight backdrop-blur-sm ${spec.className}`}
+        className={`landing-float absolute flex items-center justify-center rounded-full border border-brand-highlight/50 bg-surface/80 text-brand-highlight ${spec.className}`}
         style={style}
         aria-hidden="true"
       >
@@ -165,7 +165,7 @@ const FloatingBadge: React.FC<{ spec: FloatingBadgeSpec }> = ({ spec }) => {
   }
   return (
     <span
-      className={`landing-float absolute flex items-center justify-center border-2 bg-surface/70 shadow-lg backdrop-blur-sm ${
+      className={`landing-float absolute flex items-center justify-center border-2 bg-surface/85 shadow-md ${
         spec.kind === 'stamp'
           ? 'rounded-lg border-dashed border-flame-400/70 text-flame-300'
           : 'rounded-full border-brand-highlight/60 text-brand-highlight'
@@ -185,7 +185,7 @@ export const PassportShowcase: React.FC = () => (
   <div
     className="relative hidden min-h-[600px] items-center justify-center lg:flex"
     role="img"
-    aria-label={`Digital Stamp Passport preview: pass ${SHOWCASE_PASS_ID}, ${SHOWCASE_STAMPS_COLLECTED} of ${SHOWCASE_STAMPS_TOTAL} stamps collected, active ${SHOWCASE_STREAK} streak`}
+    aria-label={`Digital Stamp Passport preview: pass ${SHOWCASE_PASS_ID}, ${SHOWCASE_STAMPS_COLLECTED} of ${SHOWCASE_STAMPS_TOTAL} stamps collected, rank ${SHOWCASE_RANK}`}
   >
     {FLOATING_BADGES.map((b, i) => (
       <FloatingBadge key={i} spec={b} />
@@ -200,7 +200,7 @@ const STRIP_STAMPS: readonly ShowcaseStamp[] = [...PHONE_STAMPS.slice(0, 3), { l
 export const MiniStampStrip: React.FC = () => (
   <div
     className="flex flex-wrap items-center gap-2 lg:hidden"
-    aria-label={`${SHOWCASE_STAMPS_COLLECTED} of ${SHOWCASE_STAMPS_TOTAL} stamps collected, ${SHOWCASE_STREAK} streak`}
+    aria-label={`${SHOWCASE_STAMPS_COLLECTED} of ${SHOWCASE_STAMPS_TOTAL} stamps collected, rank ${SHOWCASE_RANK}`}
   >
     <div className="flex items-center gap-1.5">
       {STRIP_STAMPS.map((s) => {
@@ -223,7 +223,7 @@ export const MiniStampStrip: React.FC = () => (
       })}
     </div>
     <span className="landing-eyebrow whitespace-nowrap rounded-full px-2 py-1 text-[11px] font-semibold tabular-nums min-[380px]:px-2.5 min-[380px]:text-xs">
-      {SHOWCASE_STAMPS_COLLECTED}/{SHOWCASE_STAMPS_TOTAL} Stamps · {SHOWCASE_STREAK} Streak
+      {SHOWCASE_STAMPS_COLLECTED}/{SHOWCASE_STAMPS_TOTAL} Stamps · Rank {SHOWCASE_RANK}
     </span>
   </div>
 );

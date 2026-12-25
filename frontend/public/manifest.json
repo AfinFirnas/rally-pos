@@ -1,7 +1,7 @@
 {
   "name": "RallyPOS — Event POS & Stamp Rally",
   "short_name": "RallyPOS",
-  "description": "Installable Event Point of Sale, Digital Stamp Rally, Dual-IDR Leaderboard & Event Group Hub.",
+  "description": "Installable Event Point of Sale, Digital Stamp Rally, Rupiah Leaderboards & Event Group Hub.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

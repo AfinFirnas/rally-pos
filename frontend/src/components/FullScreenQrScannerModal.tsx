@@ -1,7 +1,7 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Html5Qrcode } from 'html5-qrcode';
 import { ArrowLeft, CameraOff, Image as ImageIcon, X, Zap, ZapOff } from 'lucide-react';
+import { loadQrScanner, type Html5Qrcode } from '../lib/qrScanner';
 
 interface FullScreenQrScannerModalProps {
   isOpen: boolean;
@@ -34,7 +34,7 @@ async function startCamera(scanner: Html5Qrcode, onText: (text: string) => void)
     await scanner.start({ facingMode: 'environment' }, config, onText, () => {});
     return true; // rear camera
   } catch {
-    const cameras = await Html5Qrcode.getCameras();
+    const cameras = await (await loadQrScanner()).getCameras();
     if (!cameras?.length) throw new Error('No camera found on this device.');
     await scanner.start(cameras[0].id, config, onText, () => {});
     return false;
@@ -180,7 +180,12 @@ const ScannerScreen: React.FC<Omit<FullScreenQrScannerModalProps, 'isOpen'>> = (
 
     const start = async () => {
       try {
-        scanner = new Html5Qrcode(mount.id, false);
+        const Scanner = await loadQrScanner();
+        if (released) {
+          await stop();
+          return;
+        }
+        scanner = new Scanner(mount.id, false);
         const isRear = await startCamera(scanner, handleText);
         started = true;
         if (released) {
@@ -260,7 +265,7 @@ const ScannerScreen: React.FC<Omit<FullScreenQrScannerModalProps, 'isOpen'>> = (
     // Separate instance and mount: works with the camera running or not.
     let fileScanner: Html5Qrcode | null = null;
     try {
-      fileScanner = new Html5Qrcode(fileMountId, false);
+      fileScanner = new (await loadQrScanner())(fileMountId, false);
       const text = await fileScanner.scanFile(file, false);
       // The scanner may have been closed while the image was decoding.
       if (rootRef.current) submit(text);

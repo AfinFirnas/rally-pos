@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
 import { CameraOff } from 'lucide-react';
+import { loadQrScanner, type Html5Qrcode } from '../lib/qrScanner';
 
 interface QrCameraScannerProps {
   /**
@@ -33,7 +33,7 @@ async function startCameraStream(
   try {
     await scanner.start({ facingMode: 'environment' }, SCANNER_CONFIG, onDecoded, () => {});
   } catch {
-    const cameras = await Html5Qrcode.getCameras();
+    const cameras = await (await loadQrScanner()).getCameras();
     if (!cameras || cameras.length === 0) {
       throw new Error('No camera found on this device.');
     }
@@ -89,7 +89,9 @@ export const QrCameraScanner: React.FC<QrCameraScannerProps> = ({
 
     const initialize = async () => {
       try {
-        scanner = new Html5Qrcode(mountId, false);
+        const Scanner = await loadQrScanner();
+        if (cancelled) return;
+        scanner = new Scanner(mountId, false);
         await startCameraStream(scanner, handleDecoded);
         if (cancelled) await stopScanner();
       } catch (err) {

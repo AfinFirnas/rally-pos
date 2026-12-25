@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowRight, Menu, QrCode, X } from 'lucide-react';
-import { useApp } from '../../../context/AppContext';
+import { useSession } from '../../../context/AppContext';
 import { OfflineSyncBadge } from '../../../components/OfflineSyncBadge';
 import {
   AUTH_PATH,
@@ -22,7 +22,7 @@ export function scrollToSection(id: LandingSectionId): void {
 }
 
 export const LandingNavbar: React.FC = () => {
-  const { currentUser, isDemoMode } = useApp();
+  const { currentUser, isDemoMode } = useSession();
   const cta = landingNavCta(Boolean(currentUser));
   const [menuOpen, setMenuOpen] = useState(false);
 

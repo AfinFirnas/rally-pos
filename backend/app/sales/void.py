@@ -165,9 +165,9 @@ def reverse_sale(cur: Cursor[Row], *, transaction_id: str, current_user: Row, pi
     )
     if participant is not None:
         sales_repo.remove_visitor_lifetime_spend(cur, participant["user_id"], reversal.deduct_actual_idr, now)
-        points = sync_transaction_standings(cur, brand_id=booth_row["tenant_id"], participant=participant)
+        sync_transaction_standings(cur, brand_id=booth_row["tenant_id"], participant=participant)
         updated_participant = participant_for_booth(
-            cur, sales_repo.with_points(updated_participant, points), current_user
+            cur, sales_repo.with_event_total(cur, updated_participant), current_user
         )
     sales_repo.remove_seller_lifetime_sales(cur, owner_user_id, reversal.deduct_actual_idr, now)
 

@@ -14,7 +14,7 @@ from psycopg import Connection, Cursor
 from ...database import get_db
 from ...identity.dependencies import get_optional_current_user
 from ...identity.roles import attach_roles, is_organizer
-from ...repositories.standings_repository import event_points, standings_present
+from ...repositories.standings_repository import event_standings_present, event_totals
 from ...schemas import (
     EventChatMessageOut,
     EventDetailResponse,
@@ -31,7 +31,7 @@ from ...schemas import (
 )
 from ...sales.booths_repo import attach_total_buyers, attach_total_buyers_one, fetch_brand, fetch_user_booth
 from ...sales.line_items import attach_transaction_items
-from ...sales.sales_repo import participant_points, with_points
+from ...sales.rules import compute_leaderboard_standing
 from ..attendance import verified_attendee_ids, with_attendee_badge
 from ..repo import SELECTED_EVENT_NOT_FOUND, event_not_found, require_event
 from ..ticketing_config import attach_ticketing_badge, ticketing_badges
@@ -96,18 +96,22 @@ def _fetch_menu_items(cur: Cursor[Row], brand_ids: list[str] | None) -> list[Row
 def _attach_standing(
     cur: Cursor[Row], participant_rows: list[Row], event_rows: list[Row], stamp_rows: list[Row]
 ) -> list[Row]:
-    """Each pass with what the leaderboard ranks it by: points and stamps.
-    Before migration 017 there are no points to show (None)."""
-    points = event_points(cur, (e["id"] for e in event_rows)) if standings_present(cur) else None
+    """Each pass with its place on the event leaderboard: total, stamps, rank
+    and gap, the same figures as GET /api/events/{id}/leaderboard. Before
+    migration 018 there are only stamps (the rest is None)."""
     stamps = Counter(str(s["participant_id"]) for s in stamp_rows)
-    return [
-        {
-            **p,
-            "leaderboard_points": None if points is None else points.get((str(p["event_id"]), str(p["user_id"])), 0),
-            "stamps_count": stamps[str(p["id"])],
-        }
-        for p in participant_rows
-    ]
+    rows = [{**p, "stamps_count": stamps[str(p["id"])]} for p in participant_rows]
+    if not event_standings_present(cur):
+        return rows
+    totals = event_totals(cur, (e["id"] for e in event_rows))
+    by_event: dict[str, list[Row]] = defaultdict(list)
+    for p in rows:
+        total = totals.get((str(p["event_id"]), str(p["user_id"])), {"total_spend_idr": 0, "first_tx_at": None})
+        by_event[str(p["event_id"])].append(
+            {**p, "total_spend_idr": total["total_spend_idr"], "first_tx_at": total["first_tx_at"]}
+        )
+    placed = {str(p["id"]): p for passes in by_event.values() for p in compute_leaderboard_standing(passes)}
+    return [placed[str(p["id"])] for p in rows]
 
 
 def _attach_attendee_badges(cur: Cursor[Row], participant_rows: list[Row], viewer: Row) -> list[Row]:
@@ -329,13 +333,15 @@ def get_event_detail(
                 items = menu_items_for_viewer(_fetch_menu_items(cur, brand_ids), brands, viewer)
 
             cur.execute(
-                "SELECT * FROM public.event_participants WHERE event_id = %s AND user_id = %s",
-                (scope_id, viewer["id"]),
+                "SELECT * FROM public.event_participants WHERE event_id = %s ORDER BY created_at ASC", (scope_id,)
             )
-            my_participant = cur.fetchone()
-            if my_participant:
-                points = participant_points(cur, event=event, participant_id=my_participant["id"])
-                my_participant = with_attendee_badge(cur, with_points(my_participant, points))
+            passes = cur.fetchall()
+            if any(str(p["user_id"]) == str(viewer["id"]) for p in passes):
+                cur.execute("SELECT participant_id FROM public.stamps WHERE event_id = %s", (scope_id,))
+                passes = _attach_standing(cur, passes, [event], cur.fetchall())
+                my_participant = with_attendee_badge(
+                    cur, next(p for p in passes if str(p["user_id"]) == str(viewer["id"]))
+                )
             my_tenant_event = fetch_user_booth(cur, event_id=scope_id, user_id=str(viewer["id"]))
             if my_tenant_event:
                 my_tenant_event = attach_total_buyers_one(cur, my_tenant_event)

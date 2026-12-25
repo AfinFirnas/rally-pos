@@ -1,6 +1,6 @@
-import React, { useEffect } from 'react';
-import { QRCodeSVG } from 'qrcode.react';
+import React, { memo, useEffect } from 'react';
 import { BadgeCheck, Check, Copy, Maximize2, ScanLine, X } from 'lucide-react';
+import { QrImage } from '../QrImage';
 
 /** The event's pass code, or the account's permanent User QR (open events). */
 export type VisitorQrKind = 'pass' | 'user';
@@ -31,7 +31,7 @@ interface VisitorQrCardProps {
   onOpenScanReceipt: () => void;
 }
 
-export const VisitorQrCard: React.FC<VisitorQrCardProps> = ({
+export const VisitorQrCard: React.FC<VisitorQrCardProps> = memo(({
   kind,
   qrCode,
   verified,
@@ -40,16 +40,16 @@ export const VisitorQrCard: React.FC<VisitorQrCardProps> = ({
   onOpenEnlargedQr,
   onOpenScanReceipt,
 }) => (
-  <section className="relative overflow-hidden rounded-2xl border border-accent-500/40 bg-surface bg-gradient-to-r from-accent-950/75 via-surface to-surface p-3.5 shadow-xl sm:p-5">
+  <section className="relative overflow-hidden rounded-2xl border border-accent-500/40 bg-surface bg-gradient-to-r from-accent-950/75 via-surface to-surface p-3.5 shadow-md sm:p-5">
     <span className="sky-strip" aria-hidden="true" />
     <div className="flex items-center gap-3.5 sm:gap-5">
       <button
         type="button"
         onClick={onOpenEnlargedQr}
-        className="group relative shrink-0 rounded-xl bg-white p-2 shadow-lg transition active:scale-[0.98]"
+        className="group relative shrink-0 rounded-xl bg-white p-2 transition-transform active:scale-[0.98]"
         aria-label="Enlarge Visitor Checkout QR"
       >
-        <QRCodeSVG value={qrCode} size={84} level="M" bgColor="#ffffff" fgColor="#0f172a" />
+        <QrImage value={qrCode} size={84} level="M" bgColor="#ffffff" fgColor="#0f172a" />
         <span className="mt-1 flex items-center justify-center gap-1 text-[10px] font-bold text-ink-dim group-hover:text-accent-600">
           <Maximize2 className="h-2.5 w-2.5" />
           Enlarge
@@ -120,7 +120,8 @@ export const VisitorQrCard: React.FC<VisitorQrCardProps> = ({
       </div>
     </div>
   </section>
-);
+));
+VisitorQrCard.displayName = 'VisitorQrCard';
 
 interface EnlargedQrModalProps {
   isOpen: boolean;
@@ -154,7 +155,7 @@ export const EnlargedQrModal: React.FC<EnlargedQrModalProps> = ({
 
   return (
     <div
-      className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/95 p-4 backdrop-blur-sm"
+      className="motion-fade fixed inset-0 z-50 flex items-center justify-center bg-scrim/95 p-4"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -180,7 +181,7 @@ export const EnlargedQrModal: React.FC<EnlargedQrModalProps> = ({
         </div>
 
         <div className="mx-auto my-4 inline-block rounded-2xl border border-slate-200 bg-white p-4">
-          <QRCodeSVG value={qrCode} size={236} level="M" bgColor="#ffffff" fgColor="#020617" />
+          <QrImage value={qrCode} size={236} level="M" bgColor="#ffffff" fgColor="#020617" />
         </div>
 
         <p className="text-xs font-medium text-slate-500">{QR_TEXT[kind].label}</p>

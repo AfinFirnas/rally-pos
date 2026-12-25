@@ -3,8 +3,8 @@
 Three kinds of request reach process_checkout:
     replay     the client_tx_id already exists (offline queue retry): return it as it is
     walk-up    no visitor QR: book the sale on the booth and hand out a Claim Receipt token
-    visitor    a scanned pass or User QR: Dual-IDR credit, streak, Hidden Bounty
-               and booth stamp now. At an open event the first sale creates the pass.
+    visitor    a scanned pass or User QR: Dual-IDR credit, Hidden Bounty and
+               booth stamp now. At an open event the first sale creates the pass.
 
 Lock order (shared with void, claim and revoke): booth row -> visitor pass.
 """
@@ -159,7 +159,7 @@ def process_checkout(
     if existing_tx:
         if str(existing_tx["tenant_event_id"]) != str(booth["id"]):
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=CLIENT_TX_ID_REUSED_MESSAGE)
-        return _replay_existing_transaction(cur, existing_tx, event, current_user), []
+        return _replay_existing_transaction(cur, existing_tx, current_user), []
 
     if event["status"] != "active":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=EVENT_NOT_ACTIVE_MESSAGE)
@@ -205,7 +205,7 @@ def _lock_own_booth(cur: Cursor[Row], booth_id: str, event: Row, current_user: R
 
 
 def _replay_existing_transaction(
-    cur: Cursor[Row], existing_tx: Row, event: Row, current_user: Row
+    cur: Cursor[Row], existing_tx: Row, current_user: Row
 ) -> PosCheckoutResponse:
     has_visitor = existing_tx.get("participant_id") is not None
     participant = sales_repo.fetch_participant(cur, existing_tx["participant_id"]) if has_visitor else None
@@ -220,14 +220,11 @@ def _replay_existing_transaction(
     # Only the booth that made the sale gets here, so an unclaimed walk-up
     # replay may hand its current claim token back to the same POS.
     unclaimed = participant is None and existing_tx.get("claim_token") is not None
-    points: dict[str, int] = {}
     if participant:
-        points = sales_repo.participant_points(cur, event=event, participant_id=participant["id"])
-        participant = participant_for_booth(cur, sales_repo.with_points(participant, points), current_user)
+        participant = participant_for_booth(cur, sales_repo.with_event_total(cur, participant), current_user)
     return PosCheckoutResponse(
         transaction=tx_out,
         participant=EventParticipantOut.model_validate(participant) if participant else None,
-        points_awarded=points.get(str(existing_tx["id"]), 0),
         tenant_event=TenantEventOut.model_validate(attach_total_buyers_one(cur, booth)),
         unlocked_stamp=None,
         hidden_bounty_triggered=bool(existing_tx["hit_hidden_bounty"]),
@@ -404,7 +401,6 @@ def _process_visitor_sale(
         UPDATE public.event_participants
         SET actual_spent_idr = %s,
             leaderboard_idr = %s,
-            streak_expires_at = %s,
             updated_at = %s
         WHERE id = %s
         RETURNING *
@@ -412,7 +408,6 @@ def _process_visitor_sale(
         (
             calc.new_participant_actual_spent_idr,
             calc.new_participant_leaderboard_idr,
-            calc.new_streak_expires_at,
             now,
             participant["id"],
         ),
@@ -435,13 +430,14 @@ def _process_visitor_sale(
     unlocked_albums = grant_for_sale(cur, transaction=new_tx, user_id=participant["user_id"], now=now)
     sales_repo.add_visitor_lifetime_spend(cur, participant["user_id"], calc.actual_amount_idr, now)
     sales_repo.add_seller_lifetime_sales(cur, owner_user_id, calc.actual_amount_idr, now)
-    points = sync_transaction_standings(cur, brand_id=booth["tenant_id"], participant=updated_participant)
-    seen_participant = participant_for_booth(cur, sales_repo.with_points(updated_participant, points), current_user)
+    sync_transaction_standings(cur, brand_id=booth["tenant_id"], participant=updated_participant)
+    seen_participant = participant_for_booth(
+        cur, sales_repo.with_event_total(cur, updated_participant), current_user
+    )
 
     response = PosCheckoutResponse(
         transaction=TransactionOut.model_validate(new_tx),
         participant=EventParticipantOut.model_validate(seen_participant),
-        points_awarded=points.get(tx_id, 0),
         tenant_event=TenantEventOut.model_validate(attach_total_buyers_one(cur, updated_booth)),
         unlocked_stamp=StampOut.model_validate(unlocked_stamp) if unlocked_stamp else None,
         hidden_bounty_triggered=calc.hidden_bounty_triggered,

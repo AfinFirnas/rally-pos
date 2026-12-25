@@ -16,7 +16,6 @@ import { EventCheckInModal } from '../../events/components/EventCheckInModal';
 import { useJoinSync } from '../../events/useJoinSync';
 import { TransactionItemsList } from '../components/TransactionItemsList';
 import { formatIdr } from '../ledgerEngine';
-import { formatPoints } from '../scoring';
 import { stripCheckInPrefix, CHECK_IN_REQUIRED_PREFIX } from '../walkUp';
 import { upsertById } from '../../../lib/booths';
 import { soundFeedback } from '../../../lib/soundFeedback';
@@ -241,7 +240,7 @@ export const ClaimReceiptPage: React.FC = () => {
 const ClaimSuccess: React.FC<{ res: ClaimOrderResponse }> = ({ res }) => {
   const tx = res.transaction;
   const stampStatus = res.unlocked_stamp
-    ? 'Booth stamp unlocked!'
+    ? 'Stamp earned!'
     : res.already_had_stamp
       ? 'You already have this booth’s stamp.'
       : `Spend ${formatIdr(res.stamp_min_spend_idr)} in one order here to earn the stamp.`;
@@ -266,16 +265,9 @@ const ClaimSuccess: React.FC<{ res: ClaimOrderResponse }> = ({ res }) => {
 
       <div className="rounded-xl border border-line bg-recess p-3">
         <div className="flex items-baseline justify-between gap-3">
-          <span className="text-xs text-ink-muted">Paid</span>
+          <span className="text-xs text-ink-muted">Confirmed total</span>
           <span className="text-xl font-semibold tabular-nums text-ink">
             {formatIdr(tx.actual_amount_idr)}
-          </span>
-        </div>
-        <div className="mt-1 flex items-baseline justify-between gap-3 text-xs">
-          <span className="text-ink-muted">Leaderboard points</span>
-          <span className="font-semibold tabular-nums text-ink">
-            +{formatPoints(res.points_awarded ?? 0)}
-            {tx.multiplier_applied > 1 ? ` @ ${tx.multiplier_applied}x` : ''}
           </span>
         </div>
         {tx.items.length > 0 && <TransactionItemsList items={tx.items} className="mt-2" />}
@@ -302,7 +294,7 @@ const ClaimSuccess: React.FC<{ res: ClaimOrderResponse }> = ({ res }) => {
 
       {res.hidden_bounty_triggered && (
         <p className="rounded-xl border border-gold/50 bg-gold/15 px-3 py-2 text-sm font-semibold text-gold-ink">
-          Hidden bounty hit! Bonus points added.
+          Hidden bounty hit! Ask the seller for your surprise prize.
         </p>
       )}
 

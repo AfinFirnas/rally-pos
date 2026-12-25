@@ -11,7 +11,7 @@ import {
   Loader2,
   Zap,
 } from 'lucide-react';
-import { type DemoPresetRole, useApp } from '../../../context/AppContext';
+import { useAppActions, useSession, type DemoPresetRole } from '../../../context/AppContext';
 import { soundFeedback } from '../../../lib/soundFeedback';
 import { safeRedirectPath } from '../../sales/walkUp';
 import { displayNameFormatError, NEW_PASSWORD_MIN_LENGTH } from '../accountSettings';
@@ -31,16 +31,15 @@ import {
 } from '../kyuuconSso';
 
 export const AuthPage: React.FC = () => {
+  const { currentUser, isDemoMode } = useSession();
   const {
-    currentUser,
-    isDemoMode,
     registerWithEmail,
     loginWithEmail,
     loginWithGoogle,
     loginWithDemoAccount,
     beginKyuuconSignIn,
     demoKyuuconSignIn,
-  } = useApp();
+  } = useAppActions();
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
   // Same-app deep link to return to after sign-in (e.g. /claim/<token>).
@@ -430,7 +429,7 @@ export const AuthPage: React.FC = () => {
       </div>
 
       {/* Compact, collapsed demo entry under the card (quieter than Sign In). */}
-      <div className="mt-4 rounded-2xl border border-line/60 bg-surface/70 px-4 py-1 backdrop-blur-sm">
+      <div className="mt-4 rounded-2xl border border-line/60 bg-surface/80 px-4 py-1">
         <button
           type="button"
           onClick={() => setDemoOpen((open) => !open)}

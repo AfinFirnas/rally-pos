@@ -4,6 +4,8 @@ import type {
   OfflineQueueStatusSnapshot,
   OfflineQueuedTransaction,
 } from '../../types/types';
+import { startVisibleInterval } from '../../lib/pageVisibility';
+import { reuseUnchanged } from '../../lib/structuralShare';
 
 // ============================================================================
 // CONSTANTS & TYPES
@@ -240,8 +242,20 @@ export class OfflineQueueManager {
   private readonly storage: QueueStorageAdapter;
   private readonly listeners = new Set<QueueStatusListener>();
   private activeSyncPromise: Promise<SyncBatchSummary> | null = null;
+  /** Sales are being sent right now; an empty queue check is not "syncing". */
+  private isReplaying = false;
   private lastSyncedAt: string | null = null;
   private autoSyncCleanup: (() => void) | null = null;
+  private snapshot: OfflineQueueStatusSnapshot = {
+    isOnline: getNavigatorOnline(),
+    pendingCount: 0,
+    syncingCount: 0,
+    failedCount: 0,
+    totalQueuedCount: 0,
+    isSyncing: false,
+    lastSyncedAt: null,
+    badgeState: getNavigatorOnline() ? 'synced' : 'offline_queued',
+  };
 
   constructor(customStorage?: QueueStorageAdapter) {
     if (customStorage) {
@@ -316,7 +330,7 @@ export class OfflineQueueManager {
   }): Promise<OfflineQueueStatusSnapshot> {
     const items = await this.getQueuedTransactions(filter);
     const isOnline = getNavigatorOnline();
-    const isSyncing = this.activeSyncPromise !== null;
+    const isSyncing = this.isReplaying;
 
     let pendingCount = 0;
     let syncingCount = 0;
@@ -377,10 +391,8 @@ export class OfflineQueueManager {
         (item) => item.status === 'pending' || item.status === 'syncing'
       );
 
-      if (actionable.length === 0) {
-        await this.emitStatus();
-        return summary;
-      }
+      if (actionable.length === 0) return summary;
+      this.isReplaying = true;
 
       for (const item of actionable) {
         if (!getNavigatorOnline()) {
@@ -440,6 +452,8 @@ export class OfflineQueueManager {
 
     this.activeSyncPromise = runner().finally(() => {
       this.activeSyncPromise = null;
+      if (!this.isReplaying) return;
+      this.isReplaying = false;
       void this.emitStatus();
     });
 
@@ -479,13 +493,15 @@ export class OfflineQueueManager {
     await this.emitStatus();
   }
 
+  /** The last known state: the same object until something about it changes. */
+  getSnapshot(): OfflineQueueStatusSnapshot {
+    return this.snapshot;
+  }
+
+  /** `listener` runs after every change of the snapshot. */
   subscribe(listener: QueueStatusListener): () => void {
     this.listeners.add(listener);
-    void this.getQueueStatus().then((snapshot) => {
-      if (this.listeners.has(listener)) {
-        listener(snapshot);
-      }
-    });
+    void this.emitStatus();
 
     return () => {
       this.listeners.delete(listener);
@@ -493,7 +509,8 @@ export class OfflineQueueManager {
   }
 
   /**
-   * Attaches browser `online` / `offline` listeners and a periodic sync timer.
+   * Attaches browser `online` / `offline` listeners and a periodic sync timer
+   * (paused while the page is hidden).
    * Returns an idempotent teardown callback.
    */
   startAutoSync(
@@ -516,7 +533,7 @@ export class OfflineQueueManager {
       window.addEventListener('offline', handleOffline);
     }
 
-    const timerId = globalThis.setInterval(() => {
+    const stopTimer = startVisibleInterval(() => {
       if (getNavigatorOnline()) {
         void this.syncQueue(syncHandler);
       }
@@ -531,7 +548,7 @@ export class OfflineQueueManager {
         window.removeEventListener('online', handleOnline);
         window.removeEventListener('offline', handleOffline);
       }
-      globalThis.clearInterval(timerId);
+      stopTimer();
       if (this.autoSyncCleanup === teardown) {
         this.autoSyncCleanup = null;
       }
@@ -550,7 +567,9 @@ export class OfflineQueueManager {
 
   private async emitStatus(): Promise<void> {
     if (this.listeners.size === 0) return;
-    const snapshot = await this.getQueueStatus();
+    const snapshot = reuseUnchanged(this.snapshot, await this.getQueueStatus());
+    if (snapshot === this.snapshot) return;
+    this.snapshot = snapshot;
     for (const listener of this.listeners) {
       listener(snapshot);
     }

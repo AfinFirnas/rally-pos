@@ -1,10 +1,10 @@
 import React, { useId, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Html5Qrcode } from 'html5-qrcode';
 import { AtSign, CheckCircle2, QrCode, Store, Upload, X, Zap } from 'lucide-react';
-import { useApp } from '../../../context/AppContext';
+import { useAppActions, useSession } from '../../../context/AppContext';
 import { normalizeQrisInput, parseQris } from '../qris';
 import { MAX_QRIS_IMAGE_BYTES, saveQrisImage } from '../../../lib/qrisImage';
+import { loadQrScanner, type Html5Qrcode } from '../../../lib/qrScanner';
 import { soundFeedback } from '../../../lib/soundFeedback';
 import { ModalShell } from '../../../components/ModalShell';
 
@@ -27,7 +27,8 @@ export const BecomeMerchantModal: React.FC<BecomeMerchantModalProps> = ({ isOpen
 };
 
 const RegisterTenantForm: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { currentUser, createTenantProfile } = useApp();
+  const { currentUser } = useSession();
+  const { createTenantProfile } = useAppActions();
   const navigate = useNavigate();
   const reactId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const fileScanMountId = `tenant-qris-scan-${reactId}`;
@@ -69,7 +70,7 @@ const RegisterTenantForm: React.FC<{ onClose: () => void }> = ({ onClose }) => {
     setDecoding(true);
     let scanner: Html5Qrcode | null = null;
     try {
-      scanner = new Html5Qrcode(fileScanMountId, false);
+      scanner = new (await loadQrScanner())(fileScanMountId, false);
       const text = normalizeQrisInput(await scanner.scanFile(file, false));
       const parsed = parseQris(text);
       if (parsed.ok) {

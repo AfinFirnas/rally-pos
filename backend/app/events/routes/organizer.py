@@ -13,12 +13,7 @@ from ...database import get_db
 from ...identity.dependencies import require_organizer
 from ...repositories.standings_repository import standings_present
 from ...sales.rules import format_idr
-from ...sales.scoring import (
-    DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH,
-    DEFAULT_SPEND_POINT_STEP,
-    DEFAULT_STAMP_BONUS_POINTS,
-)
-from ...services.standings_service import MIGRATION_017_MISSING, rescore_event
+from ...services.standings_service import MIGRATION_017_MISSING
 from ..attendance import TICKET_REQUIRED
 from ..codes import generate_ticket_code
 from ...schemas import (
@@ -42,33 +37,18 @@ router = APIRouter(prefix="/api/organizer", tags=["organizer"])
 Row = dict[str, Any]
 
 SCHEDULE_COLUMNS = ("start_date", "end_date", "event_time", "venue_location")
-# Migration 014. Same values as the column defaults.
-SCORING_DEFAULTS: Row = {
-    "stamp_bonus_points": DEFAULT_STAMP_BONUS_POINTS,
-    "spend_point_step": DEFAULT_SPEND_POINT_STEP,
-    "max_pointable_spend_per_booth": DEFAULT_MAX_POINTABLE_SPEND_PER_BOOTH,
-}
 DEFAULT_VENUE_ZONES = ["Main Stage", "Photo Zone A", "Photo Zone B", "Cosplay Lounge"]
 MIGRATION_008_MISSING = (
     "Event date, time and location are not available yet: "
     "apply sql/migrations/008_event_schedule_location.sql."
-)
-MIGRATION_014_MISSING = (
-    "Leaderboard scoring settings are not available yet: "
-    "apply sql/migrations/014_phase17a_scoring_and_supporters.sql."
 )
 MAX_GENERATED_TICKETS = 50
 DEFAULT_GENERATED_TICKETS = 10
 
 
 def _event_column_missing(exc: pg_errors.UndefinedColumn) -> HTTPException:
-    """503 naming the migration that adds the missing events column (017, 014 or 008)."""
-    if "check_in_mode" in str(exc):
-        detail = MIGRATION_017_MISSING
-    elif any(col in str(exc) for col in SCORING_DEFAULTS):
-        detail = MIGRATION_014_MISSING
-    else:
-        detail = MIGRATION_008_MISSING
+    """503 naming the migration that adds the missing events column (017 or 008)."""
+    detail = MIGRATION_017_MISSING if "check_in_mode" in str(exc) else MIGRATION_008_MISSING
     return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
 
 
@@ -99,11 +79,6 @@ def _new_event_row(payload: CreateEventRequest, *, event_id: str, created_by: An
     for col in SCHEDULE_COLUMNS:
         value = getattr(payload, col)
         if value is not None:
-            row[col] = value
-    # Same for scoring (migration 014): the column defaults cover the rest.
-    for col, default in SCORING_DEFAULTS.items():
-        value = getattr(payload, col)
-        if value != default:
             row[col] = value
     return row
 
@@ -158,11 +133,8 @@ def _event_changes(payload: UpdateEventRequest) -> Row:
     for col in SCHEDULE_COLUMNS:
         if col in payload.model_fields_set:
             changes[col] = getattr(payload, col)
-    for col in ("check_in_mode", "stamp_bonus_points", "spend_point_step"):
-        if getattr(payload, col) is not None:
-            changes[col] = getattr(payload, col)
-    if "max_pointable_spend_per_booth" in payload.model_fields_set:
-        changes["max_pointable_spend_per_booth"] = payload.max_pointable_spend_per_booth
+    if payload.check_in_mode is not None:
+        changes["check_in_mode"] = payload.check_in_mode
     return changes
 
 
@@ -211,8 +183,6 @@ def update_event(
                     return EventEnvelope(event=EventOut.model_validate(existing))
                 _check_schedule(changes, existing)
                 updated_event = _update_event_row(cur, event_id, changes, now)
-                if not SCORING_DEFAULTS.keys().isdisjoint(changes):
-                    rescore_event(cur, updated_event)
     except pg_errors.UndefinedColumn as exc:
         raise _event_column_missing(exc) from exc
 
@@ -225,8 +195,8 @@ def update_event(
 def _welcome_text(event: Row) -> str:
     min_spend = format_idr(int(event["min_stamp_spend_idr"]))
     return (
-        f'Welcome to {event["name"]}! Collect booth stamps ({min_spend}+ per booth) '
-        "and visit 3 booths in 60 minutes for a 1.25x streak boost!"
+        f'Welcome to {event["name"]}! Collect booth stamps ({min_spend}+ per booth). '
+        "The leaderboard ranks everybody by the Rupiah they spent."
     )
 
 

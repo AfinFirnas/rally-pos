@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { Html5Qrcode } from 'html5-qrcode';
 import { Camera, CameraOff, ChevronDown, QrCode, Trash2, Upload, Zap } from 'lucide-react';
 import {
   isAcceptableQrisImage,
@@ -7,6 +6,7 @@ import {
   MAX_QRIS_IMAGE_BYTES,
   saveQrisImage,
 } from '../../../lib/qrisImage';
+import { loadQrScanner, type Html5Qrcode } from '../../../lib/qrScanner';
 import { normalizeQrisInput, parseQris } from '../qris';
 
 interface QrisImageSettingsProps {
@@ -42,6 +42,8 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({
   const [payloadError, setPayloadError] = useState<string | null>(null);
   const [cameraActive, setCameraActive] = useState(false);
   const cameraRef = useRef<Html5Qrcode | null>(null);
+  /** Counts starts and stops, so a start that was stopped while it waited gives up. */
+  const cameraRun = useRef(0);
 
   const reactId = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const fileScanMountId = `qris-file-scan-${reactId}`;
@@ -108,7 +110,7 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({
   const decodeImageFile = async (file: File) => {
     let scanner: Html5Qrcode | null = null;
     try {
-      scanner = new Html5Qrcode(fileScanMountId, false);
+      scanner = new (await loadQrScanner())(fileScanMountId, false);
       const text = await scanner.scanFile(file, false);
       const parsed = parseQris(normalizeQrisInput(text));
       if (!parsed.ok) {
@@ -180,9 +182,12 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({
   const startCamera = async () => {
     setPayloadError(null);
     setCameraActive(true);
+    const run = (cameraRun.current += 1);
     await new Promise((resolve) => window.setTimeout(resolve, 40));
     try {
-      const scanner = new Html5Qrcode(cameraMountId, false);
+      const Scanner = await loadQrScanner();
+      if (run !== cameraRun.current) return;
+      const scanner = new Scanner(cameraMountId, false);
       cameraRef.current = scanner;
       const onDecoded = (text: string) => {
         void stopCamera();
@@ -193,7 +198,7 @@ export const QrisImageSettings: React.FC<QrisImageSettingsProps> = ({
       try {
         await scanner.start({ facingMode: 'environment' }, config, onDecoded, () => {});
       } catch {
-        const cameras = await Html5Qrcode.getCameras();
+        const cameras = await Scanner.getCameras();
         if (!cameras || cameras.length === 0) throw new Error('No camera device detected on this browser.');
         await scanner.start(cameras[0].id, config, onDecoded, () => {});
       }

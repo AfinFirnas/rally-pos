@@ -26,15 +26,12 @@ import { usePosPreference } from '../../../lib/posPreferences';
 import { isOpenEvent } from '../attendance';
 import { EventCheckInModal } from '../components/EventCheckInModal';
 import { BuyerDashboardPanel } from '../../../components/buyer/BuyerDashboardPanel';
-import { BoothSetupPanel } from '../../sales/components/BoothSetupPanel';
-import { MerchantPosTerminal } from '../../sales/components/MerchantPosTerminal';
-import { BoothAnalyticsPanel } from '../../sales/components/BoothAnalyticsPanel';
-import { BoothSupportersPanel } from '../../sales/components/BoothSupportersPanel';
-import { EventLeaderboardPanel } from '../../../components/event/EventLeaderboardPanel';
-import { EventGroupChatPanel } from '../../../components/event/EventGroupChatPanel';
+import { ViewBoundary } from '../../../components/ViewBoundary';
 import { isOrganizer } from '../../identity/roles';
 import { countActiveMeetups } from '../../../lib/meetupTimers';
-import { useNow } from '../../../lib/useNow';
+import { lazyView, preloadWhenIdle } from '../../../lib/lazyView';
+import { loadQrScanner } from '../../../lib/qrScanner';
+import { useDeadlineClock } from '../../../lib/useNow';
 import { useEventLiveStream } from '../../../lib/useEventLiveStream';
 import { publishLiveEvent } from '../../../lib/liveEventBus';
 import {
@@ -46,6 +43,27 @@ import {
 import type { EventChatMessage } from '../../../types/types';
 import { DemoTicketPills } from '../components/DemoTicketPills';
 
+// One download per tab. My Pass is the tab most people land on, so it stays in
+// the hub's own code.
+const EventLeaderboardPanel = lazyView(() =>
+  import('../../../components/event/EventLeaderboardPanel').then((m) => m.EventLeaderboardPanel)
+);
+const EventGroupChatPanel = lazyView(() =>
+  import('../../../components/event/EventGroupChatPanel').then((m) => m.EventGroupChatPanel)
+);
+const MerchantPosTerminal = lazyView(() =>
+  import('../../sales/components/MerchantPosTerminal').then((m) => m.MerchantPosTerminal)
+);
+const BoothSetupPanel = lazyView(() =>
+  import('../../sales/components/BoothSetupPanel').then((m) => m.BoothSetupPanel)
+);
+const BoothSupportersPanel = lazyView(() =>
+  import('../../sales/components/BoothSupportersPanel').then((m) => m.BoothSupportersPanel)
+);
+const BoothAnalyticsPanel = lazyView(() =>
+  import('../../sales/components/BoothAnalyticsPanel').then((m) => m.BoothAnalyticsPanel)
+);
+
 type HubTab =
   | 'buyer_dashboard'
   | 'merchant_pos'
@@ -55,17 +73,23 @@ type HubTab =
   | 'leaderboard'
   | 'chat';
 
-/**
- * "Meetups (N)": active meetup posts only (closed / expired excluded). Lives in
- * its own component so the shared 1-second ticker re-renders just this label,
- * not the whole hub (and the POS terminal inside it).
- */
+/** Active meetups right now. Re-renders its caller when one ends, not every second. */
+function useActiveMeetupCount(messages: EventChatMessage[], eventId: string): number {
+  const nowMs = useDeadlineClock(
+    useMemo(
+      () => messages.flatMap((m) => (m.expires_at ? [Date.parse(m.expires_at)] : [])),
+      [messages]
+    )
+  );
+  return useMemo(() => countActiveMeetups(messages, eventId, nowMs), [messages, eventId, nowMs]);
+}
+
+/** "Meetups (N)": active meetup posts only (closed / expired excluded). */
 const MeetupsTabLabel: React.FC<{ messages: EventChatMessage[]; eventId: string }> = ({
   messages,
   eventId,
 }) => {
-  const nowMs = useNow();
-  return <>Meetups ({countActiveMeetups(messages, eventId, nowMs)})</>;
+  return <>Meetups ({useActiveMeetupCount(messages, eventId)})</>;
 };
 
 /** Compact live-count badge for the mobile bottom tab bar (hidden at zero). */
@@ -73,8 +97,7 @@ const MeetupsCountBadge: React.FC<{ messages: EventChatMessage[]; eventId: strin
   messages,
   eventId,
 }) => {
-  const nowMs = useNow();
-  const count = countActiveMeetups(messages, eventId, nowMs);
+  const count = useActiveMeetupCount(messages, eventId);
   if (count === 0) return null;
   return (
     <span className="absolute -right-2.5 -top-1.5 min-w-[16px] rounded-full bg-brand px-1 text-center text-[10px] font-semibold leading-4 text-on-brand tabular-nums">
@@ -83,6 +106,8 @@ const MeetupsCountBadge: React.FC<{ messages: EventChatMessage[]; eventId: strin
     </span>
   );
 };
+
+const NO_MESSAGES: EventChatMessage[] = [];
 
 export const EventHubPage: React.FC = () => {
   const { eventId } = useParams<{ eventId: string }>();
@@ -128,6 +153,8 @@ export const EventHubPage: React.FC = () => {
       if (liveFlushTimer.current !== null || !eventId) return;
       liveFlushTimer.current = setTimeout(() => {
         liveFlushTimer.current = null;
+        // Nobody is looking: keep the plan and refresh once when the page is back.
+        if (document.hidden) return;
         const next = pendingLivePlan.current;
         pendingLivePlan.current = EMPTY_REFRESH_PLAN;
         // The event scope already includes the meetup feed.
@@ -142,12 +169,20 @@ export const EventHubPage: React.FC = () => {
     [eventId, refreshEventScope, refreshEventMeetups]
   );
 
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const onVisible = () => {
+      if (!document.hidden && pendingLivePlan.current !== EMPTY_REFRESH_PLAN) {
+        scheduleLiveRefresh(EMPTY_REFRESH_PLAN);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
       if (liveFlushTimer.current !== null) clearTimeout(liveFlushTimer.current);
-    },
-    []
-  );
+      liveFlushTimer.current = null;
+      pendingLivePlan.current = EMPTY_REFRESH_PLAN;
+    };
+  }, [scheduleLiveRefresh]);
 
   useEventLiveStream(eventId, Boolean(currentUser) && !isDemoMode, {
     onEvent: (notice) => {
@@ -204,22 +239,29 @@ export const EventHubPage: React.FC = () => {
     );
   }, [liveDataset.event_participants, currentUser, event]);
 
+  // Only the two tables a booth is made of, so a sale or a chat message does not
+  // hand every tab a new booth.
+  const { tenants, tenant_events: tenantEvents } = liveDataset;
+  const boothSource = useMemo(() => ({ tenants, tenant_events: tenantEvents }), [tenants, tenantEvents]);
+  const currentUserId = currentUser?.id ?? null;
+  const activeId = event?.id ?? null;
+
   // This user's booth at this event (tenant_events row joined with its global brand)
-  const booth = useMemo(() => {
-    if (!currentUser || !event) return null;
-    return findUserBooth(liveDataset, event.id, currentUser.id);
-  }, [liveDataset, currentUser, event]);
+  const booth = useMemo(
+    () => (currentUserId && activeId ? findUserBooth(boothSource, activeId, currentUserId) : null),
+    [boothSource, currentUserId, activeId]
+  );
 
   // Brand reused when this user registers a booth for an event they haven't joined yet
-  const reusableBrand = useMemo<Tenant | null>(() => {
-    if (!currentUser) return null;
-    return findUserBrands(liveDataset, currentUser.id)[0] ?? null;
-  }, [liveDataset, currentUser]);
+  const reusableBrand = useMemo<Tenant | null>(
+    () => (currentUserId ? (findUserBrands(boothSource, currentUserId)[0] ?? null) : null),
+    [boothSource, currentUserId]
+  );
 
-  const eventBooths = useMemo(() => {
-    if (!event) return [];
-    return buildEventBooths(liveDataset, event.id);
-  }, [liveDataset, event]);
+  const eventBooths = useMemo(
+    () => (activeId ? buildEventBooths(boothSource, activeId) : []),
+    [boothSource, activeId]
+  );
 
   const participantStamps = useMemo(() => {
     if (!event || !participant) return [];
@@ -227,6 +269,27 @@ export const EventHubPage: React.FC = () => {
       (s) => s.event_id === event.id && s.participant_id === participant.id
     );
   }, [liveDataset.stamps, event, participant]);
+
+  // The other tabs of this workspace, once the open one is up. A booth can then
+  // switch tabs and scan while the venue Wi-Fi is down.
+  const isTenantView = activeViewMode === 'merchant';
+  useEffect(
+    () =>
+      preloadWhenIdle([
+        ...(isTenantView
+          ? [
+              MerchantPosTerminal.preload,
+              loadQrScanner,
+              BoothSupportersPanel.preload,
+              BoothSetupPanel.preload,
+              BoothAnalyticsPanel.preload,
+            ]
+          : []),
+        EventLeaderboardPanel.preload,
+        EventGroupChatPanel.preload,
+      ]),
+    [isTenantView]
+  );
 
   if (!event) {
     return (
@@ -248,7 +311,7 @@ export const EventHubPage: React.FC = () => {
 
   const isEnrolled = Boolean(participant || booth || isOrganizer(currentUser));
   // Posts are for people who joined; everybody else reads the announcements.
-  const meetupMessages = isEnrolled ? liveDataset.event_chat_messages : [];
+  const meetupMessages = isEnrolled ? liveDataset.event_chat_messages : NO_MESSAGES;
   const meetupsLabel = <MeetupsTabLabel messages={meetupMessages} eventId={event.id} />;
 
   if (!isEnrolled && event.status === 'active' && !isOpenEvent(event)) {
@@ -291,7 +354,7 @@ export const EventHubPage: React.FC = () => {
   }
 
   const isPosView = activeTab === 'merchant_pos' && activeViewMode === 'merchant';
-  const isMerchantView = activeViewMode === 'merchant';
+  const isMerchantView = isTenantView;
   // label: desktop/tablet top tabs (md+). shortLabel: mobile bottom tab bar (<md).
   const hubTabs: Array<{
     id: HubTab;
@@ -391,7 +454,7 @@ export const EventHubPage: React.FC = () => {
             {showBoothBadge && booth?.is_cold_bounty && (
               <span className="hidden items-center gap-1 rounded-full border border-gold/40 bg-gold/10 px-2 py-0.5 text-[11px] font-semibold text-gold-ink sm:inline-flex">
                 <Sparkles className="h-3 w-3" />
-                Gold Boost {booth.cold_bounty_multiplier ?? event.cold_bounty_multiplier}x
+                Gold Spotlight
               </span>
             )}
             {showBoothBadge && booth?.is_hidden_bounty && (
@@ -416,98 +479,100 @@ export const EventHubPage: React.FC = () => {
 
       {/* Active Workspace Tab Panels */}
       <div className={`mx-auto max-w-7xl px-4 ${isPosView ? 'pt-3' : 'pt-5'}`}>
-        {activeTab === 'buyer_dashboard' && activeViewMode === 'buyer' && (
-          <BuyerDashboardPanel
-            event={event}
-            participant={participant}
-            dataset={liveDataset}
-            userQrCode={currentUser?.user_qr_code ?? ''}
-            onAddTicket={() => setTicketModalOpen(true)}
-          />
-        )}
-
-        {activeTab === 'merchant_pos' && activeViewMode === 'merchant' && (
-          booth ? (
-            <MerchantPosTerminal
+        <ViewBoundary resetKey={activeTab}>
+          {activeTab === 'buyer_dashboard' && activeViewMode === 'buyer' && (
+            <BuyerDashboardPanel
               event={event}
-              booth={booth}
+              participant={participant}
               dataset={liveDataset}
-              onDatasetChange={updateLiveDataset}
+              userQrCode={currentUser?.user_qr_code ?? ''}
+              onAddTicket={() => setTicketModalOpen(true)}
             />
-          ) : (
-            <MissingEventBoothNotice
-              eventName={event.name}
-              eventId={event.id}
-              existingBrand={reusableBrand}
-              onJoinBooth={joinEventWithTicketUid}
-            />
-          )
-        )}
+          )}
 
-        {activeTab === 'merchant_analytics' && activeViewMode === 'merchant' && (
-          booth ? (
-            <BoothAnalyticsPanel event={event} booth={booth} dataset={liveDataset} />
-          ) : (
-            <MissingEventBoothNotice
-              eventName={event.name}
-              eventId={event.id}
-              existingBrand={reusableBrand}
-              onJoinBooth={joinEventWithTicketUid}
-            />
-          )
-        )}
+          {activeTab === 'merchant_pos' && activeViewMode === 'merchant' && (
+            booth ? (
+              <MerchantPosTerminal
+                event={event}
+                booth={booth}
+                dataset={liveDataset}
+                onDatasetChange={updateLiveDataset}
+              />
+            ) : (
+              <MissingEventBoothNotice
+                eventName={event.name}
+                eventId={event.id}
+                existingBrand={reusableBrand}
+                onJoinBooth={joinEventWithTicketUid}
+              />
+            )
+          )}
 
-        {activeTab === 'merchant_supporters' && activeViewMode === 'merchant' && (
-          booth ? (
-            <BoothSupportersPanel
-              booth={booth}
-              onDatasetChange={updateLiveDataset}
+          {activeTab === 'merchant_analytics' && activeViewMode === 'merchant' && (
+            booth ? (
+              <BoothAnalyticsPanel event={event} booth={booth} dataset={liveDataset} />
+            ) : (
+              <MissingEventBoothNotice
+                eventName={event.name}
+                eventId={event.id}
+                existingBrand={reusableBrand}
+                onJoinBooth={joinEventWithTicketUid}
+              />
+            )
+          )}
+
+          {activeTab === 'merchant_supporters' && activeViewMode === 'merchant' && (
+            booth ? (
+              <BoothSupportersPanel
+                booth={booth}
+                onDatasetChange={updateLiveDataset}
+                refreshToken={leaderboardRefreshToken}
+              />
+            ) : (
+              <MissingEventBoothNotice
+                eventName={event.name}
+                eventId={event.id}
+                existingBrand={reusableBrand}
+                onJoinBooth={joinEventWithTicketUid}
+              />
+            )
+          )}
+
+          {activeTab === 'merchant_setup' && activeViewMode === 'merchant' && (
+            booth ? (
+              <BoothSetupPanel
+                event={event}
+                booth={booth}
+                dataset={liveDataset}
+                onDatasetChange={updateLiveDataset}
+              />
+            ) : (
+              <MissingEventBoothNotice
+                eventName={event.name}
+                eventId={event.id}
+                existingBrand={reusableBrand}
+                onJoinBooth={joinEventWithTicketUid}
+              />
+            )
+          )}
+
+          {activeTab === 'leaderboard' && (
+            <EventLeaderboardPanel
+              event={event}
+              dataset={liveDataset}
+              currentParticipantId={participant?.id}
               refreshToken={leaderboardRefreshToken}
             />
-          ) : (
-            <MissingEventBoothNotice
-              eventName={event.name}
-              eventId={event.id}
-              existingBrand={reusableBrand}
-              onJoinBooth={joinEventWithTicketUid}
-            />
-          )
-        )}
+          )}
 
-        {activeTab === 'merchant_setup' && activeViewMode === 'merchant' && (
-          booth ? (
-            <BoothSetupPanel
+          {activeTab === 'chat' && (
+            <EventGroupChatPanel
               event={event}
-              booth={booth}
               dataset={liveDataset}
               onDatasetChange={updateLiveDataset}
             />
-          ) : (
-            <MissingEventBoothNotice
-              eventName={event.name}
-              eventId={event.id}
-              existingBrand={reusableBrand}
-              onJoinBooth={joinEventWithTicketUid}
-            />
-          )
-        )}
-
-        {activeTab === 'leaderboard' && (
-          <EventLeaderboardPanel
-            event={event}
-            dataset={liveDataset}
-            currentParticipantId={participant?.id}
-            refreshToken={leaderboardRefreshToken}
-          />
-        )}
-
-        {activeTab === 'chat' && (
-          <EventGroupChatPanel
-            event={event}
-            dataset={liveDataset}
-            onDatasetChange={updateLiveDataset}
-          />
-        )}
+          )}
+        </ViewBoundary>
       </div>
 
       <EventCheckInModal
@@ -519,7 +584,7 @@ export const EventHubPage: React.FC = () => {
 
       {/* Mobile bottom tab bar (<md). Modals (z-50+) render above it. */}
       <nav
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-line sky-chrome pb-[env(safe-area-inset-bottom)] md:hidden"
+        className="fixed inset-x-0 bottom-0 z-30 border-t border-line sky-chrome-low pb-[env(safe-area-inset-bottom)] md:hidden"
         aria-label={hubNavLabel}
       >
         <div

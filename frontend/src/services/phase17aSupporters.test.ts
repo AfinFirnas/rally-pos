@@ -1,247 +1,29 @@
-// Phase 17a: capped event points and the per-booth Top Supporters boards, in
-// Demo Mode (the backend twins are test_phase17a_scoring.py / _supporters_db.py).
+// Phase 17a: the per-booth Top Supporters boards in Demo Mode (the backend twin
+// is test_phase17a_supporters_db.py). The event leaderboard: phase20Rupiah.test.ts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { DEMO_SEED_DATA, EVENT_IDS, TENANT_EVENT_IDS, USER_IDS } from '../db/seed';
-import { PointsRules } from '../components/event/HowPointsWork';
-import { ScoringFields } from '../features/events/components/ScoringFields';
-import {
-  maxPointsPerBooth,
-  parseScoringDraft,
-  scoringDraftFor,
-} from '../features/events/scoringDraft';
+import { DEMO_SEED_DATA, TENANT_EVENT_IDS, USER_IDS } from '../db/seed';
 import {
   SupportersBoard,
   type SupportersBoardProps,
 } from '../features/sales/components/BoothSupportersPanel';
 import { SupporterPodiumCard } from '../features/sales/components/SupporterPodiumCard';
-import {
-  buildLeaderboardEntries,
-  formatPoints,
-  scoreParticipants,
-  scoreTransactions,
-  scoringRules,
-  type ScoredTransaction,
-} from '../features/sales/scoring';
 import type { BoothSupporter, PublicSupportersResponse } from '../features/sales/supporterContracts';
 import { supportersCsv, supportersCsvFilename } from '../features/sales/supporterCsv';
-import { computeLeaderboardStanding } from '../features/sales/ledgerEngine';
 import { toCsv } from '../lib/csv';
+import { installFakeBrowser } from '../testing/fakeBrowser';
 import { ApiHttpError, apiClient, loadLocalDataset, saveLocalDataset } from './apiClient';
 import { cloneSeedDataset, loadClientDataset, saveClientDataset } from './api/localStore';
 import type { SupporterBoardVisibility } from '../types/types';
 
-const EVENT = DEMO_SEED_DATA.events.find((e) => e.id === EVENT_IDS.ACTIVE_COMIFURO)!;
 const BOOTH = TENANT_EVENT_IDS.T01;
 const OWNER = DEMO_SEED_DATA.tenants.find(
   (t) => t.id === DEMO_SEED_DATA.tenant_events.find((te) => te.id === BOOTH)!.tenant_id
 )!.owner_user_id;
-const RULES = scoringRules({ min_stamp_spend_idr: 20_000 });
-
 const httpError = (status: number, message?: RegExp) => (err: unknown) =>
   err instanceof ApiHttpError && err.status === status && (!message || message.test(err.message));
-
-let txSeq = 0;
-function sale(overrides: Partial<ScoredTransaction>): ScoredTransaction {
-  txSeq += 1;
-  return {
-    id: `tx-${String(txSeq).padStart(3, '0')}`,
-    participant_id: 'p1',
-    tenant_event_id: 'booth-a',
-    actual_amount_idr: 40_000,
-    multiplier_applied: 1,
-    hidden_bounty_bonus_idr: 0,
-    status: 'completed',
-    created_at: new Date(Date.UTC(2026, 0, 1, 10, txSeq)).toISOString(),
-    ...overrides,
-  };
-}
-
-// ---------------------------------------------------------------------------
-// Scoring
-// ---------------------------------------------------------------------------
-
-test('three small booths with a streak beat one Rp 15,000,000 purchase', () => {
-  const points = scoreParticipants(
-    [
-      sale({ participant_id: 'whale', actual_amount_idr: 15_000_000 }),
-      sale({ participant_id: 'explorer', tenant_event_id: 'booth-a' }),
-      sale({ participant_id: 'explorer', tenant_event_id: 'booth-b' }),
-      sale({ participant_id: 'explorer', tenant_event_id: 'booth-c', multiplier_applied: 1.25 }),
-    ],
-    RULES
-  );
-  assert.equal(points.get('whale'), 150);
-  assert.equal(points.get('explorer'), 390);
-});
-
-test('the cap is cumulative per booth, the stamp is once, and null removes the cap', () => {
-  const visits = [
-    sale({ actual_amount_idr: 80_000 }),
-    sale({ actual_amount_idr: 80_000 }),
-    sale({ actual_amount_idr: 80_000 }),
-  ];
-  const perTx = scoreTransactions(visits, RULES);
-  assert.deepEqual(visits.map((tx) => perTx.get(tx.id)), [140, 10, 0]);
-  const uncapped = scoringRules({ min_stamp_spend_idr: 20_000, max_pointable_spend_per_booth: null });
-  assert.equal(scoreParticipants(visits, uncapped).get('p1'), 100 + 120);
-});
-
-test('voided sales and unclaimed walk-ups score nothing; a void hands the stamp to the next sale', () => {
-  const first = sale({});
-  const second = sale({});
-  assert.equal(scoreTransactions([first, second], RULES).get(second.id), 20);
-  const afterVoid = scoreTransactions([{ ...first, status: 'voided' }, second], RULES);
-  assert.equal(afterVoid.has(first.id), false);
-  assert.equal(afterVoid.get(second.id), 120);
-  assert.equal(scoreTransactions([sale({ participant_id: null })], RULES).size, 0);
-});
-
-test('events without the new columns score with the defaults', () => {
-  assert.deepEqual(scoringRules({ min_stamp_spend_idr: 25_000 }), {
-    minStampSpendIdr: 25_000,
-    stampBonusPoints: 100,
-    spendPointStep: 2_000,
-    maxPointableSpendPerBooth: 100_000,
-  });
-  assert.equal(formatPoints(1250), '1.250 pts');
-});
-
-test('Demo Mode: checkout awards points, and a void takes them off both boards', async () => {
-  saveLocalDataset(cloneSeedDataset());
-  const buyer = loadLocalDataset().event_participants.find(
-    (p) => p.event_id === EVENT.id && p.user_id === USER_IDS.BUYER_08
-  )!;
-  const pointsOf = (participantId: string) =>
-    buildLeaderboardEntries(loadLocalDataset(), EVENT.id, () => 'x').find(
-      (e) => e.participant_id === participantId
-    )!.points;
-  const supporterOf = async (userId: string) =>
-    (await apiClient.getBoothSupporters(BOOTH, 'event', OWNER)).supporters.find(
-      (s) => s.user_id === userId
-    );
-
-  const before = pointsOf(buyer.id);
-  assert.equal(await supporterOf(USER_IDS.BUYER_08), undefined);
-
-  const res = await apiClient.processPosCheckout(
-    {
-      client_tx_id: 'phase17a-checkout',
-      event_id: EVENT.id,
-      tenant_event_id: BOOTH,
-      buyer_qr_code: buyer.qr_code,
-      actual_amount_idr: 15_000_000,
-      items: null,
-    },
-    OWNER
-  );
-  assert.ok(res.points_awarded! >= 150);
-  assert.equal(pointsOf(buyer.id) - before, res.points_awarded);
-  const top = (await supporterOf(USER_IDS.BUYER_08))!;
-  assert.equal(top.rank, 1);
-  assert.equal(top.total_spend_idr, 15_000_000);
-
-  await apiClient.reversePosTransaction(
-    { transaction_id: res.transaction.id, admin_void_pin: EVENT.admin_void_pin },
-    OWNER
-  );
-  assert.equal(pointsOf(buyer.id), before);
-  assert.equal(await supporterOf(USER_IDS.BUYER_08), undefined);
-});
-
-test('leaderboard ranks and gaps use points, not Rupiah', () => {
-  const entry = (id: string, points: number, leaderboard_idr: number) => ({
-    participant_id: id,
-    event_id: 'e',
-    user_id: id,
-    username: id,
-    points,
-    leaderboard_idr,
-    streak_expires_at: null,
-    stamps_count: 1,
-    rank_position: 0,
-  });
-  const standing = computeLeaderboardStanding(
-    [entry('whale', 150, 15_000_000), entry('explorer', 390, 130_000)],
-    'whale'
-  );
-  assert.equal(standing.targetEntry?.rank_position, 2);
-  assert.ok(standing.gapToOvertakePoints >= 240);
-
-  // Same points and stamps: the first buyer leads; without sales, the user id decides.
-  const tied = [
-    { ...entry('b', 100, 0), first_purchase_ms: 2_000 },
-    { ...entry('c', 100, 0), first_purchase_ms: 1_000 },
-    entry('d', 100, 0),
-    { ...entry('a', 100, 0), first_purchase_ms: 2_000 },
-  ];
-  assert.deepEqual(computeLeaderboardStanding(tied).top10.map((e) => e.user_id), ['c', 'a', 'b', 'd']);
-  // The server's own ranking is never re-sorted.
-  const ranked = [{ ...entry('x', 100, 0), rank_position: 2 }, { ...entry('z', 100, 0), rank_position: 1 }];
-  assert.deepEqual(computeLeaderboardStanding(ranked).top10.map((e) => e.user_id), ['z', 'x']);
-});
-
-// ---------------------------------------------------------------------------
-// Organizer scoring form + "How Points Work"
-// ---------------------------------------------------------------------------
-
-test('scoring draft: defaults, no cap, and limits', () => {
-  const draft = scoringDraftFor();
-  assert.deepEqual(parseScoringDraft(draft), {
-    stamp_bonus_points: 100,
-    spend_point_step: 2_000,
-    max_pointable_spend_per_booth: 100_000,
-  });
-  assert.equal(maxPointsPerBooth(draft), 150);
-  assert.equal(parseScoringDraft({ ...draft, noCap: true }).max_pointable_spend_per_booth, null);
-  assert.equal(maxPointsPerBooth({ ...draft, noCap: true }), null);
-  assert.equal(parseScoringDraft({ ...draft, cap: 'Rp 250.000' }).max_pointable_spend_per_booth, 250_000);
-  assert.throws(() => parseScoringDraft({ ...draft, spendStep: '0' }), /between Rp/);
-  assert.throws(() => parseScoringDraft({ ...draft, cap: '2000000000' }), /No cap/);
-  assert.throws(() => parseScoringDraft({ ...draft, stampBonus: '2000000' }), /1\.000\.000/);
-  assert.equal(scoringDraftFor({ ...EVENT, max_pointable_spend_per_booth: null }).noCap, true);
-});
-
-test('organizer form shows the cap field with its reason; advanced fields start closed', () => {
-  const html = renderToStaticMarkup(
-    createElement(ScoringFields, { draft: scoringDraftFor(), onChange: () => undefined })
-  );
-  assert.match(html, /Max Pointable Spend \/ Booth \(Rp\)/);
-  assert.match(html, /single expensive purchase can’t win the event/);
-  assert.match(html, /Max 150 pts per booth/);
-  assert.match(html, /Advanced scoring/);
-  assert.doesNotMatch(html, /Stamp Bonus/);
-});
-
-test('How Points Work explains stamps, the cap and the streak with the event’s own numbers', () => {
-  const html = renderToStaticMarkup(createElement(PointsRules, { event: EVENT })).replace(/\u00a0/g, ' ');
-  assert.match(html, /New booth stamp: \+100 pts/);
-  assert.match(html, /Rp 20\.000 or more/);
-  assert.match(html, /first Rp 100\.000 at each booth counts \(up to \+50 pts\)/);
-  assert.match(html, /1\.25x/);
-  assert.match(html, /3 different booths within 60 minutes/);
-  const uncapped = renderToStaticMarkup(
-    createElement(PointsRules, { event: { ...EVENT, max_pointable_spend_per_booth: null } })
-  );
-  assert.match(uncapped, /Everything you spend at a booth counts/);
-});
-
-test('Demo Mode: editing an event’s scoring re-ranks past sales', async () => {
-  saveLocalDataset(cloneSeedDataset());
-  const total = () =>
-    buildLeaderboardEntries(loadLocalDataset(), EVENT.id, () => 'x').reduce((sum, e) => sum + e.points, 0);
-  const before = total();
-  const { event } = await apiClient.updateEventScoring(EVENT.id, {
-    stamp_bonus_points: 0,
-    spend_point_step: 2_000,
-    max_pointable_spend_per_booth: null,
-  });
-  assert.equal(event.max_pointable_spend_per_booth, null);
-  assert.equal(event.name, EVENT.name);
-  assert.notEqual(total(), before);
-});
 
 // ---------------------------------------------------------------------------
 // Top Supporters (Demo Mode)
@@ -357,34 +139,33 @@ test('anonymous visitors are masked on both boards; the public one carries no pr
 });
 
 test('older demo stores gain the sample board without losing the seller’s own choice', () => {
-  const store = new Map<string, string>();
-  const globals = globalThis as unknown as { window?: unknown };
-  globals.window = {
-    localStorage: {
-      getItem: (k: string) => store.get(k) ?? null,
-      setItem: (k: string, v: string) => void store.set(k, v),
-      removeItem: (k: string) => void store.delete(k),
-    },
-  };
+  const browser = installFakeBrowser();
   try {
+    loadLocalDataset(); // the store starts listening to this browser
     const { booth_supporter_perks: _perks, ...old } = cloneSeedDataset();
-    const save = (visibility?: 'private') =>
-      store.set(
+    const kitsuneOf = (visibility?: 'private') => {
+      browser.storage.clear();
+      browser.storage.set(
         'rallypos_demo_dataset_v1',
         JSON.stringify({
           ...old,
-          tenants: old.tenants.map((t) => ({ ...t, supporter_board_visibility: visibility })),
+          tenants: old.tenants.map((t) => ({
+            ...t,
+            supporter_board_visibility: visibility,
+            fanmeet_goal_target_idr: undefined,
+          })),
         })
       );
-    const kitsune = () => loadLocalDataset().tenants.find((t) => t.owner_user_id === OWNER)!;
-    save();
-    assert.equal(kitsune().supporter_board_visibility, 'top10');
-    assert.equal(kitsune().fanmeet_goal_target_idr, 3_000_000);
+      browser.reopen();
+      return loadLocalDataset().tenants.find((t) => t.owner_user_id === OWNER)!;
+    };
+    const upgraded = kitsuneOf();
+    assert.equal(upgraded.supporter_board_visibility, 'top10');
+    assert.equal(upgraded.fanmeet_goal_target_idr, 3_000_000);
     assert.equal(loadLocalDataset().booth_supporter_perks.length, 2);
-    save('private');
-    assert.equal(kitsune().supporter_board_visibility, 'private');
+    assert.equal(kitsuneOf('private').supporter_board_visibility, 'private');
   } finally {
-    delete globals.window;
+    delete (globalThis as { window?: unknown }).window;
   }
 });
 

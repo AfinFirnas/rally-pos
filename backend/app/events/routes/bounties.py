@@ -57,7 +57,7 @@ def _cold_bounty_text(cur: Cursor[Row], booths: list[Row], payload: ActivateCold
     )
     return (
         f"GOLD COLD-BOOTH BOUNTY LIVE ({payload.duration_minutes}m): "
-        f"{boosted_names} now grant a {payload.multiplier}x Leaderboard Spend Boost!"
+        f"{boosted_names} {'are' if len(booths) > 1 else 'is'} in the spotlight. Stop by!"
     )
 
 

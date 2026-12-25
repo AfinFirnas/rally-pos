@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { memo } from 'react';
 import { MapPin, Megaphone, Pin, Tag, Timer, UserCheck, XCircle } from 'lucide-react';
 import {
   canCloseMeetup,
@@ -6,6 +6,7 @@ import {
   isCountdownUrgent,
   meetupMsLeft,
 } from '../../lib/meetupTimers';
+import { useNow } from '../../lib/useNow';
 import type { EventChatMessage } from '../../types/types';
 import { UserAvatar } from '../UserAvatar';
 import { ROLE_META, formatClock } from './meetupBoardConstants';
@@ -43,12 +44,9 @@ const InterestedPill: React.FC<InterestedPillProps> = ({
   );
 };
 
-interface MeetupCountdownBadgeProps {
-  msg: EventChatMessage;
-  nowMs: number;
-}
-
-const MeetupCountdownBadge: React.FC<MeetupCountdownBadgeProps> = ({ msg, nowMs }) => {
+/** The only part of a card that ticks. */
+const MeetupCountdownBadge: React.FC<{ msg: EventChatMessage }> = ({ msg }) => {
+  const nowMs = useNow(Boolean(msg.expires_at));
   const msLeft = meetupMsLeft(msg, nowMs);
   if (msLeft === null) {
     return (
@@ -72,7 +70,6 @@ const MeetupCountdownBadge: React.FC<MeetupCountdownBadgeProps> = ({ msg, nowMs 
 
 interface MeetupCardProps {
   msg: EventChatMessage;
-  nowMs: number;
   avatarSrc: string | null | undefined;
   currentUserId: string | undefined;
   viewerIsOrganizer: boolean;
@@ -85,9 +82,8 @@ interface MeetupCardProps {
   onCloseMeetup: (msg: EventChatMessage) => void;
 }
 
-export const MeetupCard: React.FC<MeetupCardProps> = ({
+export const MeetupCard: React.FC<MeetupCardProps> = memo(({
   msg,
-  nowMs,
   avatarSrc,
   currentUserId,
   viewerIsOrganizer,
@@ -107,7 +103,7 @@ export const MeetupCard: React.FC<MeetupCardProps> = ({
     <article
       data-meetup-id={msg.id}
       aria-label={`Meetup by ${msg.sender_username}`}
-      className={`rounded-2xl border border-line bg-surface px-3.5 py-3 transition hover:border-line-strong ${
+      className={`rounded-2xl border border-line bg-surface px-3.5 py-3 transition-colors hover:border-line-strong ${
         isFresh ? 'motion-enter' : ''
       } ${isClosing ? 'opacity-60' : ''}`}
     >
@@ -128,7 +124,7 @@ export const MeetupCard: React.FC<MeetupCardProps> = ({
             {role.label}
           </span>
         </div>
-        <MeetupCountdownBadge msg={msg} nowMs={nowMs} />
+        <MeetupCountdownBadge msg={msg} />
       </header>
 
       <p className="mt-2 text-[14px] leading-relaxed text-ink-muted [overflow-wrap:anywhere]">
@@ -209,7 +205,8 @@ export const MeetupCard: React.FC<MeetupCardProps> = ({
       </footer>
     </article>
   );
-};
+});
+MeetupCard.displayName = 'MeetupCard';
 
 interface AnnouncementContentProps {
   msg: EventChatMessage;

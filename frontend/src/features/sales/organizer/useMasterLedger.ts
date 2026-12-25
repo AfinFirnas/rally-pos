@@ -213,7 +213,7 @@ export function useMasterLedger({ feedback }: { feedback: AdminFeedback }) {
       row.itemsLabel,
     ]);
     downloadCsv(`rallypos-master-ledger-${new Date().toISOString().slice(0, 10)}.csv`, toCsv(headers, rows));
-    showToast(`Exported ${masterLedgerRows.length} Dual-IDR ledger row(s) to CSV.`);
+    showToast(`Exported ${masterLedgerRows.length} ledger row(s) to CSV.`);
   };
 
   return {

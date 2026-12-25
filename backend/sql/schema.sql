@@ -5,7 +5,7 @@
 -- FRESH INSTALLS ONLY. This file describes the current schema for an empty
 -- database. Databases created from the pre-Phase-1 schema must be upgraded with
 -- sql/migrations/001_phase1_tenant_events_and_tx_items.sql and then
--- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 017, instead
+-- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 018, instead
 -- (re-running this file does NOT reshape existing tables).
 --
 -- Role model (Phase 2):
@@ -116,10 +116,10 @@ CREATE TABLE IF NOT EXISTS public.events (
     -- 'ticket_required' = only visitors who checked in with a ticket.
     check_in_mode TEXT NOT NULL DEFAULT 'open'
         CONSTRAINT chk_events_check_in_mode CHECK (check_in_mode IN ('open', 'ticket_required')),
-    -- Migration 014: leaderboard scoring rules (see event_user_standings).
+    -- Migration 014, deprecated by 018 (leaderboards rank by Rupiah): not read
+    -- or written any more.
     stamp_bonus_points INTEGER NOT NULL DEFAULT 100,
     spend_point_step INTEGER NOT NULL DEFAULT 2000,
-    -- Per visitor and booth; NULL = no cap.
     max_pointable_spend_per_booth INTEGER DEFAULT 100000,
     cold_bounty_multiplier NUMERIC(4, 2) NOT NULL DEFAULT 1.50
         CHECK (cold_bounty_multiplier >= 1.00),
@@ -239,6 +239,7 @@ CREATE TABLE IF NOT EXISTS public.event_participants (
         CHECK (actual_spent_idr >= 0),
     leaderboard_idr BIGINT NOT NULL DEFAULT 0
         CHECK (leaderboard_idr >= 0),
+    -- Deprecated by migration 018: not read or written any more.
     streak_expires_at TIMESTAMPTZ,
     -- Phase 12 (migration 009): external ticket this pass checked in with and a
     -- display snapshot of the verified holder. Not a validity cache.
@@ -640,7 +641,7 @@ CREATE INDEX IF NOT EXISTS idx_digital_entitlements_album
     ON public.digital_entitlements (album_id);
 
 -- ----------------------------------------------------------------------------
--- 10d. STANDINGS (Leaderboard Rollups, Phase 19, Migration 017)
+-- 10d. STANDINGS (Leaderboard Rollups, Migrations 017 and 018)
 -- Completed sales added up per visitor. The API rewrites the rows of the one
 -- visitor a sale, claim, revoke or void touches, in that same transaction
 -- (app/services/standings_service.py). Never edit them by hand.
@@ -682,9 +683,6 @@ CREATE INDEX IF NOT EXISTS idx_booth_supporter_standings_user
 CREATE TABLE IF NOT EXISTS public.event_user_standings (
     event_id UUID NOT NULL REFERENCES public.events (id) ON DELETE CASCADE,
     user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
-    -- Points by the event's scoring rules (backend/app/sales/scoring.py).
-    total_points BIGINT NOT NULL
-        CONSTRAINT chk_event_user_standings_points CHECK (total_points >= 0),
     -- Check-in stamp included, as on the visitor's stamp passport.
     unique_stamps INTEGER NOT NULL
         CONSTRAINT chk_event_user_standings_stamps CHECK (unique_stamps >= 0),
@@ -696,12 +694,13 @@ CREATE TABLE IF NOT EXISTS public.event_user_standings (
     PRIMARY KEY (event_id, user_id)
 );
 
+-- The event leaderboard is this index in order.
 CREATE INDEX IF NOT EXISTS idx_event_standings_rank
     ON public.event_user_standings (
-        event_id, total_points DESC, unique_stamps DESC, first_tx_at ASC, user_id ASC
+        event_id, total_spend_idr DESC, unique_stamps DESC, first_tx_at ASC, user_id ASC
     )
-    INCLUDE (total_spend_idr, last_tx_at)
-    WHERE total_points > 0;
+    INCLUDE (last_tx_at)
+    WHERE total_spend_idr > 0;
 CREATE INDEX IF NOT EXISTS idx_event_user_standings_user
     ON public.event_user_standings (user_id);
 

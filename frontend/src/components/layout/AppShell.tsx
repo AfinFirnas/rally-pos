@@ -1,7 +1,7 @@
 import React from 'react';
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
 import { Calendar, Images, QrCode, Shield, ShoppingBag, Store } from 'lucide-react';
-import { useApp } from '../../context/AppContext';
+import { useAppActions, useSession } from '../../context/AppContext';
 import { AccountMenu } from '../../features/identity/components/AccountMenu';
 import { isMerchant } from '../../features/identity/roles';
 import { ThemeToggle } from '../../features/landing/components/ThemeToggle';
@@ -36,7 +36,8 @@ const OrganizerSegment: React.FC = () => (
 );
 
 export const AppShell: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { currentUser, activeViewMode, activeEventId, switchViewMode, isDemoMode } = useApp();
+  const { currentUser, activeViewMode, activeEventId, isDemoMode } = useSession();
+  const { switchViewMode } = useAppActions();
   const location = useLocation();
   const navigate = useNavigate();
 

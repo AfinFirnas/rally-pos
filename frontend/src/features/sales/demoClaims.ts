@@ -24,7 +24,6 @@ import { enrollVisitor, findPass } from '../events/demoAttendance';
 import { demoVerifyPass } from '../events/demoTicketing';
 import { ApiHttpError } from '../../services/api/http';
 import { hydrateUser, withoutClaimToken } from '../../services/api/localStore';
-import { pointsForSale } from './demoCheckout';
 import {
   adjustLifetimeTotals,
   createClaimToken,
@@ -96,7 +95,7 @@ export function demoClaimOrder(
       // Re-opening a receipt you already claimed shows it again.
       const stamp = findBoothStamp(prev, { participantId: owner.id, boothId: booth.id }) ?? null;
       const response = {
-        ...receipt(tx, owner, prev.transactions, stamp, false, false),
+        ...receipt(tx, owner, stamp, false, false),
         unlocked_albums: demoUnlockedBySale(prev, tx.id),
       };
       return { next: prev, result: { response, notice: null } };
@@ -151,7 +150,6 @@ export function demoClaimOrder(
     ...participant,
     actual_spent_idr: participant.actual_spent_idr + calc.actualAmountIdr,
     leaderboard_idr: participant.leaderboard_idr + calc.leaderboardAmountIdr,
-    streak_expires_at: calc.newStreakExpiresAt,
     updated_at: nowIso,
   };
   const unlocked = calc.shouldUnlockBoothStamp ? newBoothStamp(event.id, participant.id, booth.id, nowIso) : null;
@@ -174,7 +172,7 @@ export function demoClaimOrder(
     },
     result: {
       response: {
-        ...receipt(claimed, updatedParticipant, nextTransactions, unlocked, existingStamp, true),
+        ...receipt(claimed, updatedParticipant, unlocked, existingStamp, true),
         joined_event: joined !== null,
         ticket_verification: ticketCheck?.verification ?? null,
         unlocked_albums: packs.unlocked,
@@ -198,14 +196,12 @@ function receiptFor(event: Event, booth: TenantEvent, brand: Tenant | undefined)
   return (
     claimed: Transaction,
     participant: EventParticipant,
-    transactions: readonly Transaction[],
     unlocked: Stamp | null,
     alreadyHad: boolean,
     newly: boolean
   ): ClaimOrderResponse => ({
     transaction: withoutClaimToken(claimed),
     participant,
-    points_awarded: pointsForSale(event, transactions, claimed),
     event_id: event.id,
     event_name: event.name,
     tenant_event_id: booth.id,

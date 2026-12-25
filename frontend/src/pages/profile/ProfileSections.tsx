@@ -18,7 +18,6 @@ import {
 import { ProfileAvatarHero } from '../../features/identity/components/ProfileAvatarEditor';
 import { isMerchant, isOrganizer } from '../../features/identity/roles';
 import { formatIdr } from '../../features/sales/ledgerEngine';
-import { formatPoints } from '../../features/sales/scoring';
 import { resolveStampImage } from '../../lib/stampBadge';
 import {
   BUYER_TROPHY_BADGES,
@@ -219,7 +218,7 @@ export const TrophyBadgesSection: React.FC<{ earnedBadgeSet: ReadonlySet<string>
         return (
           <div
             key={badge.id}
-            className={`rounded-2xl border p-4 transition ${
+            className={`rounded-2xl border p-4 ${
               unlocked ? badge.accentClass : 'border-line bg-surface text-ink-dim opacity-60'
             }`}
           >
@@ -277,7 +276,7 @@ export const EventAlbumsSection: React.FC<{ albums: readonly EventAlbumEntry[] }
 );
 
 const EventAlbumCard: React.FC<{ album: EventAlbumEntry }> = ({ album }) => {
-  const { event, participant, points, myBooth, stamps, eventBooths } = album;
+  const { event, participant, totalSpendIdr, myBooth, stamps, eventBooths } = album;
   const totalAlbumSlots = eventBooths.length + 1;
   const checkInUnlocked = stamps.some((s) => s.stamp_type === 'checkin');
   const stampedBoothIds = new Set(
@@ -308,14 +307,10 @@ const EventAlbumCard: React.FC<{ album: EventAlbumEntry }> = ({ album }) => {
       </div>
 
       {participant && (
-        <div className="mt-3 grid grid-cols-3 gap-2 rounded-xl border border-line bg-recess p-3 text-xs tabular-nums">
+        <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-line bg-recess p-3 text-xs tabular-nums">
           <div>
-            <span className="text-ink-dim">Total Spent</span>
-            <p className="font-semibold text-ink">{formatIdr(participant.actual_spent_idr)}</p>
-          </div>
-          <div>
-            <span className="text-ink-dim">Leaderboard</span>
-            <p className="font-semibold text-ink">{formatPoints(points)}</p>
+            <span className="text-ink-dim">Total Event Spend</span>
+            <p className="font-semibold text-ink">{formatIdr(totalSpendIdr)}</p>
           </div>
           <div>
             <span className="text-ink-dim">Stamps</span>

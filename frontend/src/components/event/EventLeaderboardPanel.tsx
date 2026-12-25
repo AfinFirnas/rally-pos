@@ -1,16 +1,20 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Eye, EyeOff, Maximize2, Minimize2, Trophy } from 'lucide-react';
+import { useSession } from '../../context/AppContext';
 import {
   isAnonymousHandle,
   leaderboardAvatar,
   leaderboardHandle,
 } from '../../features/identity/accountSettings';
-import { computeLeaderboardStanding } from '../../features/sales/ledgerEngine';
-import { buildLeaderboardEntries, scoringRules } from '../../features/sales/scoring';
+import {
+  buildLeaderboardEntries,
+  canRankEvent,
+  computeLeaderboardStanding,
+} from '../../features/sales/eventStandings';
+import { reuseUnchanged } from '../../lib/structuralShare';
 import { apiClient } from '../../services/apiClient';
 import type { ClientDataset, Event, LeaderboardEntry } from '../../types/types';
 import { LeaderboardPodium, LeaderboardRankedList } from './LeaderboardPodium';
-import { HowPointsWork } from './HowPointsWork';
 import { orderPodiumEntries } from './leaderboardUtils';
 
 interface EventLeaderboardPanelProps {
@@ -21,17 +25,15 @@ interface EventLeaderboardPanelProps {
   refreshToken?: number;
 }
 
-const STREAK_POLL_MS = 5000;
-
 export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
   event,
   dataset,
   currentParticipantId,
   refreshToken = 0,
 }) => {
+  const { isDemoMode } = useSession();
   const [privacyMask, setPrivacyMask] = useState(false);
   const [tvMode, setTvMode] = useState(false);
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [remoteEntries, setRemoteEntries] = useState<LeaderboardEntry[] | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
@@ -45,7 +47,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
       .getEventLeaderboard(event.id)
       .then((res) => {
         if (active && apiClient.isRemoteConfigured() && !apiClient.isFallbackActive()) {
-          setRemoteEntries(res.entries);
+          setRemoteEntries((prev) => reuseUnchanged(prev, res.entries));
         }
       })
       .catch(() => {
@@ -80,25 +82,24 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
     [dataset.tenant_events, event.id]
   );
 
-  const standing = useMemo(() => {
-    const entries =
-      remoteEntries && remoteEntries.length > 0
-        ? remoteEntries
-        : buildLeaderboardEntries(dataset, event.id, (id) => userMap.get(id) ?? 'Visitor');
-    return computeLeaderboardStanding(entries, currentParticipantId ?? undefined);
-  }, [remoteEntries, dataset, event.id, currentParticipantId, userMap]);
+  // Until the server's board arrives (and in Demo Mode): the same board from the
+  // data at hand. null = that data cannot rank anybody.
+  const localEntries = useMemo(() => {
+    const source = {
+      event_participants: dataset.event_participants,
+      stamps: dataset.stamps,
+      transactions: dataset.transactions,
+    };
+    return canRankEvent(source, event.id, isDemoMode)
+      ? buildLeaderboardEntries(source, event.id, (id) => userMap.get(id) ?? 'Visitor')
+      : null;
+  }, [dataset.event_participants, dataset.stamps, dataset.transactions, event.id, isDemoMode, userMap]);
 
-  const hasAnyStreak = useMemo(
-    () => standing.top10.some((entry) => entry.streak_expires_at !== null),
-    [standing.top10]
+  const entries = remoteEntries && remoteEntries.length > 0 ? remoteEntries : localEntries;
+  const standing = useMemo(
+    () => computeLeaderboardStanding(entries ?? [], currentParticipantId ?? undefined),
+    [entries, currentParticipantId]
   );
-
-  useEffect(() => {
-    if (!hasAnyStreak) return undefined;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), STREAK_POLL_MS);
-    return () => window.clearInterval(id);
-  }, [hasAnyStreak]);
 
   const resolveAvatar = useCallback(
     (entry: LeaderboardEntry): string | null => {
@@ -160,14 +161,12 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
             </h2>
           </div>
           <p className="mt-1 text-xs text-ink-muted">
-            Ranked by <strong className="font-semibold text-ink">points</strong>.
-            {scoringRules(event).maxPointableSpendPerBooth !== null &&
-              ' Exploring more booths beats one big purchase.'}
+            Ranked by confirmed Rupiah spend across all booths.{' '}
+            <span className="block">Ties go to more booth stamps, then earliest supporter.</span>
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <HowPointsWork event={event} />
           <button
             type="button"
             onClick={() => setPrivacyMask((prev) => !prev)}
@@ -204,27 +203,33 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
         </div>
       </div>
 
-      <LeaderboardPodium
-        podiumOrder={podiumOrder}
-        totalBoothSlots={totalBoothSlots}
-        currentParticipantId={currentParticipantId}
-        privacyMask={privacyMask}
-        tvMode={tvMode}
-        nowMs={nowMs}
-        resolveAvatar={resolveAvatar}
-      />
+      {entries === null ? (
+        <p className="rounded-2xl border border-line bg-surface p-8 text-center text-sm text-ink-muted">
+          The leaderboard isn&rsquo;t available right now. Please try again in a moment.
+        </p>
+      ) : (
+        <>
+          <LeaderboardPodium
+            podiumOrder={podiumOrder}
+            totalBoothSlots={totalBoothSlots}
+            currentParticipantId={currentParticipantId}
+            privacyMask={privacyMask}
+            tvMode={tvMode}
+            resolveAvatar={resolveAvatar}
+          />
 
-      <LeaderboardRankedList
-        top10Count={standing.top10.length}
-        restTop10={restTop10}
-        targetEntry={standing.targetEntry}
-        totalBoothSlots={totalBoothSlots}
-        currentParticipantId={currentParticipantId}
-        privacyMask={privacyMask}
-        tvMode={tvMode}
-        nowMs={nowMs}
-        resolveAvatar={resolveAvatar}
-      />
+          <LeaderboardRankedList
+            top10Count={standing.top10.length}
+            restTop10={restTop10}
+            targetEntry={standing.targetEntry}
+            totalBoothSlots={totalBoothSlots}
+            currentParticipantId={currentParticipantId}
+            privacyMask={privacyMask}
+            tvMode={tvMode}
+            resolveAvatar={resolveAvatar}
+          />
+        </>
+      )}
     </div>
   );
 };

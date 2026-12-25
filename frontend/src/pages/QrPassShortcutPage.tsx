@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { QRCodeSVG } from 'qrcode.react';
 import { ArrowRight, QrCode } from 'lucide-react';
 import { useApp } from '../context/AppContext';
-import { formatPoints, participantPoints } from '../features/sales/scoring';
+import { eventSpendIdr } from '../features/sales/eventStandings';
+import { formatIdr } from '../features/sales/ledgerEngine';
 import type { ParticipantLookupResponse } from '../features/events/eventContracts';
 import { ticketingApi } from '../features/events/ticketingApi';
+import { QrImage } from '../components/QrImage';
 
 /** Booth owners do not hold visitors' codes: ask the server at their live events. */
 function useBoothPassLookup(code: string, eventIds: string[], skip: boolean): ParticipantLookupResponse | null {
@@ -59,8 +60,8 @@ export const QrPassShortcutPage: React.FC = () => {
       dataset.stamps.filter(
         (s) => s.event_id === participant.event_id && s.participant_id === participant.id
       ).length;
-    const points = participantPoints(participant, event, dataset.transactions);
-    return { participant, event, username, stampsCount, points };
+    const totalSpendIdr = eventSpendIdr(participant, dataset.transactions);
+    return { participant, event, username, stampsCount, totalSpendIdr };
   }, [dataset, known, lookedUp]);
 
   if (!match) {
@@ -83,7 +84,7 @@ export const QrPassShortcutPage: React.FC = () => {
 
   return (
     <div className="mx-auto max-w-md px-4 py-10">
-      <div className="rounded-3xl border border-accent-500/35 bg-surface/95 p-6 text-center shadow-2xl">
+      <div className="rounded-3xl border border-accent-500/35 bg-surface p-6 text-center shadow-md">
         <p className="text-xs font-semibold text-brand-highlight">
           {match.event?.name ?? 'Visitor Checkout QR'}
         </p>
@@ -91,12 +92,12 @@ export const QrPassShortcutPage: React.FC = () => {
           {match.username ?? 'Visitor'}
         </h1>
         <p className="mt-1 text-xs text-ink-muted tabular-nums">
-          Leaderboard:{' '}
-          <strong className="text-warning-300">{formatPoints(match.points)}</strong>{' '}
+          Event spend:{' '}
+          <strong className="text-ink">{formatIdr(match.totalSpendIdr)}</strong>{' '}
           &middot; {match.stampsCount} Stamps
         </p>
         <div className="mx-auto my-5 inline-block rounded-2xl bg-white p-4">
-          <QRCodeSVG value={match.participant.qr_code} size={200} level="M" />
+          <QrImage value={match.participant.qr_code} size={200} level="M" />
         </div>
         <p className="text-[11px] font-medium text-ink-muted">Your Event Pass ID</p>
         <p className="mt-0.5 font-mono text-2xl font-extrabold tracking-widest text-brand-highlight tabular-nums">

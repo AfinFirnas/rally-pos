@@ -1,16 +1,7 @@
 import React from 'react';
-import { BookOpen, Flame, Gift, Keyboard, Snowflake, Stamp } from 'lucide-react';
+import { BookOpen, Gift, Keyboard, Snowflake, Stamp, Trophy } from 'lucide-react';
 import { ModalShell } from './ModalShell';
-import {
-  DEFAULT_COLD_BOOTH_MULTIPLIER,
-  DEFAULT_COOLDOWN_SECONDS,
-  DEFAULT_HIDDEN_BOUNTY_BONUS_IDR,
-  DEFAULT_STREAK_DISTINCT_BOOTHS,
-  DEFAULT_STREAK_DURATION_MINUTES,
-  DEFAULT_STREAK_MULTIPLIER,
-  DEFAULT_STREAK_WINDOW_MINUTES,
-  formatIdr,
-} from '../features/sales/ledgerEngine';
+import { DEFAULT_COOLDOWN_SECONDS, formatIdr } from '../features/sales/ledgerEngine';
 
 interface RallyGuideModalProps {
   isOpen: boolean;
@@ -44,15 +35,13 @@ const Kbd: React.FC<{ children: React.ReactNode }> = ({ children }) => (
   </kbd>
 );
 
-const streakMultiplier = `${DEFAULT_STREAK_MULTIPLIER}x`;
-
-/** Quick reference for how stamps and leaderboard bonuses work, plus shortcuts. */
+/** Quick reference for how stamps and the leaderboard work, plus shortcuts. */
 export const RallyGuideModal: React.FC<RallyGuideModalProps> = ({ isOpen, onClose }) => (
   <ModalShell
     isOpen={isOpen}
     onClose={onClose}
     title="Rally Guide & Shortcuts"
-    subtitle="Bonuses change your leaderboard score only, never the price you pay."
+    subtitle="How stamps, ranks and surprises work."
     icon={<BookOpen className="h-4 w-4" />}
     widthClass="max-w-lg"
   >
@@ -63,22 +52,20 @@ export const RallyGuideModal: React.FC<RallyGuideModalProps> = ({ isOpen, onClos
         charge you again for {DEFAULT_COOLDOWN_SECONDS / 60} minutes.
       </RuleCard>
 
-      <RuleCard icon={<Flame className="h-4 w-4" />} title={`Speedrunner Streak · ${streakMultiplier}`}>
-        Buy at {DEFAULT_STREAK_DISTINCT_BOOTHS} different booths within {DEFAULT_STREAK_WINDOW_MINUTES}{' '}
-        minutes to start a streak. For the next {DEFAULT_STREAK_DURATION_MINUTES} minutes every purchase
-        scores {streakMultiplier}.
+      <RuleCard icon={<Trophy className="h-4 w-4" />} title="Event Leaderboard" accent="brand">
+        Everyone is ranked by the exact Rupiah they spent across all booths. Ties go to more booth
+        stamps, then to whoever bought first. A voided sale no longer counts.
       </RuleCard>
 
-      <RuleCard icon={<Snowflake className="h-4 w-4" />} title="Gold Cold-Booth Boost" accent="gold">
-        Organizers boost quiet booths for a limited time (usually {DEFAULT_COLD_BOOTH_MULTIPLIER}x). Look
-        for the gold <span className="font-semibold text-gold-ink">Gold Boost</span> pill. It stacks with
-        your streak.
+      <RuleCard icon={<Snowflake className="h-4 w-4" />} title="Gold Spotlight" accent="gold">
+        Organizers highlight quiet booths for a limited time. Look for the gold{' '}
+        <span className="font-semibold text-gold-ink">Spotlight</span> label in your passport. It
+        doesn&apos;t change your rank.
       </RuleCard>
 
       <RuleCard icon={<Gift className="h-4 w-4" />} title="Hidden Bounties" accent="gold">
-        A few booths secretly carry a bounty that moves around during the event. Buying there adds a flat
-        bonus to your score (default {formatIdr(DEFAULT_HIDDEN_BOUNTY_BONUS_IDR)}) and the booth&apos;s POS
-        plays a fanfare.
+        A few booths secretly carry a bounty that moves around during the event. Buy there and the
+        booth&apos;s POS plays a fanfare: the seller has a surprise prize for you.
       </RuleCard>
 
       <section className="rounded-xl border border-line bg-recess p-3.5">

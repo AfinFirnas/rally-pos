@@ -1,6 +1,7 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, WifiOff } from 'lucide-react';
-import { useApp } from '../context/AppContext';
+import { useAppActions } from '../context/AppContext';
+import { useOfflineStatus } from '../features/sales/useOfflineStatus';
 
 // ============================================================================
 // OFFLINE SYNC STATUS INDICATOR (app navbar + Phase 16 landing navbar)
@@ -14,7 +15,8 @@ interface OfflineSyncBadgeProps {
 }
 
 export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false, labelFrom = 'sm' }) => {
-  const { offlineStatus, triggerManualSync } = useApp();
+  const offlineStatus = useOfflineStatus();
+  const { triggerManualSync } = useAppActions();
   // Full class strings so Tailwind's scanner keeps both variants.
   const label = labelFrom === 'lg' ? 'hidden lg:inline' : 'hidden sm:inline';
   const srLabel = labelFrom === 'lg' ? 'sr-only lg:hidden' : 'sr-only sm:hidden';
@@ -63,10 +65,7 @@ export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false
 
   return (
     <span className={quiet} title="All sales are synced">
-      <span className="relative flex h-2 w-2" aria-hidden="true">
-        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-money/50 [animation-duration:2.5s] motion-reduce:animate-none" />
-        <span className="relative inline-flex h-2 w-2 rounded-full bg-money" />
-      </span>
+      <span className="h-2 w-2 rounded-full bg-money" aria-hidden="true" />
       <span className={label}>Synced</span>
       <span className={srLabel}>Synced</span>
     </span>

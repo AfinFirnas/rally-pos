@@ -788,7 +788,8 @@ class WhiteboxDbTests(unittest.TestCase):
                            leaderboard_amount_idr=10**9, status="completed", total_idr=1, discount_idr=149_999)
         row, = self.sql("SELECT * FROM public.transactions WHERE id = %s", (result["transaction"]["id"],))
         self.assertEqual(row["actual_amount_idr"], 150_000)
-        self.assertLessEqual(result["points_awarded"], 200)
+        self.assertEqual(row["leaderboard_amount_idr"], 150_000)
+        self.assertEqual(result["participant"]["total_spend_idr"], 150_000)
         self.assertEqual(result["transaction"]["items"][0]["item_name_snapshot"], "Shikishi Print")
 
     def test_impossible_quantities_and_amounts_are_refused(self) -> None:

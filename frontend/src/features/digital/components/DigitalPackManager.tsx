@@ -151,7 +151,7 @@ export const DigitalPackManager: React.FC<DigitalPackManagerProps> = ({
             </p>
           )
         ) : (
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
             {albums.map((album) => (
               <li key={album.id}>
                 <AlbumCard

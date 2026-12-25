@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { ModalShell } from '../../../components/ModalShell';
 import { ProfileAvatarSetting } from './ProfileAvatarEditor';
-import { useApp } from '../../../context/AppContext';
+import { useAppActions, useSession } from '../../../context/AppContext';
 import {
   DISPLAY_NAME_MAX_LENGTH,
   NEW_PASSWORD_MAX_LENGTH,
@@ -206,7 +206,8 @@ function AppearanceSetting() {
 
 /** Display name, synced with the account (navbar / profile update on save). */
 function DisplayNameSetting() {
-  const { currentUser, updateProfile } = useApp();
+  const { currentUser } = useSession();
+  const { updateProfile } = useAppActions();
   const inputId = useId();
   const savedName = currentUser?.username ?? '';
   const [draft, setDraft] = useState(savedName);
@@ -285,7 +286,8 @@ function DisplayNameSetting() {
 
 /** Leaderboard privacy toggle, saved to the account as soon as it changes. */
 function LeaderboardPrivacySetting() {
-  const { currentUser, updateProfile } = useApp();
+  const { currentUser } = useSession();
+  const { updateProfile } = useAppActions();
   const isAnonymous = Boolean(currentUser?.anonymous_leaderboard);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -324,7 +326,7 @@ function LeaderboardPrivacySetting() {
 
 /** Change Password. Hidden for Google-only accounts, explained in Demo Mode. */
 function ChangePasswordSetting({ isDemoMode }: { isDemoMode: boolean }) {
-  const { changePassword } = useApp();
+  const { changePassword } = useAppActions();
   const [expanded, setExpanded] = useState(false);
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
@@ -451,7 +453,7 @@ function ChangePasswordSetting({ isDemoMode }: { isDemoMode: boolean }) {
  * this browser's Demo Mode store; Tenant POS preferences are localStorage only.
  */
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, onClose }) => {
-  const { currentUser, isDemoMode, userTenants } = useApp();
+  const { currentUser, isDemoMode, userTenants } = useSession();
 
   const showPassword = currentUser !== null && userHasPassword(currentUser);
   // Signed-out viewers keep the device preferences; attendee-only accounts

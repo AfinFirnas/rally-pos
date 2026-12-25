@@ -15,7 +15,6 @@ export function provisionalPass(eventId: string, code: string, userId: string = 
     qr_code: code,
     actual_spent_idr: 0,
     leaderboard_idr: 0,
-    streak_expires_at: null,
     created_at: now,
     updated_at: now,
   };

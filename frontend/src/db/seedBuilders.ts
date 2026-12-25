@@ -24,7 +24,6 @@ export interface ParticipantBlueprint {
   event_id: string;
   user_id: string;
   qr_code: string;
-  streak_expires_at: string | null;
   created_at: string;
 }
 
@@ -340,7 +339,6 @@ export function buildDemoSeedDataset(
     qr_code: bp.qr_code,
     actual_spent_idr: participantActual.get(bp.id) ?? 0,
     leaderboard_idr: participantLeaderboard.get(bp.id) ?? 0,
-    streak_expires_at: bp.streak_expires_at,
     created_at: bp.created_at,
     updated_at: bp.created_at,
   }));

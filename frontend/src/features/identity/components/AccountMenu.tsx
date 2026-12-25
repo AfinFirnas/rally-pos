@@ -12,13 +12,20 @@ import {
   Store,
   Trophy,
 } from 'lucide-react';
-import { useApp } from '../../../context/AppContext';
+import { useAppActions, useSession } from '../../../context/AppContext';
 import { isMerchant, isOrganizer } from '../roles';
-import { BecomeMerchantModal } from '../../sales/components/BecomeMerchantModal';
 import { usePwaInstall } from '../../../components/InstallPwaBanner';
-import { RallyGuideModal } from '../../../components/RallyGuideModal';
-import { SettingsModal } from './SettingsModal';
 import { UserAvatar } from '../../../components/UserAvatar';
+import { ViewBoundary } from '../../../components/ViewBoundary';
+import { lazyView } from '../../../lib/lazyView';
+
+const BecomeMerchantModal = lazyView(() =>
+  import('../../sales/components/BecomeMerchantModal').then((m) => m.BecomeMerchantModal)
+);
+const RallyGuideModal = lazyView(() =>
+  import('../../../components/RallyGuideModal').then((m) => m.RallyGuideModal)
+);
+const SettingsModal = lazyView(() => import('./SettingsModal').then((m) => m.SettingsModal));
 
 type DialogId = 'merchant' | 'settings' | 'guide' | null;
 
@@ -28,7 +35,8 @@ type DialogId = 'merchant' | 'settings' | 'guide' | null;
  * stays on the navbar pill right next to it.
  */
 export const AccountMenu: React.FC = () => {
-  const { currentUser, userTenants, logout } = useApp();
+  const { currentUser, userTenants } = useSession();
+  const { logout } = useAppActions();
   const navigate = useNavigate();
   const location = useLocation();
   const { canNativeInstall, isInstalled, isIosSafari, promptInstall } = usePwaInstall();
@@ -318,13 +326,16 @@ export const AccountMenu: React.FC = () => {
         </div>
       )}
 
-      {/* Portaled: the header's backdrop-filter would otherwise trap a fixed modal. */}
-      {createPortal(
-        <BecomeMerchantModal isOpen={dialog === 'merchant'} onClose={closeDialog} />,
-        document.body
-      )}
-      <SettingsModal isOpen={dialog === 'settings'} onClose={closeDialog} />
-      <RallyGuideModal isOpen={dialog === 'guide'} onClose={closeDialog} />
+      {/* Portaled: a fixed modal must not live in the header's stacking context. */}
+      {dialog &&
+        createPortal(
+          <ViewBoundary fallback={null}>
+            {dialog === 'merchant' && <BecomeMerchantModal isOpen onClose={closeDialog} />}
+            {dialog === 'settings' && <SettingsModal isOpen onClose={closeDialog} />}
+            {dialog === 'guide' && <RallyGuideModal isOpen onClose={closeDialog} />}
+          </ViewBoundary>,
+          document.body
+        )}
     </div>
   );
 };

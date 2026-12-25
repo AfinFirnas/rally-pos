@@ -1,8 +1,14 @@
-import React, { useEffect, useState } from 'react';
+import React, { useMemo } from 'react';
 import { Flame, Radar, Ticket, Zap } from 'lucide-react';
 import { formatIdr } from '../../../sales/ledgerEngine';
+import { useDeadlineClock, useNow } from '../../../../lib/useNow';
 import type { Event } from '../../../../types/types';
 import type { BountyTools } from './useBounties';
+
+/** Minutes left, updated on its own so the table does not re-render every second. */
+const MinutesLeft: React.FC<{ endsAtMs: number }> = ({ endsAtMs }) => (
+  <>{Math.ceil(Math.max(0, endsAtMs - useNow()) / 60_000)}m left</>
+);
 
 /** Floor Traffic Radar: quietest booths first, with the 30-minute Cold-Booth Bounty switch. */
 export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; onOpenTickets: () => void }> = ({
@@ -11,18 +17,19 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
   onOpenTickets,
 }) => {
   const {
-    radarBooths, organizerBooths, selectedColdBoothIds, coldMultiplierInput, setColdMultiplierInput,
+    radarBooths, organizerBooths, selectedColdBoothIds,
     toggleColdBoothSelection, handleActivateColdBounty, handleClearColdBounty,
   } = bounties;
-  const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  useEffect(() => {
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+  const nowMs = useDeadlineClock(
+    useMemo(
+      () => radarBooths.flatMap((b) => (b.cold_bounty_expires_at ? [Date.parse(b.cold_bounty_expires_at)] : [])),
+      [radarBooths]
+    )
+  );
 
   return (
     <div className="space-y-6">
-      <div className="rounded-2xl border border-line bg-surface/95 p-6 shadow-xl">
+      <div className="rounded-2xl border border-line bg-surface p-6 shadow-md">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="flex items-center gap-2 text-lg font-bold text-ink">
@@ -31,7 +38,8 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
             </h2>
             <p className="mt-1 text-xs text-ink-muted">
               Sorted from lowest to highest unique visitors. Select up to 3 quiet booths to
-              launch a 30-minute Gold Cold-Booth Bounty.
+              launch a 30-minute Gold Cold-Booth Bounty: they are announced and highlighted
+              in every passport. It doesn&apos;t change the leaderboard.
             </p>
             {organizerBooths.length > 0 && (
               <p className="mt-1 text-[11px] text-ink-dim">
@@ -42,25 +50,11 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 rounded-xl border border-line-strong bg-recess px-3 py-1.5 text-xs">
-              <span className="text-ink-muted">Boost:</span>
-              <input
-                type="number"
-                step="0.05"
-                min="1.10"
-                max="3.00"
-                value={coldMultiplierInput}
-                onChange={(e) => setColdMultiplierInput(e.target.value)}
-                className="w-14 bg-transparent font-mono font-bold text-warning-300 focus:outline-none"
-              />
-              <span className="text-ink-muted">x</span>
-            </div>
-
             <button
               type="button"
               disabled={selectedColdBoothIds.length === 0}
               onClick={() => void handleActivateColdBounty()}
-              className="tm-disabled inline-flex items-center gap-1.5 rounded-xl bg-warning-500 px-4 py-2 text-xs font-bold text-on-gold shadow-lg shadow-warning-500/20 transition hover:bg-warning-400"
+              className="tm-disabled inline-flex items-center gap-1.5 rounded-xl bg-warning-500 px-4 py-2 text-xs font-bold text-on-gold transition-colors hover:bg-warning-400"
             >
               <Zap className="h-4 w-4" />
               Trigger 30m Gold Bounty ({selectedColdBoothIds.length}/3)
@@ -102,12 +96,10 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
             <tbody className="divide-y divide-line/80">
               {radarBooths.map((booth) => {
                 const checked = selectedColdBoothIds.includes(booth.id);
-                const coldRemainingMs = booth.cold_bounty_expires_at
-                  ? Math.max(0, Date.parse(booth.cold_bounty_expires_at) - nowMs)
-                  : 0;
-                const isColdActive =
-                  booth.is_cold_bounty &&
-                  (!booth.cold_bounty_expires_at || coldRemainingMs > 0);
+                const coldEndsAt = booth.cold_bounty_expires_at
+                  ? Date.parse(booth.cold_bounty_expires_at)
+                  : null;
+                const isColdActive = booth.is_cold_bounty && (coldEndsAt === null || coldEndsAt > nowMs);
 
                 return (
                   <tr key={booth.id} className="hover:bg-recess/50">
@@ -144,11 +136,15 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
                       {isColdActive ? (
                         <span className="inline-flex items-center gap-1 rounded-full border border-warning-400/50 bg-warning-500/15 px-2.5 py-0.5 font-bold text-warning-300">
                           <Flame className="h-3 w-3" />
-                          {booth.cold_bounty_multiplier ?? selectedEvent.cold_bounty_multiplier}x Gold (
-                          {Math.ceil(coldRemainingMs / 60_000)}m left)
+                          Gold Spotlight
+                          {coldEndsAt !== null && (
+                            <span>
+                              (<MinutesLeft endsAtMs={coldEndsAt} />)
+                            </span>
+                          )}
                         </span>
                       ) : (
-                        <span className="text-ink-dim">Standard 1.0x</span>
+                        <span className="text-ink-dim">Off</span>
                       )}
                     </td>
                     <td className="py-3 text-right">
@@ -158,7 +154,7 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
                           onClick={() => void handleClearColdBounty(booth.id)}
                           className="rounded-lg border border-line-strong px-2.5 py-1 text-[11px] font-semibold text-ink-soft hover:bg-raised"
                         >
-                          Stop Boost
+                          Stop Spotlight
                         </button>
                       )}
                     </td>

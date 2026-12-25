@@ -13,7 +13,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { useApp } from '../../../context/AppContext';
+import { useAppActions } from '../../../context/AppContext';
 import { ticketingApi } from '../ticketingApi';
 import {
   DEFAULT_TIMEOUT_MS,
@@ -54,7 +54,7 @@ function formatWhen(iso: string): string {
 }
 
 export const TicketingIntegrationPanel: React.FC<{ event: Event }> = ({ event }) => {
-  const { refreshEventScope } = useApp();
+  const { refreshEventScope } = useAppActions();
   const [saved, setSaved] = useState<TicketingConfigView | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);

@@ -225,7 +225,7 @@ export const AdminCommandPage: React.FC = () => {
       {activeTab === 'bounty_fraud' && selectedEvent && (
         <div className="space-y-6">
           <FlaggedQueuePanel selectedEvent={selectedEvent} queue={flagged} />
-          <HiddenBountyPanel selectedEvent={selectedEvent} bounties={bounties} />
+          <HiddenBountyPanel bounties={bounties} />
           <MasterLedgerPanel ledger={ledger} />
         </div>
       )}

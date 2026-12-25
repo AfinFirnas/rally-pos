@@ -3,12 +3,11 @@
  *
  *   replay    the client_tx_id already exists (offline queue retry): return it as it is
  *   walk-up   no visitor QR: book the sale on the booth, hand out a Claim Receipt token
- *   visitor   a scanned pass or User QR: Dual-IDR credit, streak, Hidden Bounty and booth
- *             stamp now; at an open event the sale also creates the visitor's pass
+ *   visitor   a scanned pass or User QR: Dual-IDR credit, Hidden Bounty and booth stamp
+ *             now; at an open event the sale also creates the visitor's pass
  */
 import { calculateDualIdrCheckout, validateAntiFraudAndCooldown } from './ledgerEngine';
 import { upsertById } from '../../lib/booths';
-import { scoreTransactions, scoringRules } from './scoring';
 import { CLAIM_TTL_SECONDS } from './walkUp';
 import { ApiHttpError } from '../../services/api/http';
 import { createUuid, withoutClaimToken } from '../../services/api/localStore';
@@ -88,13 +87,6 @@ function recheckTicket(event: Event, pass: EventParticipant): void {
   }
 }
 
-/** What this visitor's sale is worth on the leaderboard, given all their sales so far. */
-export function pointsForSale(event: Event | undefined, transactions: readonly Transaction[], sale: Transaction): number {
-  if (!event || sale.participant_id === null) return 0;
-  const own = transactions.filter((tx) => tx.participant_id === sale.participant_id);
-  return scoreTransactions(own, scoringRules(event)).get(sale.id) ?? 0;
-}
-
 function replaySale(prev: DemoSeedDataset, existingTx: Transaction): CheckoutOutcome {
   const participant = existingTx.participant_id
     ? prev.event_participants.find((p) => p.id === existingTx.participant_id)
@@ -109,11 +101,6 @@ function replaySale(prev: DemoSeedDataset, existingTx: Transaction): CheckoutOut
     result: {
       transaction: withoutClaimToken(existingTx),
       participant: participant ?? null,
-      points_awarded: pointsForSale(
-        prev.events.find((e) => e.id === existingTx.event_id),
-        prev.transactions,
-        existingTx
-      ),
       tenant_event: booth,
       unlocked_stamp: null,
       hidden_bounty_triggered: existingTx.hit_hidden_bounty,
@@ -195,7 +182,6 @@ function walkUpSale(prev: DemoSeedDataset, payload: PosCheckoutRequest, { event,
     result: {
       transaction: withoutClaimToken(walkUpTx),
       participant: null,
-      points_awarded: 0,
       tenant_event: updatedBooth,
       unlocked_stamp: null,
       hidden_bounty_triggered: false,
@@ -264,7 +250,6 @@ function visitorSale(
     ...participant,
     actual_spent_idr: calc.newParticipantActualSpentIdr,
     leaderboard_idr: calc.newParticipantLeaderboardIdr,
-    streak_expires_at: calc.newStreakExpiresAt,
     updated_at: nowIso,
   };
   const nextTransactions = [newTx, ...prev.transactions];
@@ -298,7 +283,6 @@ function visitorSale(
     result: {
       transaction: newTx,
       participant: updatedParticipant,
-      points_awarded: pointsForSale(event, nextTransactions, newTx),
       tenant_event: updatedBooth,
       unlocked_stamp: unlockedStamp,
       hidden_bounty_triggered: calc.hiddenBounty.triggered,

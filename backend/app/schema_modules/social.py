@@ -11,7 +11,6 @@ from .common import (
     ApiBaseModel,
     ChatMessageType,
     ChatSenderRole,
-    OptionalIsoDatetime,
     StrUUID,
 )
 from .domain import EventChatMessageOut
@@ -20,18 +19,19 @@ MeetupFeedFilter = Literal["all", "active", "ended"]
 
 
 class LeaderboardEntryOut(ApiBaseModel):
-    """Privacy-safe leaderboard entry (never exposes actual_spent_idr)."""
+    """One visitor on the event leaderboard."""
 
     participant_id: StrUUID
     event_id: StrUUID
     user_id: StrUUID
     username: str
-    # What the board ranks by: stamp and capped spend points (sales/scoring.py).
-    points: int
-    leaderboard_idr: int
-    streak_expires_at: OptionalIsoDatetime = None
+    # Confirmed, non-voided spend at the event: what the board ranks by.
+    total_spend_idr: int
+    # Breaks ties; the check-in stamp counts too.
     stamps_count: int
     rank_position: int
+    # The least extra spend that passes the visitor one rank up; None for #1.
+    gap_to_next_rank_idr: int | None = None
     avatar_url: str | None = None
 
 

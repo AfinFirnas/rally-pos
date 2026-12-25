@@ -17,8 +17,7 @@ import {
   isVerifiedAttendee,
 } from '../features/events/attendance';
 import { CheckInModeField } from '../features/events/components/CheckInModeField';
-import { buildLeaderboardEntries } from '../features/sales/scoring';
-import { computeLeaderboardStanding } from '../features/sales/ledgerEngine';
+import { buildLeaderboardEntries, computeLeaderboardStanding } from '../features/sales/eventStandings';
 import { parseClaimTokenFromScan } from '../features/sales/walkUp';
 import { eventTicketCta } from '../lib/externalTicketingUi';
 import type { CheckInMode, User } from '../types/types';
@@ -78,8 +77,10 @@ async function assertOnBothBoards(user: User, spent: number): Promise<void> {
   assert.ok(mine.rank);
   const entries = buildLeaderboardEntries(loadLocalDataset(), EVENT, () => 'x');
   const { targetEntry } = computeLeaderboardStanding(entries, passOf(user.id)!.id);
-  assert.ok(targetEntry && targetEntry.points > 0);
-  assert.equal(targetEntry.stamps_count, 2); // check-in + booth
+  assert.equal(targetEntry?.total_spend_idr, loadLocalDataset().transactions
+    .filter((tx) => tx.participant_id === passOf(user.id)!.id && tx.status === 'completed')
+    .reduce((sum, tx) => sum + tx.actual_amount_idr, 0));
+  assert.equal(targetEntry?.stamps_count, 2); // check-in + booth
 }
 
 test('open event: a User QR sale joins a visitor who has no ticket and no pass', async () => {

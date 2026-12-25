@@ -170,7 +170,7 @@ export const EventCheckInModal: React.FC<EventCheckInModalProps> = ({
 
   return (
     <div
-      className="motion-fade fixed inset-0 z-50 flex items-end justify-center bg-scrim/70 p-0 backdrop-blur-sm sm:items-center sm:p-4"
+      className="motion-fade fixed inset-0 z-50 flex items-end justify-center bg-scrim/75 p-0 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="unified-checkin-title"

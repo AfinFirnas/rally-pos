@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
-import { useApp } from '../../context/AppContext';
+import { useApp, useSession } from '../../context/AppContext';
 import { isOrganizer } from '../../features/identity/roles';
 import { LANDING_PATH } from '../../features/landing/landingRoutes';
 import { authPathFor } from '../../features/sales/walkUp';
@@ -20,7 +20,7 @@ export const RequireAuth: React.FC<{
   children: React.ReactElement;
   requireAdmin?: boolean;
 }> = ({ children, requireAdmin = false }) => {
-  const { currentUser, isLoading } = useApp();
+  const { currentUser, isLoading } = useSession();
   const location = useLocation();
 
   if (isLoading) {
@@ -53,7 +53,7 @@ export const ScrollToTop: React.FC = () => {
 };
 
 export const RootRedirect: React.FC = () => {
-  const { currentUser, isLoading } = useApp();
+  const { currentUser, isLoading } = useSession();
   if (isLoading) {
     return (
       <div className="flex min-h-[60vh] items-center justify-center text-sm text-ink-muted">

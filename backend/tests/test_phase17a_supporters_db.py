@@ -1,4 +1,4 @@
-"""Phase 17a balanced leaderboard and booth supporter boards (real PostgreSQL).
+"""Phase 17a booth supporter boards, and the event leaderboard next to them (real PostgreSQL).
 
 Skipped unless RALLYPOS_TEST_DATABASE_URL points at a DISPOSABLE database whose
 name contains "test". Every run drops and recreates its `public` schema, then
@@ -216,121 +216,78 @@ class Phase17aDbTests(unittest.TestCase):
             yield ctx
         self.assertEqual(ctx.exception.status_code, status_code)
 
-    # ------------------------------------------------------------------ balanced leaderboard
-    def test_streak_explorer_beats_a_15_million_single_booth_purchase(self) -> None:
+    # ------------------------------------------------------------------ event leaderboard
+    def test_the_event_leaderboard_ranks_by_exact_rupiah(self) -> None:
         whale = self.new_visitor("Whale")
         explorer = self.new_visitor("Explorer")
 
         big = self.buy(whale, 15_000_000)
-        self.assertEqual(big.points_awarded, 150)
-        self.assertEqual(big.participant.leaderboard_points, 150)
-
+        self.assertEqual(big.participant.total_spend_idr, 15_000_000)
         visits = [self.buy(explorer, 40_000, booth) for booth in (KITSUNE_BOOTH, PIXEL_BOOTH, STARLIGHT_BOOTH)]
-        self.assertEqual([v.points_awarded for v in visits], [120, 120, 150])
-        self.assertEqual(visits[-1].transaction.multiplier_applied, 1.25)
-        self.assertEqual(visits[-1].participant.leaderboard_points, 390)
+        # Three booths within an hour: no streak, the sale counts as it is.
+        self.assertEqual((visits[-1].transaction.multiplier_applied, visits[-1].participant.total_spend_idr), (1.0, 120_000))
 
         whale_entry, explorer_entry = self.entry(whale), self.entry(explorer)
-        self.assertEqual((whale_entry.points, explorer_entry.points), (150, 390))
-        self.assertLess(explorer_entry.rank_position, whale_entry.rank_position)
-        # The old order would have put the big spender first by a factor of 100.
-        self.assertGreater(big.participant.leaderboard_idr, visits[-1].participant.leaderboard_idr)
-        # Nobody's Rupiah totals are on the public board.
-        self.assertEqual((whale_entry.leaderboard_idr, explorer_entry.leaderboard_idr), (0, 0))
+        self.assertEqual((whale_entry.total_spend_idr, whale_entry.rank_position), (15_000_000, 1))
+        self.assertIsNone(whale_entry.gap_to_next_rank_idr)
+        self.assertEqual((explorer_entry.total_spend_idr, explorer_entry.stamps_count), (120_000, 3))
         board = self.leaderboard()
         self.assertEqual([e.rank_position for e in board], list(range(1, len(board) + 1)))
-        self.assertEqual([e.points for e in board], sorted((e.points for e in board), reverse=True))
+        totals = [e.total_spend_idr for e in board]
+        self.assertEqual(totals, sorted(totals, reverse=True))
         self.assertNotIn("actual_spent_idr", board[0].model_dump())
 
     def test_void_recalculates_the_leaderboard_and_the_supporter_board(self) -> None:
         fan = self.new_visitor("Fan")
         first = self.buy(fan, 60_000)
-        second = self.buy(fan, 60_000)
-        # 100 + 30, then the 40,000 left of the cap: +20.
-        self.assertEqual((first.points_awarded, second.points_awarded), (130, 20))
+        second = self.buy(fan, 70_000)
+        self.assertEqual(self.entry(fan).total_spend_idr, 130_000)
         row = next(s for s in self.supporters().supporters if s.user_id == fan["user_id"])
-        self.assertEqual((row.total_spend_idr, row.transaction_count, row.items_count), (120_000, 2, 2))
+        self.assertEqual((row.total_spend_idr, row.transaction_count, row.items_count), (130_000, 2, 2))
 
         voided = self.void(first.transaction.id)
-        # The second sale now carries the stamp and its full spend points.
-        self.assertEqual(voided.participant.leaderboard_points, 130)
-        self.assertEqual(self.entry(fan).points, 130)
+        self.assertEqual(voided.participant.total_spend_idr, 70_000)
+        self.assertEqual(self.entry(fan).total_spend_idr, 70_000)
         row = next(s for s in self.supporters().supporters if s.user_id == fan["user_id"])
-        self.assertEqual((row.total_spend_idr, row.transaction_count), (60_000, 1))
+        self.assertEqual((row.total_spend_idr, row.transaction_count), (70_000, 1))
 
         self.void(second.transaction.id)
-        self.assertEqual(self.entry(fan).points, 0)
+        self.assertEqual((self.entry(fan).total_spend_idr, self.entry(fan).stamps_count), (0, 0))
         self.assertNotIn(fan["user_id"], [s.user_id for s in self.supporters().supporters])
 
-    def test_claimed_walk_up_scores_and_joins_the_board_only_once_claimed(self) -> None:
+    def test_claimed_walk_up_joins_the_boards_only_once_claimed(self) -> None:
         from app.sales.routes.orders import claim_order
         from app.schemas import ClaimOrderRequest
 
         fan = self.new_visitor("LateClaimer")
         before = len(self.supporters().supporters)
         sale = self.buy(None, 50_000)
-        self.assertEqual(sale.points_awarded, 0)
         self.assertEqual(len(self.supporters().supporters), before)
+        self.assertEqual(self.entry(fan).total_spend_idr, 0)
 
         with self.request_conn() as conn:
             claimed = claim_order(
                 ClaimOrderRequest(claim_token=sale.claim_token), self.load_user(fan["user_id"]), conn
             )
-        self.assertEqual((claimed.points_awarded, claimed.participant.leaderboard_points), (125, 125))
-        self.assertEqual(self.entry(fan).points, 125)
+        self.assertEqual(claimed.participant.total_spend_idr, 50_000)
+        self.assertEqual(self.entry(fan).total_spend_idr, 50_000)
         self.assertIn(fan["user_id"], [s.user_id for s in self.supporters().supporters])
 
-    def test_organizer_rule_changes_apply_to_existing_sales(self) -> None:
-        whale = self.new_visitor("Whale")
-        self.buy(whale, 1_000_000)
-        self.assertEqual(self.entry(whale).points, 150)
-
-        event = self.update_event({"max_pointable_spend_per_booth": None})
-        self.assertIsNone(event.max_pointable_spend_per_booth)
-        self.assertEqual(self.entry(whale).points, 600)
-
-        event = self.update_event({"max_pointable_spend_per_booth": 200_000, "stamp_bonus_points": 50})
-        self.assertEqual((event.max_pointable_spend_per_booth, event.stamp_bonus_points), (200_000, 50))
-        self.assertEqual(self.entry(whale).points, 150)
-        # Other edits leave the scoring rules alone.
-        event = self.update_event({"meetup_locations": ["Main Stage"]})
-        self.assertEqual((event.max_pointable_spend_per_booth, event.stamp_bonus_points), (200_000, 50))
-        for bad in ({"spend_point_step": 0}, {"stamp_bonus_points": -1}, {"max_pointable_spend_per_booth": -1}):
-            with self.assertRaises(ValidationError):
-                self.update_event(bad)
-
-    def test_create_event_stores_custom_scoring_and_defaults(self) -> None:
+    def test_old_clients_may_still_send_the_retired_scoring_settings(self) -> None:
+        """They are ignored, and the columns keep the values they had."""
         from app.events.routes.organizer import create_event
         from app.schemas import CreateEventRequest
 
-        def create(**extra: Any):
-            payload = CreateEventRequest.model_validate(
-                {"name": "Scoring Fest", "min_stamp_spend_idr": 20_000, "admin_void_pin": "4321", **extra}
-            )
-            with self.request_conn() as conn:
-                return create_event(payload, self.load_user(ORGANIZER_ID), conn).event
-
-        def rules(event: Any) -> tuple[Any, ...]:
-            return event.stamp_bonus_points, event.spend_point_step, event.max_pointable_spend_per_booth
-
-        self.assertEqual(rules(create()), (100, 2_000, 100_000))
-        self.assertEqual(rules(create(max_pointable_spend_per_booth=None)), (100, 2_000, None))
-        self.assertEqual(
-            rules(create(stamp_bonus_points=250, spend_point_step=5_000, max_pointable_spend_per_booth=50_000)),
-            (250, 5_000, 50_000),
+        retired = {"stamp_bonus_points": 5, "spend_point_step": 7, "max_pointable_spend_per_booth": None}
+        payload = CreateEventRequest.model_validate(
+            {"name": "Old App Fest", "min_stamp_spend_idr": 20_000, "admin_void_pin": "4321", **retired}
         )
-
-    def test_bootstrap_points_match_the_leaderboard_for_every_viewer(self) -> None:
-        from app.events.routes.directory import get_event_detail, list_events_bootstrap
-
-        board = {e.participant_id: (e.points, e.stamps_count) for e in self.leaderboard()}
-        for user_id in (RIZKY, KITSUNE_ID, ORGANIZER_ID):
-            with self.request_conn() as conn:
-                boot = list_events_bootstrap(self.load_user(user_id), conn, ACTIVE_EVENT)
-            self.assertEqual({p.id: (p.leaderboard_points, p.stamps_count) for p in boot.participants}, board)
         with self.request_conn() as conn:
-            detail = get_event_detail(ACTIVE_EVENT, self.load_user(RIZKY), conn)
-        self.assertEqual(detail.my_participant.leaderboard_points, board[detail.my_participant.id][0])
+            event = create_event(payload, self.load_user(ORGANIZER_ID), conn).event
+        self.update_event({**retired, "meetup_locations": ["Main Stage"]})
+        for event_id in (event.id, ACTIVE_EVENT):
+            row = self.query_one(f"SELECT {', '.join(retired)} FROM public.events WHERE id = %s", (event_id,))
+            self.assertEqual(tuple(row.values()), (100, 2_000, 100_000))
 
     # ------------------------------------------------------------------ supporter boards
     def test_event_and_all_time_scopes(self) -> None:
@@ -499,21 +456,19 @@ class Phase17aDbTests(unittest.TestCase):
     def test_api_keeps_serving_before_the_migration(self) -> None:
         from app.events.routes.directory import list_events_bootstrap
 
-        expected = [(e.user_id, e.points) for e in self.leaderboard()]
+        expected = [(e.user_id, e.total_spend_idr) for e in self.leaderboard()]
         self._undo_migration()
-        self.assertEqual([(e.user_id, e.points) for e in self.leaderboard()], expected)
+        self.assertEqual([(e.user_id, e.total_spend_idr) for e in self.leaderboard()], expected)
         with self.request_conn() as conn:
             boot = list_events_bootstrap(self.load_user(RIZKY), conn, ACTIVE_EVENT)
-        self.assertEqual(boot.events[0].max_pointable_spend_per_booth, 100_000)
         self.assertEqual({t.supporter_board_visibility for t in boot.tenants}, {"private"})
         self.assertEqual(self.public_board(RIZKY).supporters, [])
-        self.assertEqual(self.buy(self.new_visitor("Early"), 40_000).points_awarded, 120)
+        self.assertEqual(self.buy(self.new_visitor("Early"), 40_000).participant.total_spend_idr, 40_000)
 
         for call in (
             self.supporters,
             lambda: self.set_visibility("top3"),
             lambda: self.set_perk(SORA, {"perk_claimed": True}),
-            lambda: self.update_event({"stamp_bonus_points": 50}),
         ):
             with self.assert_http(503) as ctx:
                 call()

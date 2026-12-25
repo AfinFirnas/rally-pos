@@ -17,7 +17,6 @@ export function useBounties({ selectedEvent, feedback }: { selectedEvent: Event 
 
   // Cold-Booth Bounty Selection (max 3 booths)
   const [selectedColdBoothIds, setSelectedColdBoothIds] = useState<string[]>([]);
-  const [coldMultiplierInput, setColdMultiplierInput] = useState('1.25');
 
   const userMap = useMemo(
     () => new Map(liveDataset.users.map((u) => [u.id, u])),
@@ -61,19 +60,14 @@ export function useBounties({ selectedEvent, feedback }: { selectedEvent: Event 
 
   const handleActivateColdBounty = async () => {
     if (!selectedEvent || selectedColdBoothIds.length === 0) return;
-    const parsedMult = Number.parseFloat(coldMultiplierInput);
-    const multiplier =
-      Number.isFinite(parsedMult) && parsedMult >= 1.05 && parsedMult <= 3.0
-        ? Math.round(parsedMult * 100) / 100
-        : 1.25;
-
     try {
       const { tenant_events: updatedBooths, announcement } =
         await organizerApi.activateColdBounty(
           selectedEvent.id,
           {
             tenant_event_ids: selectedColdBoothIds,
-            multiplier,
+            // Ledger credit only: no leaderboard counts it (exact Rupiah).
+            multiplier: selectedEvent.cold_bounty_multiplier,
             duration_minutes: 30,
           },
           currentUser ?? undefined
@@ -91,7 +85,7 @@ export function useBounties({ selectedEvent, feedback }: { selectedEvent: Event 
       setSelectedColdBoothIds([]);
       await soundFeedback.playBountyFanfare(false);
       showToast(
-        `Activated 30-min ${multiplier}x Gold Cold-Booth Bounty on ${updatedBooths.length} booth(s)!`
+        `Activated the 30-min Gold Cold-Booth Bounty on ${updatedBooths.length} booth(s)!`
       );
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to activate Cold-Booth Bounty.');
@@ -110,7 +104,7 @@ export function useBounties({ selectedEvent, feedback }: { selectedEvent: Event 
         tenant_events: upsertById(prev.tenant_events, updatedBooth),
       }));
     } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : 'Unable to stop boost.');
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to stop the spotlight.');
     }
   };
 
@@ -163,7 +157,7 @@ export function useBounties({ selectedEvent, feedback }: { selectedEvent: Event 
   };
 
   return {
-    radarBooths, organizerBooths, selectedColdBoothIds, coldMultiplierInput, setColdMultiplierInput,
+    radarBooths, organizerBooths, selectedColdBoothIds,
     toggleColdBoothSelection, handleActivateColdBounty, handleClearColdBounty,
     handleToggleHiddenBounty, handleRotateHourlyHiddenBounties,
   };

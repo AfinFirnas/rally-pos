@@ -1,13 +1,9 @@
-﻿import type {
+import type {
   AntiFraudValidationInput,
   AntiFraudValidationResult,
   DualIdrCheckoutInput,
   DualIdrCheckoutResult,
   FraudFlagCode,
-  LeaderboardEntry,
-  MultiplierStackMode,
-  StreakEvaluationInput,
-  StreakEvaluationResult,
   CheckoutItemInput,
   TenantEvent,
   Transaction,
@@ -20,10 +16,6 @@
 // ============================================================================
 
 export const DEFAULT_COOLDOWN_SECONDS = 180; // 3-minute same-booth cooldown
-export const DEFAULT_STREAK_WINDOW_MINUTES = 60;
-export const DEFAULT_STREAK_DURATION_MINUTES = 60;
-export const DEFAULT_STREAK_MULTIPLIER = 1.25;
-export const DEFAULT_STREAK_DISTINCT_BOOTHS = 3;
 export const DEFAULT_COLD_BOOTH_MULTIPLIER = 1.25;
 export const DEFAULT_HIDDEN_BOUNTY_BONUS_IDR = 25_000;
 export const DEFAULT_CROSS_BOOTH_TELEPORT_SECONDS = 20;
@@ -289,122 +281,15 @@ export function validateAntiFraudAndCooldown(
 }
 
 // ============================================================================
-// 60-MINUTE STREAK ENGINE (3 DISTINCT BOOTHS -> 1.25x MULTIPLIER)
-// ============================================================================
-
-/**
- * Evaluates whether a buyer has purchased from 3 distinct booths within the past 60 minutes
- * to activate or extend their 1.25x Leaderboard Spend Multiplier for the next 60 minutes.
- */
-export function evaluateSixtyMinuteStreak(
-  input: StreakEvaluationInput
-): StreakEvaluationResult {
-  const nowMs = toTimestampMs(input.now);
-  const streakMultiplier =
-    input.options?.streakMultiplier ?? DEFAULT_STREAK_MULTIPLIER;
-  const windowMinutes =
-    input.options?.streakWindowMinutes ?? DEFAULT_STREAK_WINDOW_MINUTES;
-  const durationMinutes =
-    input.options?.streakDurationMinutes ?? DEFAULT_STREAK_DURATION_MINUTES;
-  const distinctRequired =
-    input.options?.streakDistinctBoothsRequired ??
-    DEFAULT_STREAK_DISTINCT_BOOTHS;
-  const applyOnActivatingPurchase =
-    input.options?.applyStreakOnActivatingPurchase ?? true;
-
-  const windowStartMs = nowMs - windowMinutes * 60_000;
-  const distinctBoothSet = new Set([input.currentTenantEventId]);
-
-  for (const tx of input.recentParticipantTransactions) {
-    if (tx.status !== 'completed') continue;
-    const txMs = toTimestampMs(tx.created_at);
-    if (txMs >= windowStartMs && txMs <= nowMs) {
-      distinctBoothSet.add(tx.tenant_event_id);
-    }
-  }
-
-  const distinctBoothIds = Array.from(distinctBoothSet);
-  const distinctBoothsCount = distinctBoothIds.length;
-  const currentExpiresMs = input.currentStreakExpiresAt
-    ? toTimestampMs(input.currentStreakExpiresAt)
-    : null;
-  const wasAlreadyActive =
-    currentExpiresMs !== null && currentExpiresMs > nowMs;
-
-  if (distinctBoothsCount >= distinctRequired) {
-    const newExpiresMs = Math.max(
-      nowMs + durationMinutes * 60_000,
-      currentExpiresMs ?? 0
-    );
-    const status = wasAlreadyActive ? 'extended' : 'activated';
-    const multiplierFromStreak =
-      status === 'activated' && !applyOnActivatingPurchase
-        ? 1.0
-        : streakMultiplier;
-
-    return {
-      isStreakActive: true,
-      status,
-      distinctBoothsCount,
-      distinctBoothIds,
-      multiplierFromStreak: roundMultiplier(multiplierFromStreak),
-      streakExpiresAt: new Date(newExpiresMs).toISOString(),
-      windowStartIso: new Date(windowStartMs).toISOString(),
-    };
-  }
-
-  if (wasAlreadyActive && currentExpiresMs !== null) {
-    return {
-      isStreakActive: true,
-      status: 'already_active',
-      distinctBoothsCount,
-      distinctBoothIds,
-      multiplierFromStreak: roundMultiplier(streakMultiplier),
-      streakExpiresAt: new Date(currentExpiresMs).toISOString(),
-      windowStartIso: new Date(windowStartMs).toISOString(),
-    };
-  }
-
-  return {
-    isStreakActive: false,
-    status: 'inactive',
-    distinctBoothsCount,
-    distinctBoothIds,
-    multiplierFromStreak: 1.0,
-    streakExpiresAt: null,
-    windowStartIso: new Date(windowStartMs).toISOString(),
-  };
-}
-
-// ============================================================================
 // DUAL-IDR CHECKOUT CALCULATOR
 // ============================================================================
-
-function combineMultipliers(
-  streakMult: number,
-  coldBoothMult: number,
-  mode: MultiplierStackMode
-): number {
-  const safeStreak = Math.max(1.0, streakMult);
-  const safeCold = Math.max(1.0, coldBoothMult);
-
-  switch (mode) {
-    case 'multiplicative':
-      return roundMultiplier(safeStreak * safeCold);
-    case 'max':
-      return roundMultiplier(Math.max(safeStreak, safeCold));
-    case 'additive':
-    default:
-      // Additive bonus stacking: 1.25x streak (+0.25) + 1.25x cold booth (+0.25) = 1.50x
-      return roundMultiplier(1.0 + (safeStreak - 1.0) + (safeCold - 1.0));
-  }
-}
 
 /**
  * Pure Dual-IDR Checkout Engine:
  * - Preserves exact actual_spent_idr (never multiplied)
  * - Computes leaderboard_idr = Math.round(actual_amount_idr * active_multiplier) + hiddenBountyBonusIdr
- * - Enforces 180s cooldown, rapid-fire anomaly flags, 60m streak, Cold-Booth Bounty, Hidden Bounty & Stamp unlock
+ *   (ledger credit only: leaderboards rank by the exact amount, see eventStandings.ts)
+ * - Enforces 180s cooldown, rapid-fire anomaly flags, Cold-Booth Bounty, Hidden Bounty & Stamp unlock
  */
 export function calculateDualIdrCheckout(
   input: DualIdrCheckoutInput
@@ -422,8 +307,6 @@ export function calculateDualIdrCheckout(
   }
 
   const nowMs = toTimestampMs(input.now);
-  const stackMode: MultiplierStackMode =
-    input.options?.multiplierStackMode ?? 'additive';
 
   // 1. Validate 180s same-booth cooldown and anti-fraud rules
   const cooldown = validateAntiFraudAndCooldown({
@@ -436,16 +319,7 @@ export function calculateDualIdrCheckout(
     options: input.options,
   });
 
-  // 2. Evaluate 60-minute distinct-booth streak multiplier
-  const streak = evaluateSixtyMinuteStreak({
-    currentTenantEventId: input.booth.id,
-    currentStreakExpiresAt: input.participant.streak_expires_at,
-    recentParticipantTransactions: input.recentParticipantTransactions,
-    now: nowMs,
-    options: input.options,
-  });
-
-  // 3. Evaluate Cold-Booth Bounty multiplier
+  // 2. Evaluate Cold-Booth Bounty multiplier
   const coldExpiresMs = input.booth.cold_bounty_expires_at
     ? toTimestampMs(input.booth.cold_bounty_expires_at)
     : null;
@@ -463,13 +337,7 @@ export function calculateDualIdrCheckout(
     ? roundMultiplier(Math.max(1.0, configuredColdMultiplier))
     : 1.0;
 
-  // 4. Combine active multipliers & apply Hourly Hidden Bounty bonus
-  const multiplierApplied = combineMultipliers(
-    streak.multiplierFromStreak,
-    multiplierFromColdBooth,
-    stackMode
-  );
-
+  // 3. Apply the Hourly Hidden Bounty bonus
   const hiddenBountyTriggered = Boolean(input.booth.is_hidden_bounty);
   const hiddenBonusIdr = hiddenBountyTriggered
     ? Math.max(
@@ -484,7 +352,7 @@ export function calculateDualIdrCheckout(
     : 0;
 
   const leaderboardAmountIdr =
-    Math.round(input.actualAmountIdr * multiplierApplied) + hiddenBonusIdr;
+    Math.round(input.actualAmountIdr * multiplierFromColdBooth) + hiddenBonusIdr;
 
   // If blocked by cooldown, return exact diagnostics without advancing totals/stamps
   if (!cooldown.allowed) {
@@ -492,7 +360,6 @@ export function calculateDualIdrCheckout(
       allowed: false,
       blockReason: `Same-booth cooldown active. Retry in ${cooldown.remainingCooldownSeconds}s.`,
       cooldown,
-      streak,
       coldBooth: {
         isActive: isColdActive,
         multiplierFromColdBooth,
@@ -508,7 +375,6 @@ export function calculateDualIdrCheckout(
       shouldUnlockBoothStamp: false,
       newParticipantActualSpentIdr: input.participant.actual_spent_idr,
       newParticipantLeaderboardIdr: input.participant.leaderboard_idr,
-      newStreakExpiresAt: input.participant.streak_expires_at,
     };
   }
 
@@ -521,7 +387,6 @@ export function calculateDualIdrCheckout(
     allowed: true,
     blockReason: null,
     cooldown,
-    streak,
     coldBooth: {
       isActive: isColdActive,
       multiplierFromColdBooth,
@@ -532,19 +397,18 @@ export function calculateDualIdrCheckout(
       bonusIdr: hiddenBonusIdr,
     },
     actualAmountIdr: input.actualAmountIdr,
-    multiplierApplied,
+    multiplierApplied: multiplierFromColdBooth,
     leaderboardAmountIdr,
     shouldUnlockBoothStamp,
     newParticipantActualSpentIdr:
       input.participant.actual_spent_idr + input.actualAmountIdr,
     newParticipantLeaderboardIdr:
       input.participant.leaderboard_idr + leaderboardAmountIdr,
-    newStreakExpiresAt: streak.streakExpiresAt,
   };
 }
 
 // ============================================================================
-// VOID REVERSAL & LEADERBOARD RANKING HELPERS
+// VOID REVERSAL
 // ============================================================================
 
 /**
@@ -578,83 +442,6 @@ export function evaluateVoidReversal(input: VoidReversalInput): VoidReversalResu
     deductLeaderboardIdr: transactionToVoid.leaderboard_amount_idr,
     shouldReverseBoothStamp:
       input.participantHasBoothStamp && !stillQualifiesForBoothStamp,
-  };
-}
-
-/**
- * Points, then stamps, then whoever bought first, then user id: the order of
- * event_user_standings on the server. Rows it already ranked keep its order.
- * A first purchase this device cannot see never decides a tie.
- */
-function compareLeaderboardEntries(a: LeaderboardEntry, b: LeaderboardEntry): number {
-  if (a.rank_position > 0 && b.rank_position > 0) return a.rank_position - b.rank_position;
-  const [firstA, firstB] = [a.first_purchase_ms ?? null, b.first_purchase_ms ?? null];
-  return (
-    b.points - a.points ||
-    b.stamps_count - a.stamps_count ||
-    (firstA !== null && firstB !== null ? firstA - firstB : 0) ||
-    (a.user_id < b.user_id ? -1 : a.user_id > b.user_id ? 1 : 0)
-  );
-}
-
-/**
- * Ranks leaderboard entries and tells how many points a specific visitor needs
- * to pass the one directly ahead.
- */
-export function computeLeaderboardStanding(
-  entries: ReadonlyArray<LeaderboardEntry>,
-  targetParticipantId?: string
-): {
-  ranked: LeaderboardEntry[];
-  top10: LeaderboardEntry[];
-  targetEntry: LeaderboardEntry | null;
-  leaderAhead: LeaderboardEntry | null;
-  gapToOvertakePoints: number;
-} {
-  const sorted = [...entries].sort(compareLeaderboardEntries);
-
-  const ranked = sorted.map((entry, idx) => ({
-    ...entry,
-    rank_position: idx + 1,
-  }));
-
-  const top10 = ranked.slice(0, 10);
-
-  if (!targetParticipantId) {
-    return {
-      ranked,
-      top10,
-      targetEntry: null,
-      leaderAhead: null,
-      gapToOvertakePoints: 0,
-    };
-  }
-
-  const targetIndex = ranked.findIndex(
-    (e) => e.participant_id === targetParticipantId
-  );
-  if (targetIndex === -1) {
-    return {
-      ranked,
-      top10,
-      targetEntry: null,
-      leaderAhead: null,
-      gapToOvertakePoints: 0,
-    };
-  }
-
-  const targetEntry = ranked[targetIndex];
-  const leaderAhead = targetIndex > 0 ? ranked[targetIndex - 1] : null;
-  const gapToOvertakePoints = leaderAhead
-    ? leaderAhead.points - targetEntry.points + 1
-    : 0;
-
-  return {
-    ranked,
-    top10,
-    targetEntry,
-    leaderAhead,
-    gapToOvertakePoints,
   };
 }
 
