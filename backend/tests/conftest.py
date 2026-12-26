@@ -21,6 +21,10 @@ os.environ.pop("ALLOW_DEMO_LOGIN", None)
 os.environ["EMAIL_DELIVERY_MODE"] = "console"
 for _name in ("SMTP_HOST", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USERNAME", "SMTP_APP_PASSWORD", "SMTP_FROM_EMAIL"):
     os.environ[_name] = "465" if _name == "SMTP_PORT" else ""
+# Any host: the test client calls itself "testserver", which no real list names.
+os.environ["ALLOWED_HOSTS"] = ""
+# The development app, not the real site a .env may list.
+os.environ["CORS_ORIGINS"] = "http://localhost:5173"
 os.environ["ENABLE_GOOGLE_SSO"] = "false"
 # Off as in production; a bounty test switches them on (live_db.bounties_on).
 os.environ["ENABLE_BOUNTIES"] = "false"
