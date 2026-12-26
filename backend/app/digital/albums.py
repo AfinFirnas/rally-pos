@@ -56,7 +56,7 @@ def require_digital_tables(cur: Cursor[Row]) -> None:
         raise migration_015_missing()
 
 
-def require_own_brand(conn: Connection[Row], booth_id: str, current_user: Row) -> tuple[Row, Row]:
+def require_own_booth(conn: Connection[Row], booth_id: str, current_user: Row) -> tuple[Row, Row]:
     """(booth, brand) of the caller's own booth, or 404 / 403.
 
     Stricter than require_booth_access: organizers cannot open a cosplayer's

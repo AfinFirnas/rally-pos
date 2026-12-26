@@ -13,21 +13,21 @@ export interface BoothAlbums {
 }
 
 /** The seller's photo packs, shared by the menu editor and the pack manager. */
-export function useBoothAlbums(boothId: string): BoothAlbums {
+export function useBoothAlbums(tenantId: string): BoothAlbums {
   const [albums, setAlbums] = useState<readonly Album[] | null>(null);
   const [usage, setUsage] = useState<StorageUsage | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const reload = useCallback(async () => {
     try {
-      const res = await digitalApi.getBoothAlbums(boothId);
+      const res = await digitalApi.getBoothAlbums(tenantId);
       setAlbums(res.albums);
       setUsage(res.usage);
       setError(null);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load your photo packs.');
     }
-  }, [boothId]);
+  }, [tenantId]);
 
   useEffect(() => {
     void reload();

@@ -9,7 +9,7 @@ import { PreviewImage } from './PreviewImage';
 import { StorageMeter } from './StorageMeter';
 
 interface DigitalPackManagerProps {
-  boothId: string;
+  tenantId: string;
   packs: BoothAlbums;
   /** The "new pack" form, also opened from the menu item editor. */
   creating: boolean;
@@ -18,7 +18,7 @@ interface DigitalPackManagerProps {
 
 /** Seller Console: the brand's digital photo packs and how much storage they use. */
 export const DigitalPackManager: React.FC<DigitalPackManagerProps> = ({
-  boothId,
+  tenantId,
   packs,
   creating,
   onCreatingChange,
@@ -34,7 +34,7 @@ export const DigitalPackManager: React.FC<DigitalPackManagerProps> = ({
     setSaving(true);
     setCreateError(null);
     try {
-      const detail = await digitalApi.createAlbum(boothId, { title: title.trim(), description: '' });
+      const detail = await digitalApi.createAlbum(tenantId, { title: title.trim(), description: '' });
       applyDetail(detail);
       setTitle('');
       onCreatingChange(false);
@@ -125,7 +125,7 @@ export const DigitalPackManager: React.FC<DigitalPackManagerProps> = ({
         {isEditing ? (
           <AlbumEditor
             key={openAlbumId}
-            boothId={boothId}
+            tenantId={tenantId}
             albumId={openAlbumId}
             onBack={() => {
               setOpenAlbumId(null);

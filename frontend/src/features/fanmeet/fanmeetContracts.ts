@@ -1,5 +1,5 @@
 /** Contracts of the fanmeet page (backend/app/schema_modules/fanmeet.py). */
-import type { EventStatus, SupporterBoardVisibility, SupporterTier } from '../../types/types';
+import type { EventStatus, SupporterBoardVisibility, SupporterTier, Tenant } from '../../types/types';
 import type { SupporterScope } from '../sales/supporterContracts';
 
 export const FANMEET_BOOTH_NOT_FOUND_MESSAGE = 'This booth was not found at this event.';
@@ -70,6 +70,15 @@ export interface FanmeetSettingsChange {
   fanmeet_goal?: FanmeetGoal | null;
   supporter_tiers?: SupporterTier[] | null;
 }
+
+/** The brand as the rest of the app reads it, after its settings were saved. */
+export const withFanmeetSettings = (brand: Tenant, saved: FanmeetSettings): Tenant => ({
+  ...brand,
+  supporter_board_visibility: saved.supporter_board_visibility,
+  fanmeet_goal_target_idr: saved.fanmeet_goal?.target_idr ?? null,
+  fanmeet_goal_label: saved.fanmeet_goal?.label ?? null,
+  supporter_tiers: saved.uses_default_tiers ? null : saved.supporter_tiers,
+});
 
 export function fanmeetPath(eventId: string, boothId: string): string {
   return `/events/${encodeURIComponent(eventId)}/booths/${encodeURIComponent(boothId)}/fanmeet`;

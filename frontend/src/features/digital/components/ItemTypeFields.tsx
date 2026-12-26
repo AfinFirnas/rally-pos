@@ -19,9 +19,14 @@ interface ItemTypeFieldsProps {
   /** Prefix for the accessible names: "New item" / "Edit item". */
   label: string;
   onCreateAlbum: () => void;
+  /** Phones: how many columns of the item form the type takes. */
+  typeClassName?: string;
 }
 
-/** Menu item editor: what the buyer gets, and which photo pack it unlocks. */
+/**
+ * Menu item editor: what the buyer gets, and which photo pack it unlocks.
+ * On phones the fields are cells of the item form's grid; from sm up a line of their own.
+ */
 export const ItemTypeFields: React.FC<ItemTypeFieldsProps> = ({
   value,
   onChange,
@@ -29,11 +34,13 @@ export const ItemTypeFields: React.FC<ItemTypeFieldsProps> = ({
   disabled,
   label,
   onCreateAlbum,
+  typeClassName = '',
 }) => {
-  const selectClass = 'tm-input min-h-[36px] w-full min-w-0 rounded-lg px-2.5 py-1.5 text-xs sm:w-auto sm:flex-1';
+  const selectClass =
+    'tm-input min-h-[44px] w-full min-w-0 rounded-lg px-2.5 py-1.5 text-xs sm:min-h-[36px] sm:w-auto sm:flex-1';
   const needsAlbum = value.item_type !== 'physical';
   return (
-    <div className="flex w-full flex-wrap items-center gap-2">
+    <div className="contents sm:flex sm:w-full sm:flex-wrap sm:items-center sm:gap-2">
       <select
         aria-label={`${label} type`}
         value={value.item_type}
@@ -46,7 +53,7 @@ export const ItemTypeFields: React.FC<ItemTypeFieldsProps> = ({
               item_type === 'physical' ? null : value.digital_album_id ?? (albums?.length === 1 ? albums[0].id : null),
           });
         }}
-        className={selectClass}
+        className={`${selectClass} ${typeClassName}`}
       >
         {ITEM_TYPES.map((type) => (
           <option key={type.value} value={type.value}>
@@ -56,7 +63,7 @@ export const ItemTypeFields: React.FC<ItemTypeFieldsProps> = ({
       </select>
       {needsAlbum &&
         (albums && albums.length === 0 ? (
-          <button type="button" onClick={onCreateAlbum} className="tm-btn-ghost min-h-[36px] w-full px-3 text-xs sm:w-auto sm:flex-1">
+          <button type="button" onClick={onCreateAlbum} className="tm-btn-ghost col-span-2 min-h-[44px] w-full px-3 text-xs sm:min-h-[36px] sm:w-auto sm:flex-1">
             Create a photo pack first
           </button>
         ) : (
@@ -65,7 +72,7 @@ export const ItemTypeFields: React.FC<ItemTypeFieldsProps> = ({
             value={value.digital_album_id ?? ''}
             disabled={disabled || !albums}
             onChange={(e) => onChange({ ...value, digital_album_id: e.target.value || null })}
-            className={selectClass}
+            className={`${selectClass} col-span-2`}
           >
             <option value="">{albums ? 'Unlocks which photo pack?' : 'Loading photo packs...'}</option>
             {albums?.map((album) => (

@@ -3,7 +3,14 @@ import { resolveCurrentLocalUserId } from '../../services/api/authStorage';
 import { requestWithFallback } from '../../services/api/http';
 import { loadLocalDataset, mutateLocalDataset } from '../../services/api/localStore';
 import type { SupporterScope } from '../sales/supporterContracts';
-import { demoFanmeetBoard, demoFanmeetStanding, demoSaveFanmeetSettings } from './demoFanmeet';
+import { requireOwnBrand } from '../sales/demoBrands';
+import { demoFanmeetSettings } from '../sales/demoSupporters';
+import {
+  demoFanmeetBoard,
+  demoFanmeetStanding,
+  demoSaveBrandFanmeetSettings,
+  demoSaveFanmeetSettings,
+} from './demoFanmeet';
 import {
   fanmeetPath,
   type FanmeetBoard,
@@ -11,6 +18,8 @@ import {
   type FanmeetSettingsChange,
   type FanmeetStanding,
 } from './fanmeetContracts';
+
+const brandSettingsPath = (tenantId: string) => `/api/tenants/${encodeURIComponent(tenantId)}/supporters/settings`;
 
 export const fanmeetApi = {
   /**
@@ -47,6 +56,28 @@ export const fanmeetApi = {
       () =>
         mutateLocalDataset((prev) =>
           demoSaveFanmeetSettings(prev, boothId, change, resolveCurrentLocalUserId(userId))
+        )
+    );
+  },
+
+  /** The same settings, straight from the seller's own brand: no booth or event needed. */
+  async getBrandFanmeetSettings(tenantId: string, userId?: string): Promise<FanmeetSettings> {
+    return requestWithFallback(brandSettingsPath(tenantId), { method: 'GET' }, () =>
+      demoFanmeetSettings(requireOwnBrand(loadLocalDataset(), tenantId, resolveCurrentLocalUserId(userId)))
+    );
+  },
+
+  async updateBrandFanmeetSettings(
+    tenantId: string,
+    change: FanmeetSettingsChange,
+    userId?: string
+  ): Promise<FanmeetSettings> {
+    return requestWithFallback(
+      brandSettingsPath(tenantId),
+      { method: 'PATCH', body: JSON.stringify(change) },
+      () =>
+        mutateLocalDataset((prev) =>
+          demoSaveBrandFanmeetSettings(prev, tenantId, change, resolveCurrentLocalUserId(userId))
         )
     );
   },

@@ -55,16 +55,21 @@ export function normalizeSocialHandle(raw: string | null | undefined): string | 
   return value;
 }
 
-export interface UpdateBoothProfileRequest {
+/** PATCH /api/tenants/:tenantId: what every booth of the brand shares. Needs no event. */
+export interface UpdateBrandProfileRequest {
   brand_name?: string;
   description?: string;
   default_stamp_image_url?: string | null;
-  booth_number?: string;
-  stamp_image_url?: string | null;
   /** Brand-level static EMVCo QRIS string; "" / null removes it. */
   qris_payload?: string | null;
   /** Brand-level social / portfolio handle; "" / null removes it. */
   social_handle?: string | null;
+}
+
+/** PATCH /api/booths/:tenantEventId: the same, plus what belongs to one event. */
+export interface UpdateBoothProfileRequest extends UpdateBrandProfileRequest {
+  booth_number?: string;
+  stamp_image_url?: string | null;
 }
 
 export interface BoothEnvelope {

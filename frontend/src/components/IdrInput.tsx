@@ -73,7 +73,7 @@ export const IdrInput: React.FC<IdrInputProps> = ({
           digitsAfterCaret.current = text.slice(caret).replace(/\D/g, '').length;
           onValueChange(parseGroupedIdr(text));
         }}
-        className={`min-w-0 flex-1 bg-transparent px-1.5 py-2 text-xs tabular-nums text-ink placeholder-ink-dim focus:outline-none ${inputClassName}`}
+        className={`min-w-0 flex-1 self-stretch bg-transparent px-1.5 py-2 text-xs tabular-nums text-ink placeholder-ink-dim focus:outline-none ${inputClassName}`}
       />
     </div>
   );

@@ -176,7 +176,6 @@ export interface StorageQuotaResponse {
 export const ITEM_NEEDS_ALBUM_MESSAGE = 'Choose the photo pack this item unlocks.';
 export const ALBUM_NOT_FOUND_MESSAGE = 'Photo pack not found.';
 export const PHOTO_NOT_FOUND_MESSAGE = 'Photo not found.';
-export const NOT_OWN_BOOTH_MESSAGE = "Only the booth's owner can manage its photo packs.";
 export const NOT_IN_COLLECTION_MESSAGE = 'This photo pack is not in your collection.';
 export const REORDER_MISMATCH_MESSAGE = 'This album changed in the meantime. Refresh and reorder again.';
 export const ALBUM_CLAIM_PENDING_MESSAGE =

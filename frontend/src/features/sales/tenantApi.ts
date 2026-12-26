@@ -11,6 +11,7 @@ import { createUuid, hydrateUser, mutateLocalDataset } from '../../services/api/
 import { boothNumberTakenMessage } from '../events/eventContracts';
 import { demoItemType } from '../digital/demoPacks';
 import { BUYER, grantRole, MERCHANT, toUserRecord } from '../identity/roles';
+import { demoEditedBrand, requireOwnBrand } from './demoBrands';
 import { assertValidStock } from './demoSales';
 import {
   normalizeSocialHandle,
@@ -18,6 +19,7 @@ import {
   type CreateTenantProfileRequest,
   type TenantProfileResponse,
   type UpdateBoothProfileRequest,
+  type UpdateBrandProfileRequest,
 } from './salesContracts';
 import type {
   DemoSeedDataset,
@@ -118,6 +120,27 @@ export const tenantApi = {
     );
   },
 
+  /** Booth Setup on the Profile page: the reusable brand itself, no event needed. */
+  async updateBrandProfile(
+    tenantId: string,
+    payload: UpdateBrandProfileRequest,
+    userId?: string
+  ): Promise<{ tenant: Tenant }> {
+    return requestWithFallback<{ tenant: Tenant }>(
+      `/api/tenants/${encodeURIComponent(tenantId)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      },
+      () =>
+        mutateLocalDataset((prev) => {
+          const brand = requireOwnBrand(prev, tenantId, resolveCurrentLocalUserId(userId));
+          const tenant = demoEditedBrand(prev, brand, payload, new Date().toISOString());
+          return { next: { ...prev, tenants: upsertById(prev.tenants, tenant) }, result: { tenant } };
+        })
+    );
+  },
+
   /**
    * Partial booth update. Brand-level fields (brand_name, description,
    * default_stamp_image_url) apply to every event; booth_number and
@@ -152,46 +175,7 @@ export const tenantApi = {
           ) {
             throw new ApiHttpError(boothNumberTakenMessage(boothNumber), 409);
           }
-          const brandName = payload.brand_name?.trim();
-          if (
-            brandName &&
-            prev.tenants.some(
-              (t) =>
-                t.owner_user_id === brand.owner_user_id &&
-                t.id !== brand.id &&
-                t.brand_name.trim().toLowerCase() === brandName.toLowerCase()
-            )
-          ) {
-            throw new ApiHttpError('You already have another brand with this name.', 409);
-          }
-
-          let qrisPayload = brand.qris_payload ?? null;
-          if (payload.qris_payload !== undefined) {
-            const raw = normalizeQrisInput(payload.qris_payload ?? '');
-            if (raw) {
-              const parsed = parseQris(raw);
-              if (!parsed.ok) throw new ApiHttpError(parsed.error, 422);
-            }
-            qrisPayload = raw || null;
-          }
-
-          const socialHandle =
-            payload.social_handle !== undefined
-              ? normalizeSocialHandle(payload.social_handle)
-              : brand.social_handle ?? null;
-
-          const updatedBrand: Tenant = {
-            ...brand,
-            qris_payload: qrisPayload,
-            social_handle: socialHandle,
-            brand_name: brandName ?? brand.brand_name,
-            description: payload.description?.trim() ?? brand.description,
-            default_stamp_image_url:
-              payload.default_stamp_image_url !== undefined
-                ? payload.default_stamp_image_url?.trim() || null
-                : brand.default_stamp_image_url,
-            updated_at: nowIso,
-          };
+          const updatedBrand = demoEditedBrand(prev, brand, payload, nowIso);
           const updatedBooth: TenantEvent = {
             ...booth,
             booth_number: boothNumber ?? booth.booth_number,

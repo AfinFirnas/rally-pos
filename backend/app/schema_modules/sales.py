@@ -26,8 +26,8 @@ from .domain import (
 from .ticketing import TicketVerificationOut
 
 
-class UpdateBoothProfileRequest(BaseModel):
-    """Partial update of a booth and its brand. Omitted fields stay unchanged."""
+class UpdateBrandProfileRequest(BaseModel):
+    """Partial update of a brand, at an event or not. Omitted fields stay unchanged."""
 
     brand_name: str | None = Field(
         default=None,
@@ -37,8 +37,6 @@ class UpdateBoothProfileRequest(BaseModel):
     )
     description: str | None = Field(default=None, max_length=BRAND_DESCRIPTION_MAX_LENGTH)
     default_stamp_image_url: str | None = None
-    booth_number: str | None = Field(default=None, min_length=1, max_length=20)
-    stamp_image_url: str | None = None
     qris_payload: str | None = Field(default=None, max_length=600)
     social_handle: str | None = Field(default=None, max_length=200)
 
@@ -47,10 +45,17 @@ class UpdateBoothProfileRequest(BaseModel):
     def _clean_social_handle(cls, v: str | None) -> str | None:
         return normalize_social_handle(v)
 
-    @field_validator("default_stamp_image_url", "stamp_image_url")
+    @field_validator("default_stamp_image_url", "stamp_image_url", check_fields=False)
     @classmethod
     def _clean_stamp(cls, v: str | None) -> str | None:
         return normalize_image_url(v, allow_svg=True)
+
+
+class UpdateBoothProfileRequest(UpdateBrandProfileRequest):
+    """The same, plus what belongs to the brand's booth at one event."""
+
+    booth_number: str | None = Field(default=None, min_length=1, max_length=20)
+    stamp_image_url: str | None = None
 
 
 class TenantEnvelope(BaseModel):

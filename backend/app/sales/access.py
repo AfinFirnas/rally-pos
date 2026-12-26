@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -24,6 +25,8 @@ MIGRATION_014_MISSING = (
     "Supporter boards are not available yet: "
     "apply sql/migrations/014_phase17a_scoring_and_supporters.sql."
 )
+BRAND_NOT_FOUND_MESSAGE = "Brand not found."
+NOT_BRAND_MANAGER_MESSAGE = "You do not have permission to manage this brand."
 BRAND_NAME_UNIQUE_INDEX = "uq_tenants_owner_brand_ci"
 
 
@@ -50,8 +53,24 @@ def require_brand_access(conn: Connection[Row], tenant_id: str, current_user: Ro
     with conn.cursor() as cur:
         brand = fetch_brand(cur, tenant_id)
     if not brand:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Brand not found.")
-    assert_owner(brand["owner_user_id"], current_user, "You do not have permission to manage this brand.")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BRAND_NOT_FOUND_MESSAGE)
+    assert_owner(brand["owner_user_id"], current_user, NOT_BRAND_MANAGER_MESSAGE)
+    return brand
+
+
+def require_own_brand(conn: Connection[Row], tenant_id: str, current_user: Row) -> Row:
+    """The caller's own brand, or 404 / 403. Stricter than require_brand_access:
+    organizers run booths at their events, not somebody's brand outside them."""
+    try:
+        brand_id = str(uuid.UUID(tenant_id))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BRAND_NOT_FOUND_MESSAGE) from exc
+    with conn.cursor() as cur:
+        brand = fetch_brand(cur, brand_id)
+    if not brand:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=BRAND_NOT_FOUND_MESSAGE)
+    if str(brand["owner_user_id"]) != str(current_user["id"]):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NOT_BRAND_MANAGER_MESSAGE)
     return brand
 
 

@@ -1523,9 +1523,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               <Keyboard className="h-3.5 w-3.5" />
               Keypad
               {keypadDraftIdr > 0 && (
-                <span className="rounded bg-recess px-1.5 font-mono text-[10px] tabular-nums text-ink-muted">
-                  {formatIdr(keypadDraftIdr)}
-                </span>
+                <>
+                  {/* No room for the amount on phones; the keypad shows it right below. */}
+                  <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-brand sm:hidden" />
+                  <span className="hidden whitespace-nowrap rounded bg-recess px-1.5 font-mono text-[10px] tabular-nums text-ink-muted sm:inline">
+                    {formatIdr(keypadDraftIdr)}
+                  </span>
+                </>
               )}
             </button>
           </div>
@@ -1702,7 +1706,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                 </p>
               </div>
 
-              <div className="grid shrink-0 grid-cols-4 gap-1.5">
+              <div className="grid shrink-0 grid-cols-2 gap-1.5 sm:grid-cols-4">
                 {KEYPAD_QUICK_ADDS.map((val) => (
                   <button
                     key={val}
@@ -2148,7 +2152,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   onValueChange={(v) =>
                     setCashSelection(v && v > 0 ? { kind: 'other', amountIdr: v } : { kind: 'exact' })
                   }
-                  className={`col-span-3 min-w-0 bg-recess lg:col-span-1 ${
+                  className={`col-span-3 min-h-[44px] min-w-0 bg-recess lg:col-span-1 lg:min-h-0 ${
                     cashSelection.kind === 'other' ? 'border-line-strong' : ''
                   }`}
                   inputClassName="py-2 text-xs lg:py-1.5 lg:text-[11px]"

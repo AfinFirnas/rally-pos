@@ -252,6 +252,8 @@ export const EventHubPage: React.FC = () => {
     [boothSource, currentUserId, activeId]
   );
 
+  const boothBrand = booth ? (tenants.find((t) => t.id === booth.tenant_id) ?? null) : null;
+
   // Brand reused when this user registers a booth for an event they haven't joined yet
   const reusableBrand = useMemo<Tenant | null>(
     () => (currentUserId ? (findUserBrands(boothSource, currentUserId)[0] ?? null) : null),
@@ -539,10 +541,10 @@ export const EventHubPage: React.FC = () => {
           )}
 
           {activeTab === 'merchant_setup' && activeViewMode === 'merchant' && (
-            booth ? (
+            booth && boothBrand ? (
               <BoothSetupPanel
-                event={event}
-                booth={booth}
+                brand={boothBrand}
+                atEvent={{ event, booth }}
                 dataset={liveDataset}
                 onDatasetChange={updateLiveDataset}
               />

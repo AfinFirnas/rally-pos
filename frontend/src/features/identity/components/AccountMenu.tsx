@@ -10,7 +10,7 @@ import {
   Settings,
   Shield,
   Store,
-  Trophy,
+  UserRound,
 } from 'lucide-react';
 import { useAppActions, useSession } from '../../../context/AppContext';
 import { isMerchant, isOrganizer } from '../roles';
@@ -28,6 +28,87 @@ const RallyGuideModal = lazyView(() =>
 const SettingsModal = lazyView(() => import('./SettingsModal').then((m) => m.SettingsModal));
 
 type DialogId = 'merchant' | 'settings' | 'guide' | null;
+
+const itemClass = (active = false) =>
+  `flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition focus:outline-none ${
+    active
+      ? 'bg-raised text-ink'
+      : 'text-ink-muted hover:bg-raised hover:text-ink focus-visible:bg-raised focus-visible:text-ink'
+  }`;
+
+interface AccountNavigationProps {
+  pathname: string;
+  merchant: boolean;
+  organizer: boolean;
+  onOpen: (path: string) => void;
+  onRegisterTenant: () => void;
+}
+
+/** The menu's links to the account's own pages. */
+export const AccountNavigation: React.FC<AccountNavigationProps> = ({
+  pathname,
+  merchant,
+  organizer,
+  onOpen,
+  onRegisterTenant,
+}) => {
+  const isOnProfile = pathname.startsWith('/profile');
+  const isOnCollection = pathname.startsWith('/collection');
+  const isOnAdmin = pathname.startsWith('/admin');
+  return (
+    <div className="border-t border-line p-1.5" role="group" aria-label="Navigation">
+      <button
+        type="button"
+        role="menuitem"
+        aria-current={isOnProfile ? 'page' : undefined}
+        onClick={() => onOpen('/profile')}
+        className={itemClass(isOnProfile)}
+      >
+        <UserRound className="h-4 w-4 shrink-0" />
+        <span className="flex-1">Profile</span>
+        {isOnProfile && <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />}
+      </button>
+
+      <button
+        type="button"
+        role="menuitem"
+        aria-current={isOnCollection ? 'page' : undefined}
+        onClick={() => onOpen('/collection')}
+        className={itemClass(isOnCollection)}
+      >
+        <Images className="h-4 w-4 shrink-0" />
+        <span className="flex-1">My Collection</span>
+        {isOnCollection && <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />}
+      </button>
+
+      {!merchant && (
+        <button
+          type="button"
+          role="menuitem"
+          onClick={onRegisterTenant}
+          className={itemClass()}
+        >
+          <Store className="h-4 w-4 shrink-0" />
+          Register as Tenant
+        </button>
+      )}
+
+      {organizer && (
+        <button
+          type="button"
+          role="menuitem"
+          aria-current={isOnAdmin ? 'page' : undefined}
+          onClick={() => onOpen('/admin')}
+          className={itemClass(isOnAdmin)}
+        >
+          <Shield className="h-4 w-4 shrink-0" />
+          <span className="flex-1">Organizer Console</span>
+          {isOnAdmin && <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />}
+        </button>
+      )}
+    </div>
+  );
+};
 
 /**
  * Top-right account trigger (avatar + chevron) and its popover menu: account
@@ -49,8 +130,6 @@ export const AccountMenu: React.FC = () => {
   const menuRef = useRef<HTMLDivElement>(null);
 
   const isOnProfile = location.pathname.startsWith('/profile');
-  const isOnCollection = location.pathname.startsWith('/collection');
-  const isOnAdmin = location.pathname.startsWith('/admin');
 
   const close = useCallback((restoreFocus = false) => {
     setOpen(false);
@@ -138,12 +217,6 @@ export const AccountMenu: React.FC = () => {
     items[next].focus();
   };
 
-  const itemClass = (active = false) =>
-    `flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition focus:outline-none ${
-      active
-        ? 'bg-raised text-ink'
-        : 'text-ink-muted hover:bg-raised hover:text-ink focus-visible:bg-raised focus-visible:text-ink'
-    }`;
   const pillClass =
     'rounded-full border border-line bg-raised px-2 py-0.5 text-[10px] font-medium leading-4 text-ink-muted';
 
@@ -210,58 +283,13 @@ export const AccountMenu: React.FC = () => {
             </div>
           </div>
 
-          {/* Navigation */}
-          <div className="border-t border-line p-1.5" role="group" aria-label="Navigation">
-            <button
-              type="button"
-              role="menuitem"
-              aria-current={isOnProfile ? 'page' : undefined}
-              onClick={() => runAndClose(() => navigate('/profile'))}
-              className={itemClass(isOnProfile)}
-            >
-              <Trophy className="h-4 w-4 shrink-0" />
-              <span className="flex-1">Profile &amp; Trophy Case</span>
-              {isOnProfile && <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />}
-            </button>
-
-            <button
-              type="button"
-              role="menuitem"
-              aria-current={isOnCollection ? 'page' : undefined}
-              onClick={() => runAndClose(() => navigate('/collection'))}
-              className={itemClass(isOnCollection)}
-            >
-              <Images className="h-4 w-4 shrink-0" />
-              <span className="flex-1">My Collection</span>
-              {isOnCollection && <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />}
-            </button>
-
-            {!merchant && (
-              <button
-                type="button"
-                role="menuitem"
-                onClick={() => runAndClose(() => setDialog('merchant'))}
-                className={itemClass()}
-              >
-                <Store className="h-4 w-4 shrink-0" />
-                Register as Tenant
-              </button>
-            )}
-
-            {organizer && (
-              <button
-                type="button"
-                role="menuitem"
-                aria-current={isOnAdmin ? 'page' : undefined}
-                onClick={() => runAndClose(() => navigate('/admin'))}
-                className={itemClass(isOnAdmin)}
-              >
-                <Shield className="h-4 w-4 shrink-0" />
-                <span className="flex-1">Organizer Console</span>
-                {isOnAdmin && <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden="true" />}
-              </button>
-            )}
-          </div>
+          <AccountNavigation
+            pathname={location.pathname}
+            merchant={merchant}
+            organizer={organizer}
+            onOpen={(path) => runAndClose(() => navigate(path))}
+            onRegisterTenant={() => runAndClose(() => setDialog('merchant'))}
+          />
 
           {/* Preferences & utility */}
           <div className="border-t border-line p-1.5" role="group" aria-label="Preferences">

@@ -97,19 +97,12 @@ def update_supporter_settings(
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> FanmeetSettingsOut:
     """Who sees the board, the milestone goal and the supporter tiers.
-    Brand-level: applies to this seller's booth at every event."""
+    Brand-level: applies to this seller's booth at every event (the same as
+    PATCH /api/tenants/{tenant_id}/supporters/settings)."""
     booth = require_booth_access(conn, _uuid_or_404(booth_id, BOOTH_NOT_FOUND_MESSAGE), current_user)
     with conn.transaction():
         with conn.cursor() as cur:
-            return fanmeet_service.save_settings(
-                cur,
-                booth["tenant_id"],
-                visibility=payload.supporter_board_visibility,
-                goal=payload.fanmeet_goal,
-                goal_sent=payload.goal_sent,
-                tiers=payload.supporter_tiers,
-                tiers_sent=payload.tiers_sent,
-            )
+            return fanmeet_service.save_requested_settings(cur, booth["tenant_id"], payload)
 
 
 @router.patch("/{booth_id}/supporters/{buyer_user_id}/perk", response_model=SupporterPerkOut)

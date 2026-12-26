@@ -150,6 +150,7 @@ from .schema_modules.sales import (
     TenantEventEnvelope,
     UpdateBoothItemRequest,
     UpdateBoothProfileRequest,
+    UpdateBrandProfileRequest,
 )
 from .schema_modules.social import (
     CreateMeetupRequest,
@@ -323,6 +324,7 @@ __all__ = [
     "UpdateAlbumRequest",
     "UpdateBoothItemRequest",
     "UpdateBoothProfileRequest",
+    "UpdateBrandProfileRequest",
     "UpdateEventRequest",
     "UpdateEventStatusRequest",
     "UpdateEventStatusResponse",

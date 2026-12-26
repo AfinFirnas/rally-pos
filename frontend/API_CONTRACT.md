@@ -394,6 +394,11 @@ New ticket codes have 8 random characters (`TKT-XXXXXXXX-SLR`); older, shorter o
 
 Errors: `422` (name under 2 characters, invalid QRIS, handle too long), `409` (the caller already has a brand with this name, case-insensitive), `503` (`social_handle` sent before migration 007 is applied).
 
+### `PATCH /api/tenants/:tenantId`
+**Phase 22 (no migration).** Booth Setup on the Profile page: edit a brand without any event. Only the brand's owner: `403` for everybody else, organizers included, and `404` for an unknown brand. Body: the brand-level fields of `PATCH /api/booths/:tenantEventId` below, with the same validation; omitted fields stay unchanged. The booth number belongs to an event and is not accepted here. Returns `{ "tenant": { "...Tenant" } }`.
+
+The rest of Booth Setup is addressed by brand too, so it works with zero events: the menu (`/api/tenants/:tenantId/items`), the fanmeet settings (`/api/tenants/:tenantId/supporters/settings`) and the photo packs (`/api/tenants/:tenantId/albums`, section 6c).
+
 ### `POST /api/events/:eventId/link-booth`
 "Join as Booth": check the caller's existing Tenant brand into one event by claiming a Booth Event Ticket Code (`role_type: "merchant"`) with a Booth No. Pass `tenant_id` to pick one of several brands (defaults to the most recently updated). Same request body and booth-number `409 Conflict` as check-in (legacy `booth_name` / `bio` keys accepted and only used when the caller has no brand yet). An existing brand is **not** renamed here; use `PATCH /api/booths/:tenantEventId`.
 
@@ -506,6 +511,9 @@ Booth owner or organizer. Stored on the brand, so it applies to all its events. 
 - `supporter_tiers`: 1 to 5 tiers, different names up to 24 characters, strictly ascending positive integers; `null` goes back to the defaults (Fan 50.000, Super Fan 150.000, VIP 350.000, Top Oshi 750.000).
 
 Returns the saved settings: the same three fields plus `uses_default_tiers`. The goal, the tiers and `top20` answer `503` until migration 017 is applied.
+
+#### `GET` / `PATCH /api/tenants/:tenantId/supporters/settings`
+**Phase 22.** The same settings and the same body, addressed by brand: no booth or event needed. Only the brand's owner (`403` otherwise).
 
 #### `PATCH /api/booths/:tenantEventId/supporters/:buyerUserId/perk?scope=event|all_time`
 Booth owner or organizer. Body: `{ "perk_claimed": true, "perk_note": "Signed cheki" }`; at least one field, omitted fields stay unchanged, `null` / `""` clears the note (max 140 characters). Each scope keeps its own perk. Returns `{ user_id, scope, perk_claimed, perk_note, claimed_at }`, or `404` when the visitor is not on that board.
@@ -1041,15 +1049,17 @@ Blocked passes: `403` with a message starting `Ticket not verified: ` (`UNPAID`,
 
 A photo pack (album) belongs to the brand and is sold through a `digital` or `bundle` menu item. Packs, photo counts and previews are **never** part of `GET /api/events` or any other public or visitor endpoint. All photo links are signed and expire after `SIGNED_URL_TTL_SECONDS` (5 minutes); with `STORAGE_BACKEND=r2` they point straight at Cloudflare R2, with `local` at `/api/storage/local/...`. Endpoints return `503` naming migration 015 until it is applied.
 
+Sellers manage packs by brand, with or without an event. `/api/booths/{booth_id}/albums/...` is the same API addressed by one of the brand's booths; it stays for older clients.
+
 | Method | Path | Who | Notes |
 | --- | --- | --- | --- |
-| `GET` | `/api/booths/{booth_id}/albums` | booth owner | `{ usage, albums }` |
-| `POST` | `/api/booths/{booth_id}/albums` | booth owner | `{ title, description? }` → `201 { usage, album, photos }` |
-| `GET` / `PATCH` / `DELETE` | `/api/booths/{booth_id}/albums/{album_id}` | booth owner | `PATCH`: `title`, `description`, `cover_photo_id`. `DELETE` is `409` while a menu item sells the pack, a buyer owns it or a walk-up sale of it can still be claimed |
-| `POST` | `/api/booths/{booth_id}/albums/{album_id}/photos` | booth owner | Reserves space and returns two upload links, see below |
-| `POST` | `/api/booths/{booth_id}/albums/{album_id}/photos/{photo_id}/complete` | booth owner | Checks that both files arrived; only then does the photo show up |
-| `PUT` | `/api/booths/{booth_id}/albums/{album_id}/photos/order` | booth owner | `{ photo_ids }`, every photo of the album once |
-| `DELETE` | `/api/booths/{booth_id}/albums/{album_id}/photos/{photo_id}` | booth owner | Frees the quota and removes both files |
+| `GET` | `/api/tenants/{tenant_id}/albums` | brand owner | `{ usage, albums }` |
+| `POST` | `/api/tenants/{tenant_id}/albums` | brand owner | `{ title, description? }` → `201 { usage, album, photos }` |
+| `GET` / `PATCH` / `DELETE` | `/api/tenants/{tenant_id}/albums/{album_id}` | brand owner | `PATCH`: `title`, `description`, `cover_photo_id`. `DELETE` is `409` while a menu item sells the pack, a buyer owns it or a walk-up sale of it can still be claimed |
+| `POST` | `/api/tenants/{tenant_id}/albums/{album_id}/photos` | brand owner | Reserves space and returns two upload links, see below |
+| `POST` | `/api/tenants/{tenant_id}/albums/{album_id}/photos/{photo_id}/complete` | brand owner | Checks that both files arrived; only then does the photo show up |
+| `PUT` | `/api/tenants/{tenant_id}/albums/{album_id}/photos/order` | brand owner | `{ photo_ids }`, every photo of the album once |
+| `DELETE` | `/api/tenants/{tenant_id}/albums/{album_id}/photos/{photo_id}` | brand owner | Frees the quota and removes both files |
 | `GET` | `/api/collection/albums` | signed in | `{ packs }`: the caller's active packs from every event |
 | `GET` | `/api/collection/albums/{album_id}` | pack owner, booth owner | `{ pack, photos }` with preview links |
 | `GET` | `/api/collection/photos/{photo_id}/preview-url` | pack owner, booth owner | `{ url, filename, expires_at }` |

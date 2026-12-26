@@ -198,7 +198,7 @@ test('unpaid packs stay invisible: no pack tables in the UI dataset, 403 for eve
   const photoId = DEMO_SEED_DATA.digital_album_photos.find((p) => p.album_id === FOX.id)!.id;
   await assert.rejects(digitalApi.openPhotoPack(FOX.id), httpError(403));
   await assert.rejects(digitalApi.getPhotoPreviewLink(photoId), httpError(403));
-  await assert.rejects(digitalApi.getBoothAlbums(KITSUNE), httpError(403));
+  await assert.rejects(digitalApi.getBoothAlbums(brandOf(KITSUNE)), httpError(403));
 
   setLocalSessionUserId(ownerOf(KITSUNE));
   assert.ok((await digitalApi.getPhotoPreviewLink(photoId)).url);
@@ -224,14 +224,14 @@ test('the seeded packs open for RizkyPratama and draw without the internet', asy
 // ---------------------------------------------------------------------------
 test('upload limits: 50 MB per photo, 60 per album, booth quota, global ceiling', async () => {
   freshDemo(ownerOf(NEKO));
-  const { album } = await digitalApi.createAlbum(NEKO, { title: 'Limits', description: '' });
+  const { album } = await digitalApi.createAlbum(brandOf(NEKO), { title: 'Limits', description: '' });
   const reserve = (change: Partial<CreatePhotoRequest> = {}) =>
-    digitalApi.startPhotoUpload(NEKO, album.id, { ...PHOTO, ...change });
+    digitalApi.startPhotoUpload(brandOf(NEKO), album.id, { ...PHOTO, ...change });
 
   await assert.rejects(reserve({ master_size_bytes: 50_000_001 }), httpError(413, /50 MB/));
   const kept = await reserve({ master_size_bytes: 50_000_000 });
-  await digitalApi.deletePhoto(NEKO, album.id, kept.photo_id);
-  assert.equal((await digitalApi.getAlbum(NEKO, album.id)).usage.used_bytes, 0);
+  await digitalApi.deletePhoto(brandOf(NEKO), album.id, kept.photo_id);
+  assert.equal((await digitalApi.getAlbum(brandOf(NEKO), album.id)).usage.used_bytes, 0);
 
   for (let i = 0; i < 60; i += 1) await reserve();
   await assert.rejects(reserve(), httpError(409, /up to 60 photos/));
@@ -239,9 +239,9 @@ test('upload limits: 50 MB per photo, 60 per album, booth quota, global ceiling'
   setLocalSessionUserId(USER_IDS.ADMIN);
   await digitalApi.setStorageQuota(brandOf(NEKO), 1);
   setLocalSessionUserId(ownerOf(NEKO));
-  const second = await digitalApi.createAlbum(NEKO, { title: 'Quota', description: '' });
+  const second = await digitalApi.createAlbum(brandOf(NEKO), { title: 'Quota', description: '' });
   await assert.rejects(
-    digitalApi.startPhotoUpload(NEKO, second.album.id, { ...PHOTO, master_size_bytes: 990_000 }),
+    digitalApi.startPhotoUpload(brandOf(NEKO), second.album.id, { ...PHOTO, master_size_bytes: 990_000 }),
     httpError(409, /booth's storage/)
   );
 
@@ -256,7 +256,7 @@ test('upload limits: 50 MB per photo, 60 per album, booth quota, global ceiling'
     result: null,
   }));
   await assert.rejects(
-    digitalApi.startPhotoUpload(NEKO, second.album.id, PHOTO),
+    digitalApi.startPhotoUpload(brandOf(NEKO), second.album.id, PHOTO),
     httpError(507, /storage is full/)
   );
 });
@@ -272,7 +272,7 @@ test('only organizers see the storage overview, and a quota override can be take
   assert.equal(before.used_bytes, before.brands.reduce((sum, b) => sum + b.used_bytes, 0));
   assert.equal((await digitalApi.setStorageQuota(brandOf(KITSUNE), 2500)).quota_bytes, 2_500_000_000);
   setLocalSessionUserId(ownerOf(KITSUNE));
-  assert.equal((await digitalApi.getBoothAlbums(KITSUNE)).usage.quota_bytes, 2_500_000_000);
+  assert.equal((await digitalApi.getBoothAlbums(brandOf(KITSUNE))).usage.quota_bytes, 2_500_000_000);
   setLocalSessionUserId(USER_IDS.ADMIN);
   assert.equal((await digitalApi.setStorageQuota(brandOf(KITSUNE), null)).quota_bytes, 1_000_000_000);
 
@@ -584,8 +584,8 @@ test('the receipt banner leads to My Collection and fades from the event page af
 
 test('seller screens: item type picker, storage meter, uploader and photo tools', async () => {
   freshDemo(ownerOf(KITSUNE));
-  const { albums, usage } = await digitalApi.getBoothAlbums(KITSUNE);
-  const { photos, album } = await digitalApi.getAlbum(KITSUNE, FOX.id);
+  const { albums, usage } = await digitalApi.getBoothAlbums(brandOf(KITSUNE));
+  const { photos, album } = await digitalApi.getAlbum(brandOf(KITSUNE), FOX.id);
   const noop = () => undefined;
 
   const fields = (item_type: 'physical' | 'digital', list = albums) =>
@@ -662,20 +662,20 @@ test('the organizer sees the 9.5 GB total and a quota field per booth', async ()
 
 test('reordering, choosing a cover and deleting change the album; packs in use cannot be deleted', async () => {
   freshDemo(ownerOf(KITSUNE));
-  const before = await digitalApi.getAlbum(KITSUNE, FOX.id);
+  const before = await digitalApi.getAlbum(brandOf(KITSUNE), FOX.id);
   const ids = before.photos.map((p) => p.id);
-  const reordered = await digitalApi.reorderPhotos(KITSUNE, FOX.id, moveItem(ids, 11, 0));
+  const reordered = await digitalApi.reorderPhotos(brandOf(KITSUNE), FOX.id, moveItem(ids, 11, 0));
   assert.equal(reordered.photos[0].id, ids[11]);
-  const covered = await digitalApi.updateAlbum(KITSUNE, FOX.id, { cover_photo_id: ids[3] });
+  const covered = await digitalApi.updateAlbum(brandOf(KITSUNE), FOX.id, { cover_photo_id: ids[3] });
   assert.equal(covered.album.cover_photo_id, ids[3]);
 
   // Buyers paid for these photos.
-  await assert.rejects(digitalApi.deletePhoto(KITSUNE, FOX.id, ids[3]), httpError(409));
+  await assert.rejects(digitalApi.deletePhoto(brandOf(KITSUNE), FOX.id, ids[3]), httpError(409));
   mutateLocalDataset((prev) => ({ next: { ...prev, digital_entitlements: [] }, result: null }));
-  await digitalApi.deletePhoto(KITSUNE, FOX.id, ids[3]);
-  const after = await digitalApi.getAlbum(KITSUNE, FOX.id);
+  await digitalApi.deletePhoto(brandOf(KITSUNE), FOX.id, ids[3]);
+  const after = await digitalApi.getAlbum(brandOf(KITSUNE), FOX.id);
   assert.equal(after.photos.length, 11);
   assert.equal(after.album.cover_photo_id, ids[11], 'the first photo takes over as cover');
   assert.ok(after.usage.used_bytes < before.usage.used_bytes);
-  await assert.rejects(digitalApi.deleteAlbum(KITSUNE, FOX.id), httpError(409));
+  await assert.rejects(digitalApi.deleteAlbum(brandOf(KITSUNE), FOX.id), httpError(409));
 });

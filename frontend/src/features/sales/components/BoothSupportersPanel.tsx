@@ -3,10 +3,8 @@ import {
   CheckCircle2,
   Circle,
   Download,
-  Eye,
   HeartHandshake,
   Loader2,
-  Lock,
   Pencil,
   QrCode,
 } from 'lucide-react';
@@ -14,12 +12,12 @@ import { UserAvatar } from '../../../components/UserAvatar';
 import { getPodiumStyles, getPodiumTint } from '../../../components/event/leaderboardUtils';
 import { downloadCsv } from '../../../lib/csv';
 import type { ClientDataset, EventBooth, SupporterBoardVisibility, SupporterTier } from '../../../types/types';
+import { BoardVisibilityField } from '../../fanmeet/components/BoardVisibilityField';
 import { BoothShareQrModal } from '../../fanmeet/components/BoothShareQrModal';
 import { FanmeetSettingsPanel } from '../../fanmeet/components/FanmeetSettingsPanel';
 import { TierBadge } from '../../fanmeet/components/TierBadge';
 import { fanmeetApi } from '../../fanmeet/fanmeetApi';
-import type { FanmeetSettings, FanmeetSettingsChange } from '../../fanmeet/fanmeetContracts';
-import { PUBLIC_BOARD_SIZE } from '../../fanmeet/fanmeetRules';
+import { withFanmeetSettings, type FanmeetSettings, type FanmeetSettingsChange } from '../../fanmeet/fanmeetContracts';
 import { formatIdr } from '../ledgerEngine';
 import {
   PERK_NOTE_MAX_LENGTH,
@@ -35,13 +33,6 @@ import { reuseUnchanged } from '../../../lib/structuralShare';
 const SCOPES: ReadonlyArray<{ value: SupporterScope; label: string }> = [
   { value: 'event', label: 'This Event' },
   { value: 'all_time', label: 'All-Time' },
-];
-
-const VISIBILITIES: ReadonlyArray<{ value: SupporterBoardVisibility; label: string }> = [
-  { value: 'private', label: 'Private (Only Me)' },
-  { value: 'top3', label: 'Public Top 3' },
-  { value: 'top10', label: 'Public Top 10' },
-  { value: 'top20', label: 'Public Top 20' },
 ];
 
 const errorText = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback);
@@ -94,17 +85,7 @@ export const BoothSupportersPanel: React.FC<BoothSupportersPanelProps> = ({
       );
       onDatasetChange((prev) => ({
         ...prev,
-        tenants: prev.tenants.map((t) =>
-          t.id === booth.tenant_id
-            ? {
-                ...t,
-                supporter_board_visibility: saved.supporter_board_visibility,
-                fanmeet_goal_target_idr: saved.fanmeet_goal?.target_idr ?? null,
-                fanmeet_goal_label: saved.fanmeet_goal?.label ?? null,
-                supporter_tiers: saved.uses_default_tiers ? null : saved.supporter_tiers,
-              }
-            : t
-        ),
+        tenants: prev.tenants.map((t) => (t.id === booth.tenant_id ? withFanmeetSettings(t, saved) : t)),
       }));
       // New tiers change the badges of the rows below.
       if (change.supporter_tiers !== undefined) setReloads((n) => n + 1);
@@ -266,40 +247,8 @@ export const SupportersBoard: React.FC<SupportersBoardProps> = ({
         </div>
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 border-t border-line pt-4">
-        <div className="min-w-0 flex-1 basis-56">
-          <p className="flex items-center gap-1.5 text-xs font-semibold text-ink">
-            {visibility === null || visibility === 'private' ? (
-              <Lock className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-            ) : (
-              <Eye className="h-3.5 w-3.5 text-ink-muted" aria-hidden="true" />
-            )}
-            Public visibility
-          </p>
-          <p className="mt-0.5 text-[11px] text-ink-muted">
-            {visibility === null || visibility === 'private'
-              ? 'Only you see this board. Your fanmeet page says that it is private.'
-              : `Anyone with the link sees your Top ${PUBLIC_BOARD_SIZE[visibility]} with exact Rupiah totals. Your menu stays hidden.`}
-          </p>
-        </div>
-        <div className="tm-seg grid w-full grid-cols-2 sm:flex sm:w-auto" role="group" aria-label="Public visibility">
-          {VISIBILITIES.map((option) => (
-            <button
-              key={option.value}
-              type="button"
-              aria-pressed={visibility === option.value}
-              disabled={savingSettings || visibility === null}
-              onClick={() => {
-                if (visibility !== option.value) void onSettingsChange({ supporter_board_visibility: option.value });
-              }}
-              className={`tm-seg-btn min-h-[40px] flex-auto whitespace-nowrap px-1.5 sm:flex-none sm:px-3 ${
-                visibility === option.value ? 'tm-seg-btn-active' : ''
-              }`}
-            >
-              {option.label}
-            </button>
-          ))}
-        </div>
+      <div className="mt-4 border-t border-line pt-4">
+        <BoardVisibilityField visibility={visibility} saving={savingSettings} onChange={onSettingsChange} />
       </div>
     </div>
 

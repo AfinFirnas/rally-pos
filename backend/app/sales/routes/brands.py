@@ -1,7 +1,15 @@
 """A Tenant brand (tenants): created once per account, with a reusable menu.
 
-Booths join events later via POST /api/events/{event_id}/link-booth and reuse
-the brand's menu and QRIS.
+    POST   /api/tenants
+    PATCH  /api/tenants/{tenant_id}                       name, description, stamp, QRIS
+    POST   /api/tenants/{tenant_id}/items                 (PATCH / DELETE .../{item_id})
+    GET    /api/tenants/{tenant_id}/supporters/settings   fanmeet defaults
+    PATCH  /api/tenants/{tenant_id}/supporters/settings
+    ...    /api/tenants/{tenant_id}/albums                photo packs, see digital/routes/albums.py
+
+None of them needs an event: this is Booth Setup on the Profile page. Booths
+join events later via POST /api/events/{event_id}/link-booth and reuse the
+brand's menu and QRIS.
 """
 
 from __future__ import annotations
@@ -23,13 +31,25 @@ from ...schemas import (
     CreateBoothItemRequest,
     CreateTenantProfileRequest,
     DeleteBoothItemResponse,
+    FanmeetSettingsOut,
+    TenantEnvelope,
     TenantItemOut,
     TenantOut,
     TenantProfileResponse,
     UpdateBoothItemRequest,
+    UpdateBrandProfileRequest,
+    UpdateSupporterSettingsRequest,
     UserOut,
 )
-from ..access import brand_column_missing, is_brand_name_taken, item_column_missing, require_brand_access
+from ...services import fanmeet_service
+from ..access import (
+    brand_column_missing,
+    is_brand_name_taken,
+    item_column_missing,
+    require_brand_access,
+    require_own_brand,
+)
+from ..brand_profile import brand_errors, save_brand_profile
 from ..qris import QrisError, clean_qris_payload
 
 router = APIRouter(prefix="/api/tenants", tags=["tenants"])
@@ -112,6 +132,44 @@ def create_tenant_profile(
         user=UserOut.model_validate(updated_user),
         tenant=TenantOut.model_validate(brand),
     )
+
+
+@router.patch("/{tenant_id}", response_model=TenantEnvelope)
+def update_brand_profile(
+    tenant_id: str,
+    payload: UpdateBrandProfileRequest,
+    current_user: dict[str, Any] = Depends(require_booth),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
+) -> TenantEnvelope:
+    """Booth Setup without an event. The booth number belongs to an event: PATCH /api/booths/{id}."""
+    brand = require_own_brand(conn, tenant_id, current_user)
+    with brand_errors(), conn.transaction(), conn.cursor() as cur:
+        updated = save_brand_profile(cur, brand["id"], payload, datetime.now(timezone.utc))
+    return TenantEnvelope(tenant=TenantOut.model_validate(updated))
+
+
+# ----------------------------------------------------------------------------
+# Fanmeet defaults (visibility, goal, tiers) of every booth of the brand
+# ----------------------------------------------------------------------------
+@router.get("/{tenant_id}/supporters/settings", response_model=FanmeetSettingsOut)
+def get_brand_supporter_settings(
+    tenant_id: str,
+    current_user: dict[str, Any] = Depends(require_booth),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
+) -> FanmeetSettingsOut:
+    return fanmeet_service.settings_out(require_own_brand(conn, tenant_id, current_user))
+
+
+@router.patch("/{tenant_id}/supporters/settings", response_model=FanmeetSettingsOut)
+def update_brand_supporter_settings(
+    tenant_id: str,
+    payload: UpdateSupporterSettingsRequest,
+    current_user: dict[str, Any] = Depends(require_booth),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
+) -> FanmeetSettingsOut:
+    brand = require_own_brand(conn, tenant_id, current_user)
+    with conn.transaction(), conn.cursor() as cur:
+        return fanmeet_service.save_requested_settings(cur, brand["id"], payload)
 
 
 # ----------------------------------------------------------------------------

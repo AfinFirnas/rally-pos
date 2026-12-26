@@ -7,6 +7,7 @@ import { ApiHttpError } from '../../services/api/http';
 import { createUuid, hydrateUser } from '../../services/api/localStore';
 import type { DemoSeedDataset, DigitalAlbum, DigitalAlbumPhoto, ItemType, TenantItem } from '../../types/types';
 import { isOrganizer } from '../identity/roles';
+import { requireOwnBrand } from '../sales/demoBrands';
 import {
   ALBUM_CLAIM_PENDING_MESSAGE,
   ALBUM_NOT_FOUND_MESSAGE,
@@ -20,7 +21,6 @@ import {
   GLOBAL_FULL_MESSAGE,
   ITEM_NEEDS_ALBUM_MESSAGE,
   NOT_IN_COLLECTION_MESSAGE,
-  NOT_OWN_BOOTH_MESSAGE,
   PHOTO_NOT_FOUND_MESSAGE,
   photoTooLargeMessage,
   REORDER_MISMATCH_MESSAGE,
@@ -61,14 +61,9 @@ const quotaOverride = (ds: DemoSeedDataset, tenantId: string): number | null =>
 const quotaBytes = (ds: DemoSeedDataset, tenantId: string) =>
   (quotaOverride(ds, tenantId) ?? DEMO_LIMITS.defaultQuotaMb) * BYTES_PER_MB;
 
-/** The brand behind the caller's own booth. Organizers cannot open a cosplayer's photos either. */
-function ownBrandId(ds: DemoSeedDataset, boothId: string, userId: string): string {
-  const booth = ds.tenant_events.find((te) => te.id === boothId);
-  const brand = booth && ds.tenants.find((t) => t.id === booth.tenant_id);
-  if (!brand) throw new ApiHttpError('Booth not found.', 404);
-  if (brand.owner_user_id !== userId) throw new ApiHttpError(NOT_OWN_BOOTH_MESSAGE, 403);
-  return brand.id;
-}
+/** The caller's own brand. Organizers cannot open a cosplayer's photos either. */
+const ownBrandId = (ds: DemoSeedDataset, tenantId: string, userId: string): string =>
+  requireOwnBrand(ds, tenantId, userId).id;
 
 function brandAlbum(ds: DemoSeedDataset, tenantId: string, albumId: string): DigitalAlbum {
   const album = ds.digital_albums.find((a) => a.id === albumId && a.tenant_id === tenantId);
@@ -133,11 +128,11 @@ const photoView = (photo: DigitalAlbumPhoto, previewUrl: PreviewUrl): AlbumPhoto
 // ---------------------------------------------------------------------------
 export function demoListAlbums(
   ds: DemoSeedDataset,
-  boothId: string,
+  tenantId: string,
   userId: string,
   previewUrl: PreviewUrl
 ): AlbumsResponse {
-  const tenantId = ownBrandId(ds, boothId, userId);
+  ownBrandId(ds, tenantId, userId);
   return {
     usage: usageView(ds, tenantId),
     albums: ds.digital_albums
@@ -149,12 +144,12 @@ export function demoListAlbums(
 
 export function demoAlbumDetail(
   ds: DemoSeedDataset,
-  boothId: string,
+  tenantId: string,
   albumId: string,
   userId: string,
   previewUrl: PreviewUrl
 ): AlbumDetail {
-  const tenantId = ownBrandId(ds, boothId, userId);
+  ownBrandId(ds, tenantId, userId);
   return {
     usage: usageView(ds, tenantId),
     album: albumView(ds, brandAlbum(ds, tenantId, albumId), previewUrl),
@@ -170,14 +165,14 @@ function cleanTitle(title: string): string {
 
 export function demoCreateAlbum(
   prev: DemoSeedDataset,
-  boothId: string,
+  tenantId: string,
   fields: AlbumFields,
   userId: string
 ): Change<string> {
   const now = new Date().toISOString();
   const album: DigitalAlbum = {
     id: createUuid(),
-    tenant_id: ownBrandId(prev, boothId, userId),
+    tenant_id: ownBrandId(prev, tenantId, userId),
     title: cleanTitle(fields.title),
     description: fields.description.trim(),
     cover_photo_id: null,
@@ -189,12 +184,12 @@ export function demoCreateAlbum(
 
 export function demoUpdateAlbum(
   prev: DemoSeedDataset,
-  boothId: string,
+  tenantId: string,
   albumId: string,
   change: UpdateAlbumRequest,
   userId: string
 ): Change<string> {
-  const album = brandAlbum(prev, ownBrandId(prev, boothId, userId), albumId);
+  const album = brandAlbum(prev, ownBrandId(prev, tenantId, userId), albumId);
   if (change.cover_photo_id && albumPhoto(prev, albumId, change.cover_photo_id).uploaded_at === null) {
     throw new ApiHttpError(PHOTO_NOT_FOUND_MESSAGE, 404);
   }
@@ -225,11 +220,11 @@ function hasOpenClaim(prev: DemoSeedDataset, albumId: string): boolean {
 
 export function demoDeleteAlbum(
   prev: DemoSeedDataset,
-  boothId: string,
+  tenantId: string,
   albumId: string,
   userId: string
 ): Change<string[]> {
-  const album = albumView(prev, brandAlbum(prev, ownBrandId(prev, boothId, userId), albumId), () => '');
+  const album = albumView(prev, brandAlbum(prev, ownBrandId(prev, tenantId, userId), albumId), () => '');
   if (album.sold_as.length > 0) throw new ApiHttpError(albumOnMenuMessage(album.sold_as[0]), 409);
   if (album.owner_count > 0) throw new ApiHttpError(albumOwnedMessage(album.owner_count), 409);
   if (hasOpenClaim(prev, albumId)) throw new ApiHttpError(ALBUM_CLAIM_PENDING_MESSAGE, 409);
@@ -258,12 +253,12 @@ export function demoDeleteAlbum(
 /** Checks every limit and books the space. Returns the new photo's id. */
 export function demoReservePhoto(
   prev: DemoSeedDataset,
-  boothId: string,
+  tenantId: string,
   albumId: string,
   payload: CreatePhotoRequest,
   userId: string
 ): Change<string> {
-  const tenantId = ownBrandId(prev, boothId, userId);
+  ownBrandId(prev, tenantId, userId);
   brandAlbum(prev, tenantId, albumId);
   if (payload.master_size_bytes > DEMO_LIMITS.maxPhotoMb * BYTES_PER_MB) {
     throw new ApiHttpError(photoTooLargeMessage(DEMO_LIMITS.maxPhotoMb), 413);
@@ -296,12 +291,12 @@ export function demoReservePhoto(
 
 export function demoConfirmPhoto(
   prev: DemoSeedDataset,
-  boothId: string,
+  tenantId: string,
   albumId: string,
   photoId: string,
   userId: string
 ): Change<string> {
-  brandAlbum(prev, ownBrandId(prev, boothId, userId), albumId);
+  brandAlbum(prev, ownBrandId(prev, tenantId, userId), albumId);
   albumPhoto(prev, albumId, photoId);
   const now = new Date().toISOString();
   return {
@@ -317,12 +312,12 @@ export function demoConfirmPhoto(
 
 export function demoDeletePhoto(
   prev: DemoSeedDataset,
-  boothId: string,
+  tenantId: string,
   albumId: string,
   photoId: string,
   userId: string
 ): Change<string> {
-  const album = albumView(prev, brandAlbum(prev, ownBrandId(prev, boothId, userId), albumId), () => '');
+  const album = albumView(prev, brandAlbum(prev, ownBrandId(prev, tenantId, userId), albumId), () => '');
   albumPhoto(prev, albumId, photoId);
   if (album.owner_count > 0) throw new ApiHttpError(photoOwnedMessage(album.owner_count), 409);
   if (hasOpenClaim(prev, albumId)) throw new ApiHttpError(ALBUM_CLAIM_PENDING_MESSAGE, 409);
@@ -340,12 +335,12 @@ export function demoDeletePhoto(
 
 export function demoReorderPhotos(
   prev: DemoSeedDataset,
-  boothId: string,
+  tenantId: string,
   albumId: string,
   photoIds: readonly string[],
   userId: string
 ): Change<string> {
-  brandAlbum(prev, ownBrandId(prev, boothId, userId), albumId);
+  brandAlbum(prev, ownBrandId(prev, tenantId, userId), albumId);
   const position = new Map(photoIds.map((id, index) => [id, index + 1]));
   const current = albumPhotos(prev, albumId);
   if (position.size !== photoIds.length || position.size !== current.length || current.some((p) => !position.has(p.id))) {

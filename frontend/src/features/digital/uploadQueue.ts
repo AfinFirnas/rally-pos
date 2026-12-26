@@ -62,7 +62,7 @@ export class PhotoUploadQueue {
   private confirming: Promise<unknown> = Promise.resolve();
 
   constructor(
-    private readonly boothId: string,
+    private readonly tenantId: string,
     private readonly albumId: string,
     private readonly deps: UploadQueueDeps
   ) {}
@@ -192,7 +192,7 @@ export class PhotoUploadQueue {
     const totalBytes = photo.master.size + photo.preview.size;
     this.update(key, { status: 'uploading', sizeBytes: photo.master.size });
     const { filename, mime_type, width, height } = photo;
-    const intent = await api.startPhotoUpload(this.boothId, this.albumId, {
+    const intent = await api.startPhotoUpload(this.tenantId, this.albumId, {
       filename,
       mime_type,
       width,
@@ -212,7 +212,7 @@ export class PhotoUploadQueue {
       // One at a time, so `detail` always holds the newest state of the album.
       const confirmed = this.confirming.then(() => {
         signal.throwIfAborted();
-        return api.completePhotoUpload(this.boothId, this.albumId, intent.photo_id);
+        return api.completePhotoUpload(this.tenantId, this.albumId, intent.photo_id);
       });
       this.confirming = confirmed.catch(() => undefined);
       const detail = await confirmed;
@@ -221,7 +221,7 @@ export class PhotoUploadQueue {
       this.update(key, { status: 'done', progress: 1 });
     } catch (err) {
       // Give the booked space back. If this fails too, the server does it later.
-      await api.deletePhoto(this.boothId, this.albumId, intent.photo_id).catch(() => undefined);
+      await api.deletePhoto(this.tenantId, this.albumId, intent.photo_id).catch(() => undefined);
       throw err;
     }
   }

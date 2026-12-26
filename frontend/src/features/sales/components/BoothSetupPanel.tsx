@@ -17,6 +17,7 @@ import {
 import { formatIdr, parseIdrInput } from '../ledgerEngine';
 import { soundFeedback } from '../../../lib/soundFeedback';
 import { matchPresetMascotId, PRESET_MASCOTS, presetTemplateUrl, resolveStampImage } from '../../../lib/stampBadge';
+import type { UpdateBoothProfileRequest, UpdateBrandProfileRequest } from '../salesContracts';
 import { tenantApi } from '../tenantApi';
 import { upsertById } from '../../../lib/booths';
 import { IdrInput } from '../../../components/IdrInput';
@@ -39,7 +40,8 @@ import { itemTypeTag, ITEM_NEEDS_ALBUM_MESSAGE } from '../../digital/digitalCont
 import { DigitalPackManager } from '../../digital/components/DigitalPackManager';
 import { ItemTypeFields, PHYSICAL_ITEM, type ItemTypeDraft } from '../../digital/components/ItemTypeFields';
 import { useBoothAlbums } from '../../digital/useBoothAlbums';
-import type { ClientDataset, Event, EventBooth, TenantItem } from '../../../types/types';
+import { BrandFanmeetSettings } from '../../fanmeet/components/BrandFanmeetSettings';
+import type { ClientDataset, Event, EventBooth, Tenant, TenantItem } from '../../../types/types';
 
 /**
  * Phase 13: one catalog row's stock line. Every control edits a local DRAFT
@@ -129,12 +131,21 @@ const ItemStockControl: React.FC<{
 };
 
 interface BoothSetupPanelProps {
-  event: Event;
-  /** This event's booth joined with its global brand. */
-  booth: EventBooth;
+  /** The reusable brand being set up. Everything but the booth number belongs to it. */
+  brand: Tenant;
+  /** Seller Console only: the event and this brand's booth there. Omitted on the Profile page. */
+  atEvent?: { event: Event; booth: EventBooth };
   dataset: ClientDataset;
   onDatasetChange: (updater: (prev: ClientDataset) => ClientDataset) => void;
 }
+
+/**
+ * Add / edit an item. Phones: a two-column grid, so that the price gets a row
+ * of its own next to the photo. From sm up: one compact line.
+ */
+const ITEM_FORM_CLASS = 'grid grid-cols-2 items-center gap-2 sm:flex sm:flex-wrap';
+const EDIT_BUTTON_CLASS =
+  'order-last inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg p-1.5 text-xs font-semibold sm:order-none sm:min-h-0';
 
 // Phase 14: preset mascots are artwork templates only. The stored stamp has
 // no label; every badge renders the booth's own Brand Name under the mascot.
@@ -144,24 +155,24 @@ const PRESET_STAMP_ARTWORKS = PRESET_MASCOTS.map((preset) => ({
 }));
 
 export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
-  event,
-  booth,
+  brand,
+  atEvent,
   dataset,
   onDatasetChange,
 }) => {
   // Brand-level fields (shared by every event booth of this brand)
-  const brandId = booth.tenant_id;
-  const [boothName, setBoothName] = useState(booth.brand_name);
-  const [description, setDescription] = useState(booth.description);
+  const brandId = brand.id;
+  const [boothName, setBoothName] = useState(brand.brand_name);
+  const [description, setDescription] = useState(brand.description);
   const [stampImageUrl, setStampImageUrl] = useState(
-    booth.resolved_stamp_image_url || PRESET_STAMP_ARTWORKS[0].url
+    atEvent?.booth.resolved_stamp_image_url || brand.default_stamp_image_url || PRESET_STAMP_ARTWORKS[0].url
   );
   const selectedPresetId = matchPresetMascotId(stampImageUrl);
   // The live 1:1 preview: preset artwork + the Brand Name as typed right now.
   const stampPreviewUrl =
     resolveStampImage(stampImageUrl, boothName.trim() || 'Your Brand Name') ?? stampImageUrl;
   // Event-level field (this event only)
-  const [boothNumber, setBoothNumber] = useState(booth.booth_number);
+  const [boothNumber, setBoothNumber] = useState(atEvent?.booth.booth_number ?? '');
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileNotice, setProfileNotice] = useState<string | null>(null);
   const [profileError, setProfileError] = useState<string | null>(null);
@@ -184,7 +195,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
   // Phase 17b: what an item hands over, and the photo packs it can unlock.
   const [newItemType, setNewItemType] = useState<ItemTypeDraft>(PHYSICAL_ITEM);
   const [editItemType, setEditItemType] = useState<ItemTypeDraft>(PHYSICAL_ITEM);
-  const photoPacks = useBoothAlbums(booth.id);
+  const photoPacks = useBoothAlbums(brandId);
   const [creatingPack, setCreatingPack] = useState(false);
   const openNewPackForm = () => {
     setCreatingPack(true);
@@ -213,6 +224,20 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
     }
   };
 
+  const saveBrand = async (change: UpdateBrandProfileRequest) => {
+    const { tenant } = await tenantApi.updateBrandProfile(brandId, change);
+    onDatasetChange((prev) => ({ ...prev, tenants: upsertById(prev.tenants, tenant) }));
+  };
+
+  const saveBooth = async (boothId: string, change: UpdateBoothProfileRequest) => {
+    const { tenant, tenant_event } = await tenantApi.updateBoothProfile(boothId, change);
+    onDatasetChange((prev) => ({
+      ...prev,
+      tenants: upsertById(prev.tenants, tenant),
+      tenant_events: upsertById(prev.tenant_events, tenant_event),
+    }));
+  };
+
   const handleSaveBoothProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = boothName.trim();
@@ -221,7 +246,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       setProfileError('Brand Name must be at least 2 characters.');
       return;
     }
-    if (!cleanNumber) {
+    if (atEvent && !cleanNumber) {
       setProfileError('Booth Number is required (e.g. A-01).');
       return;
     }
@@ -231,24 +256,24 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
     setProfileNotice(null);
 
     try {
-      const { tenant: updatedBrand, tenant_event: updatedBooth } =
-        await tenantApi.updateBoothProfile(booth.id, {
-          brand_name: cleanName,
-          description: description.trim(),
-          // Artwork is saved on the brand so every event booth reuses it.
-          default_stamp_image_url: stampImageUrl,
-          stamp_image_url: null,
-          booth_number: cleanNumber,
-        });
-
-      onDatasetChange((prev) => ({
-        ...prev,
-        tenants: upsertById(prev.tenants, updatedBrand),
-        tenant_events: upsertById(prev.tenant_events, updatedBooth),
-      }));
+      const profile = {
+        brand_name: cleanName,
+        description: description.trim(),
+        // Artwork is saved on the brand so every event booth reuses it.
+        default_stamp_image_url: stampImageUrl,
+      };
+      if (atEvent) {
+        await saveBooth(atEvent.booth.id, { ...profile, stamp_image_url: null, booth_number: cleanNumber });
+      } else {
+        await saveBrand(profile);
+      }
 
       await soundFeedback.playSuccessChime(false);
-      setProfileNotice('Brand profile, booth number and 1:1 stamp badge saved!');
+      setProfileNotice(
+        atEvent
+          ? 'Brand profile, booth number and 1:1 stamp badge saved!'
+          : 'Brand profile and 1:1 stamp badge saved!'
+      );
     } catch (err) {
       await soundFeedback.playErrorTone(false);
       setProfileError(err instanceof Error ? err.message : 'Could not save booth profile.');
@@ -469,13 +494,13 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       {/* Left: Booth Info & 1:1 Stamp Badge */}
       <section className="rounded-2xl border border-line bg-surface p-4 sm:p-6 lg:col-span-6">
         <div className="flex items-center gap-2.5">
-          <Store className="h-5 w-5 text-ink-muted" />
+          <Store className="h-5 w-5 shrink-0 text-ink-muted" />
           <div>
             <h2 className="text-lg font-semibold text-ink">Booth Profile &amp; 1:1 Stamp</h2>
             <p className="text-xs text-ink-muted">
-              Buyers spending &ge; {formatIdr(event.min_stamp_spend_idr)} unlock your square stamp
-              artwork. Brand name, description, stamp &amp; menu are shared across all your
-              events; the booth number applies to {event.name} only.
+              {atEvent
+                ? `Buyers spending ≥ ${formatIdr(atEvent.event.min_stamp_spend_idr)} unlock your square stamp artwork. Brand name, description, stamp & menu are shared across all your events; the booth number applies to ${atEvent.event.name} only.`
+                : 'Set up once, reuse at every event: your brand name, description, stamp, QRIS and menu.'}
             </p>
           </div>
         </div>
@@ -493,7 +518,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
 
         <form onSubmit={handleSaveBoothProfile} className="mt-5 space-y-4">
           <div className="grid gap-3 sm:grid-cols-3">
-            <div className="sm:col-span-2">
+            <div className={atEvent ? 'sm:col-span-2' : 'sm:col-span-3'}>
               <label
                 htmlFor="setup-booth-name"
                 className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
@@ -510,22 +535,28 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
               />
             </div>
 
-            <div>
-              <label
-                htmlFor="setup-booth-num"
-                className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
-              >
-                Booth No.
-              </label>
-              <input
-                id="setup-booth-num"
-                type="text"
-                required
-                value={boothNumber}
-                onChange={(e) => setBoothNumber(e.target.value.toUpperCase())}
-                className="tm-input w-full px-3.5 py-2 font-mono text-sm uppercase"
-              />
-            </div>
+            {atEvent ? (
+              <div>
+                <label
+                  htmlFor="setup-booth-num"
+                  className="mb-1.5 block text-xs font-semibold uppercase tracking-wider text-ink-muted"
+                >
+                  Booth No.
+                </label>
+                <input
+                  id="setup-booth-num"
+                  type="text"
+                  required
+                  value={boothNumber}
+                  onChange={(e) => setBoothNumber(e.target.value.toUpperCase())}
+                  className="tm-input w-full px-3.5 py-2 font-mono text-sm uppercase"
+                />
+              </div>
+            ) : (
+              <p className="text-[11px] text-ink-muted sm:col-span-3">
+                Event-specific booth number is configured inside each event.
+              </p>
+            )}
           </div>
 
           <div>
@@ -636,16 +667,12 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
 
         <QrisImageSettings
           tenantId={brandId}
-          qrisPayload={dataset.tenants.find((t) => t.id === brandId)?.qris_payload ?? null}
-          onSavePayload={async (payload) => {
-            const { tenant: updatedBrand, tenant_event: updatedBooth } =
-              await tenantApi.updateBoothProfile(booth.id, { qris_payload: payload });
-            onDatasetChange((prev) => ({
-              ...prev,
-              tenants: upsertById(prev.tenants, updatedBrand),
-              tenant_events: upsertById(prev.tenant_events, updatedBooth),
-            }));
-          }}
+          qrisPayload={brand.qris_payload ?? null}
+          onSavePayload={(payload) =>
+            atEvent
+              ? saveBooth(atEvent.booth.id, { qris_payload: payload })
+              : saveBrand({ qris_payload: payload })
+          }
         />
       </section>
 
@@ -653,7 +680,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       <section className="rounded-2xl border border-line bg-surface p-4 sm:p-6 lg:col-span-6">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2.5">
-            <Tag className="h-5 w-5 text-ink-muted" />
+            <Tag className="h-5 w-5 shrink-0 text-ink-muted" />
             <div>
               <h2 className="text-lg font-semibold text-ink">Quick-Tap POS Catalog</h2>
               <p className="text-xs text-ink-muted">
@@ -677,31 +704,35 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
         {/* Add Item Form */}
         <form
           onSubmit={handleAddItem}
-          className="mt-5 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-recess p-3"
+          className={`mt-5 rounded-xl border border-line bg-recess p-3 ${ITEM_FORM_CLASS}`}
         >
-          <SquareImagePicker
-            value={newItemImage}
-            onChange={setNewItemImage}
-            label={newItemName.trim() || 'new item'}
-            disabled={itemBusy}
-            sizeClassName="h-9 w-9"
-            onError={setItemError}
-          />
           <input
             type="text"
             value={newItemName}
             onChange={(e) => setNewItemName(e.target.value)}
             placeholder="Item name (e.g. Sticker Pack)"
             aria-label="Item name"
-            className="tm-input order-first w-full min-w-[8rem] flex-none rounded-lg px-3 py-2 text-xs sm:order-none sm:w-auto sm:flex-[3]"
+            className="tm-input col-span-2 min-h-[44px] w-full rounded-lg px-3 py-2 text-xs sm:min-h-0 sm:w-auto sm:min-w-[8rem] sm:flex-[3]"
           />
-          <IdrInput
-            aria-label="Item price"
-            value={newItemPriceRaw ? parseIdrInput(newItemPriceRaw) : null}
-            onValueChange={(v) => setNewItemPriceRaw(v === null ? '' : String(v))}
-            placeholder="15.000"
-            className="min-w-0 flex-1 sm:min-w-[7rem] sm:flex-[2]"
-          />
+          <div className="col-span-2 flex items-center gap-2 sm:contents">
+            <div className="shrink-0 sm:-order-1">
+              <SquareImagePicker
+                value={newItemImage}
+                onChange={setNewItemImage}
+                label={newItemName.trim() || 'new item'}
+                disabled={itemBusy}
+                sizeClassName="h-11 w-11 sm:h-9 sm:w-9"
+                onError={setItemError}
+              />
+            </div>
+            <IdrInput
+              aria-label="Item price"
+              value={newItemPriceRaw ? parseIdrInput(newItemPriceRaw) : null}
+              onValueChange={(v) => setNewItemPriceRaw(v === null ? '' : String(v))}
+              placeholder="15.000"
+              className="min-h-[44px] min-w-0 flex-1 sm:min-h-0 sm:min-w-[7rem] sm:flex-[2]"
+            />
+          </div>
           <input
             type="text"
             inputMode="numeric"
@@ -710,12 +741,12 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
             placeholder="Stock: ∞"
             aria-label="Stock (optional, blank = Unlimited)"
             title="Optional stock count. Leave blank for Unlimited."
-            className="tm-input w-24 shrink-0 rounded-lg px-3 py-2 text-xs tabular-nums"
+            className="tm-input min-h-[44px] w-full min-w-0 rounded-lg px-3 py-2 text-xs tabular-nums sm:min-h-0 sm:w-24 sm:shrink-0"
           />
           <button
             type="submit"
             disabled={itemBusy}
-            className="tm-btn-primary shrink-0 gap-1 rounded-lg px-3 py-2 text-xs"
+            className="tm-btn-primary order-last col-span-2 min-h-[44px] gap-1 rounded-lg px-3 py-2 text-xs sm:order-none sm:min-h-0 sm:shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
             Add
@@ -754,44 +785,50 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                   }`}
                 >
                   {isEditing ? (
-                    <div className="flex w-full flex-wrap items-center gap-2">
-                      <SquareImagePicker
-                        value={editItemImage}
-                        onChange={setEditItemImage}
-                        label={editItemName.trim() || item.item_name}
-                        disabled={itemBusy}
-                        sizeClassName="h-8 w-8"
-                        onError={setItemError}
-                      />
+                    <div className={`w-full ${ITEM_FORM_CLASS}`}>
                       <input
                         type="text"
                         value={editItemName}
                         onChange={(e) => setEditItemName(e.target.value)}
                         aria-label="Edit item name"
-                        className="tm-input order-first w-full flex-none rounded-lg px-2.5 py-1.5 text-xs sm:order-none sm:w-auto sm:flex-1"
+                        className="tm-input col-span-2 min-h-[44px] w-full rounded-lg px-2.5 py-1.5 text-xs sm:min-h-0 sm:w-auto sm:flex-1"
                       />
-                      <IdrInput
-                        aria-label="Edit item price"
-                        value={editItemPriceRaw ? parseIdrInput(editItemPriceRaw) : null}
-                        onValueChange={(v) => setEditItemPriceRaw(v === null ? '' : String(v))}
-                        className="min-w-0 flex-1 sm:w-36 sm:flex-none"
-                        inputClassName="py-1.5"
-                      />
+                      <div className="col-span-2 flex items-center gap-2 sm:contents">
+                        <div className="shrink-0 sm:-order-1">
+                          <SquareImagePicker
+                            value={editItemImage}
+                            onChange={setEditItemImage}
+                            label={editItemName.trim() || item.item_name}
+                            disabled={itemBusy}
+                            sizeClassName="h-11 w-11 sm:h-8 sm:w-8"
+                            onError={setItemError}
+                          />
+                        </div>
+                        <IdrInput
+                          aria-label="Edit item price"
+                          value={editItemPriceRaw ? parseIdrInput(editItemPriceRaw) : null}
+                          onValueChange={(v) => setEditItemPriceRaw(v === null ? '' : String(v))}
+                          className="min-h-[44px] min-w-0 flex-1 sm:min-h-0 sm:w-36 sm:flex-none"
+                          inputClassName="py-1.5"
+                        />
+                      </div>
                       <button
                         type="button"
                         onClick={() => void handleSaveEditItem(item.id)}
-                        className="rounded-lg bg-brand p-1.5 text-on-brand hover:bg-brand-hover"
+                        className={`${EDIT_BUTTON_CLASS} bg-brand text-on-brand hover:bg-brand-hover`}
                         aria-label="Save item edit"
                       >
                         <Check className="h-3.5 w-3.5" />
+                        <span className="sm:hidden">Save</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditingItemId(null)}
-                        className="rounded-lg border border-line bg-raised p-1.5 text-ink-muted hover:text-ink"
+                        className={`${EDIT_BUTTON_CLASS} border border-line bg-raised text-ink-muted hover:text-ink`}
                         aria-label="Cancel item edit"
                       >
                         <X className="h-3.5 w-3.5" />
+                        <span className="sm:hidden">Cancel</span>
                       </button>
                       <ItemTypeFields
                         label="Edit item"
@@ -800,6 +837,7 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
                         albums={photoPacks.albums}
                         disabled={itemBusy}
                         onCreateAlbum={openNewPackForm}
+                        typeClassName="col-span-2"
                       />
                     </div>
                   ) : (
@@ -925,11 +963,14 @@ export const BoothSetupPanel: React.FC<BoothSetupPanelProps> = ({
       </section>
 
       <DigitalPackManager
-        boothId={booth.id}
+        tenantId={brandId}
         packs={photoPacks}
         creating={creatingPack}
         onCreatingChange={setCreatingPack}
       />
+
+      {/* At an event these are on the Supporters tab, next to the board they change. */}
+      {!atEvent && <BrandFanmeetSettings tenantId={brandId} onDatasetChange={onDatasetChange} />}
     </div>
   );
 };

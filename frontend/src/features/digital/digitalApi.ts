@@ -41,10 +41,10 @@ import {
 
 const DEMO_UPLOAD_PREFIX = 'demo-upload:';
 
-const albumsPath = (boothId: string) => `/api/booths/${encodeURIComponent(boothId)}/albums`;
-const albumPath = (boothId: string, albumId: string) => `${albumsPath(boothId)}/${encodeURIComponent(albumId)}`;
-const photoPath = (boothId: string, albumId: string, photoId: string) =>
-  `${albumPath(boothId, albumId)}/photos/${encodeURIComponent(photoId)}`;
+const albumsPath = (tenantId: string) => `/api/tenants/${encodeURIComponent(tenantId)}/albums`;
+const albumPath = (tenantId: string, albumId: string) => `${albumsPath(tenantId)}/${encodeURIComponent(albumId)}`;
+const photoPath = (tenantId: string, albumId: string, photoId: string) =>
+  `${albumPath(tenantId, albumId)}/photos/${encodeURIComponent(photoId)}`;
 
 /**
  * Like requestWithFallback, except that someone signed in to the real backend
@@ -80,8 +80,8 @@ async function demoView<T>(view: (ds: DemoSeedDataset, previewUrl: PreviewUrl) =
   return view(ds, await demoPreviewUrls(ds.digital_album_photos.map((p) => p.id)));
 }
 
-const demoDetail = (boothId: string, albumId: string) =>
-  demoView((ds, previewUrl) => demoAlbumDetail(ds, boothId, albumId, resolveCurrentLocalUserId(), previewUrl));
+const demoDetail = (tenantId: string, albumId: string) =>
+  demoView((ds, previewUrl) => demoAlbumDetail(ds, tenantId, albumId, resolveCurrentLocalUserId(), previewUrl));
 
 async function photoLink(photoId: string, variant: PhotoVariant): Promise<PhotoLink> {
   const kind = variant === 'master' ? 'download-url' : 'preview-url';
@@ -100,60 +100,60 @@ export const digitalApi = {
   // -------------------------------------------------------------------------
   // Seller
   // -------------------------------------------------------------------------
-  async getBoothAlbums(boothId: string): Promise<AlbumsResponse> {
-    const res = await request<AlbumsResponse>(albumsPath(boothId), { method: 'GET' }, () =>
-      demoView((ds, previewUrl) => demoListAlbums(ds, boothId, resolveCurrentLocalUserId(), previewUrl))
+  async getBoothAlbums(tenantId: string): Promise<AlbumsResponse> {
+    const res = await request<AlbumsResponse>(albumsPath(tenantId), { method: 'GET' }, () =>
+      demoView((ds, previewUrl) => demoListAlbums(ds, tenantId, resolveCurrentLocalUserId(), previewUrl))
     );
     return { ...res, albums: res.albums.map(withCoverLink) };
   },
 
-  async createAlbum(boothId: string, fields: AlbumFields): Promise<AlbumDetail> {
+  async createAlbum(tenantId: string, fields: AlbumFields): Promise<AlbumDetail> {
     return withAlbumLinks(
-      await request<AlbumDetail>(albumsPath(boothId), { method: 'POST', body: JSON.stringify(fields) }, () =>
+      await request<AlbumDetail>(albumsPath(tenantId), { method: 'POST', body: JSON.stringify(fields) }, () =>
         demoDetail(
-          boothId,
-          mutateLocalDataset((prev) => demoCreateAlbum(prev, boothId, fields, resolveCurrentLocalUserId()))
+          tenantId,
+          mutateLocalDataset((prev) => demoCreateAlbum(prev, tenantId, fields, resolveCurrentLocalUserId()))
         )
       )
     );
   },
 
-  async getAlbum(boothId: string, albumId: string): Promise<AlbumDetail> {
+  async getAlbum(tenantId: string, albumId: string): Promise<AlbumDetail> {
     return withAlbumLinks(
-      await request<AlbumDetail>(albumPath(boothId, albumId), { method: 'GET' }, () => demoDetail(boothId, albumId))
+      await request<AlbumDetail>(albumPath(tenantId, albumId), { method: 'GET' }, () => demoDetail(tenantId, albumId))
     );
   },
 
-  async updateAlbum(boothId: string, albumId: string, change: UpdateAlbumRequest): Promise<AlbumDetail> {
+  async updateAlbum(tenantId: string, albumId: string, change: UpdateAlbumRequest): Promise<AlbumDetail> {
     return withAlbumLinks(
       await request<AlbumDetail>(
-        albumPath(boothId, albumId),
+        albumPath(tenantId, albumId),
         { method: 'PATCH', body: JSON.stringify(change) },
         () =>
           demoDetail(
-            boothId,
-            mutateLocalDataset((prev) => demoUpdateAlbum(prev, boothId, albumId, change, resolveCurrentLocalUserId()))
+            tenantId,
+            mutateLocalDataset((prev) => demoUpdateAlbum(prev, tenantId, albumId, change, resolveCurrentLocalUserId()))
           )
       )
     );
   },
 
-  async deleteAlbum(boothId: string, albumId: string): Promise<void> {
-    await request<unknown>(albumPath(boothId, albumId), { method: 'DELETE' }, () =>
+  async deleteAlbum(tenantId: string, albumId: string): Promise<void> {
+    await request<unknown>(albumPath(tenantId, albumId), { method: 'DELETE' }, () =>
       deleteDemoFiles(
-        mutateLocalDataset((prev) => demoDeleteAlbum(prev, boothId, albumId, resolveCurrentLocalUserId()))
+        mutateLocalDataset((prev) => demoDeleteAlbum(prev, tenantId, albumId, resolveCurrentLocalUserId()))
       )
     );
   },
 
   /** Checks every limit, books the space and returns one upload link per file. */
-  async startPhotoUpload(boothId: string, albumId: string, photo: CreatePhotoRequest): Promise<PhotoUploadIntent> {
+  async startPhotoUpload(tenantId: string, albumId: string, photo: CreatePhotoRequest): Promise<PhotoUploadIntent> {
     const intent = await request<PhotoUploadIntent>(
-      `${albumPath(boothId, albumId)}/photos`,
+      `${albumPath(tenantId, albumId)}/photos`,
       { method: 'POST', body: JSON.stringify(photo) },
       () => {
         const photoId = mutateLocalDataset((prev) =>
-          demoReservePhoto(prev, boothId, albumId, photo, resolveCurrentLocalUserId())
+          demoReservePhoto(prev, tenantId, albumId, photo, resolveCurrentLocalUserId())
         );
         const upload = (variant: PhotoVariant): SignedUpload => ({
           url: `${DEMO_UPLOAD_PREFIX}${photoId}/${variant}`,
@@ -181,31 +181,31 @@ export const digitalApi = {
     await putFile(upload, file, options);
   },
 
-  async completePhotoUpload(boothId: string, albumId: string, photoId: string): Promise<AlbumDetail> {
+  async completePhotoUpload(tenantId: string, albumId: string, photoId: string): Promise<AlbumDetail> {
     return withAlbumLinks(
-      await request<AlbumDetail>(`${photoPath(boothId, albumId, photoId)}/complete`, { method: 'POST' }, () => {
-        mutateLocalDataset((prev) => demoConfirmPhoto(prev, boothId, albumId, photoId, resolveCurrentLocalUserId()));
-        return demoDetail(boothId, albumId);
+      await request<AlbumDetail>(`${photoPath(tenantId, albumId, photoId)}/complete`, { method: 'POST' }, () => {
+        mutateLocalDataset((prev) => demoConfirmPhoto(prev, tenantId, albumId, photoId, resolveCurrentLocalUserId()));
+        return demoDetail(tenantId, albumId);
       })
     );
   },
 
   /** Also cancels an upload that has not finished. */
-  async deletePhoto(boothId: string, albumId: string, photoId: string): Promise<void> {
-    await request<unknown>(photoPath(boothId, albumId, photoId), { method: 'DELETE' }, () => {
-      mutateLocalDataset((prev) => demoDeletePhoto(prev, boothId, albumId, photoId, resolveCurrentLocalUserId()));
+  async deletePhoto(tenantId: string, albumId: string, photoId: string): Promise<void> {
+    await request<unknown>(photoPath(tenantId, albumId, photoId), { method: 'DELETE' }, () => {
+      mutateLocalDataset((prev) => demoDeletePhoto(prev, tenantId, albumId, photoId, resolveCurrentLocalUserId()));
       return deleteDemoFiles([photoId]);
     });
   },
 
-  async reorderPhotos(boothId: string, albumId: string, photoIds: readonly string[]): Promise<AlbumDetail> {
+  async reorderPhotos(tenantId: string, albumId: string, photoIds: readonly string[]): Promise<AlbumDetail> {
     return withAlbumLinks(
       await request<AlbumDetail>(
-        `${albumPath(boothId, albumId)}/photos/order`,
+        `${albumPath(tenantId, albumId)}/photos/order`,
         { method: 'PUT', body: JSON.stringify({ photo_ids: photoIds }) },
         () => {
-          mutateLocalDataset((prev) => demoReorderPhotos(prev, boothId, albumId, photoIds, resolveCurrentLocalUserId()));
-          return demoDetail(boothId, albumId);
+          mutateLocalDataset((prev) => demoReorderPhotos(prev, tenantId, albumId, photoIds, resolveCurrentLocalUserId()));
+          return demoDetail(tenantId, albumId);
         }
       )
     );

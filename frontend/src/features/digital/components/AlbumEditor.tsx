@@ -13,7 +13,7 @@ import { PhotoDropzone } from './PhotoDropzone';
 import { UploadList } from './UploadList';
 
 interface AlbumEditorProps {
-  boothId: string;
+  tenantId: string;
   albumId: string;
   onBack: () => void;
   onChanged: (detail: AlbumDetail) => void;
@@ -21,7 +21,7 @@ interface AlbumEditorProps {
 }
 
 /** One photo pack: its text, uploads, cover, order and deletion. */
-export const AlbumEditor: React.FC<AlbumEditorProps> = ({ boothId, albumId, onBack, onChanged, onDeleted }) => {
+export const AlbumEditor: React.FC<AlbumEditorProps> = ({ tenantId, albumId, onBack, onChanged, onDeleted }) => {
   const [detail, setDetail] = useState<AlbumDetail | null>(null);
   const [draft, setDraft] = useState<{ title: string; description: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -29,7 +29,7 @@ export const AlbumEditor: React.FC<AlbumEditorProps> = ({ boothId, albumId, onBa
   const [optimize, setOptimize] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
-  const queue = uploadQueueFor(boothId, albumId);
+  const queue = uploadQueueFor(tenantId, albumId);
   const uploads = useSyncExternalStore(queue.subscribe, queue.getSnapshot);
 
   const apply = useCallback(
@@ -59,8 +59,8 @@ export const AlbumEditor: React.FC<AlbumEditorProps> = ({ boothId, albumId, onBa
   );
 
   useEffect(() => {
-    void run(() => digitalApi.getAlbum(boothId, albumId));
-  }, [run, boothId, albumId]);
+    void run(() => digitalApi.getAlbum(tenantId, albumId));
+  }, [run, tenantId, albumId]);
 
   // Every finished upload brings the album's newest state along. What the queue
   // already held when this screen opened is older than the fetch above.
@@ -106,7 +106,7 @@ export const AlbumEditor: React.FC<AlbumEditorProps> = ({ boothId, albumId, onBa
     setBusy(true);
     setError(null);
     try {
-      await digitalApi.deleteAlbum(boothId, albumId);
+      await digitalApi.deleteAlbum(tenantId, albumId);
       onDeleted();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'This photo pack could not be deleted.');
@@ -143,7 +143,7 @@ export const AlbumEditor: React.FC<AlbumEditorProps> = ({ boothId, albumId, onBa
         onSubmit={(e) => {
           e.preventDefault();
           void run(() =>
-            digitalApi.updateAlbum(boothId, albumId, {
+            digitalApi.updateAlbum(tenantId, albumId, {
               title: fields.title.trim(),
               description: fields.description.trim(),
             })
@@ -213,15 +213,15 @@ export const AlbumEditor: React.FC<AlbumEditorProps> = ({ boothId, albumId, onBa
               // Show the new order at once; the server's answer confirms it.
               const byId = new Map(photos.map((p) => [p.id, p]));
               setDetail({ ...detail, photos: photoIds.flatMap((id) => byId.get(id) ?? []) });
-              void run(() => digitalApi.reorderPhotos(boothId, albumId, photoIds)).then((saved) => {
+              void run(() => digitalApi.reorderPhotos(tenantId, albumId, photoIds)).then((saved) => {
                 if (!saved) setDetail(detail);
               });
             }}
-            onCover={(photoId) => void run(() => digitalApi.updateAlbum(boothId, albumId, { cover_photo_id: photoId }))}
+            onCover={(photoId) => void run(() => digitalApi.updateAlbum(tenantId, albumId, { cover_photo_id: photoId }))}
             onDelete={(photoId) =>
               void run(async () => {
-                await digitalApi.deletePhoto(boothId, albumId, photoId);
-                return digitalApi.getAlbum(boothId, albumId);
+                await digitalApi.deletePhoto(tenantId, albumId, photoId);
+                return digitalApi.getAlbum(tenantId, albumId);
               })
             }
           />

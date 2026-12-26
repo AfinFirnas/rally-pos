@@ -34,10 +34,11 @@ await build({
   // react-dom/server (component tests) is CommonJS and require()s Node built-ins.
   // The alias keeps clear of bundled packages that import createRequire themselves (fflate).
   banner: {
-    js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);",
+    js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url); globalThis.__viteEnv = {};",
   },
-  // import.meta.env is Vite-only; tests always run in standalone Demo Mode.
-  define: { 'import.meta.env': '{}' },
+  // import.meta.env is Vite-only; tests run in standalone Demo Mode, except
+  // where a file imports src/testing/liveApi.ts first.
+  define: { 'import.meta.env': 'globalThis.__viteEnv' },
 });
 
 const bundles = entryPoints.map((entry) =>

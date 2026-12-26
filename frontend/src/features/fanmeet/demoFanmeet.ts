@@ -6,6 +6,7 @@
  */
 import { ApiHttpError } from '../../services/api/http';
 import { demoFanmeetSettings, findBooth, rankSupporters, requireBoothOwner } from '../sales/demoSupporters';
+import { requireOwnBrand } from '../sales/demoBrands';
 import type { SupporterScope } from '../sales/supporterContracts';
 import {
   FANMEET_BOOTH_NOT_FOUND_MESSAGE,
@@ -135,13 +136,11 @@ function goalError(goal: NonNullable<FanmeetSettingsChange['fanmeet_goal']>): st
 }
 
 /** Save what was sent; a null goal / tiers means "remove" and "use the defaults". */
-export function demoSaveFanmeetSettings(
+function saveSettings(
   ds: DemoSeedDataset,
-  boothId: string,
-  change: FanmeetSettingsChange,
-  userId: string
+  brand: Tenant,
+  change: FanmeetSettingsChange
 ): { next: DemoSeedDataset; result: FanmeetSettings } {
-  const { brand } = requireBoothOwner(ds, boothId, userId);
   const problem =
     (change.fanmeet_goal && goalError(change.fanmeet_goal)) ||
     (change.supporter_tiers && supporterTiersError(change.supporter_tiers));
@@ -164,3 +163,17 @@ export function demoSaveFanmeetSettings(
     result: demoFanmeetSettings(saved),
   };
 }
+
+export const demoSaveFanmeetSettings = (
+  ds: DemoSeedDataset,
+  boothId: string,
+  change: FanmeetSettingsChange,
+  userId: string
+) => saveSettings(ds, requireBoothOwner(ds, boothId, userId).brand, change);
+
+export const demoSaveBrandFanmeetSettings = (
+  ds: DemoSeedDataset,
+  tenantId: string,
+  change: FanmeetSettingsChange,
+  userId: string
+) => saveSettings(ds, requireOwnBrand(ds, tenantId, userId), change);

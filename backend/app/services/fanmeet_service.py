@@ -40,6 +40,7 @@ from ..schema_modules.fanmeet import (
     MyFanmeetStandingOut,
     SupporterTierSetting,
 )
+from ..schema_modules.supporters import UpdateSupporterSettingsRequest
 from .standings_service import migration_017_missing, require_standings
 
 Row = dict[str, Any]
@@ -226,3 +227,15 @@ def save_settings(
     except pg_errors.CheckViolation as exc:
         # The database only refuses a checked value ('top20') before migration 017.
         raise migration_017_missing() from exc
+
+
+def save_requested_settings(cur: Cursor[Row], brand_id: Any, payload: UpdateSupporterSettingsRequest) -> FanmeetSettingsOut:
+    return save_settings(
+        cur,
+        brand_id,
+        visibility=payload.supporter_board_visibility,
+        goal=payload.fanmeet_goal,
+        goal_sent=payload.goal_sent,
+        tiers=payload.supporter_tiers,
+        tiers_sent=payload.tiers_sent,
+    )
