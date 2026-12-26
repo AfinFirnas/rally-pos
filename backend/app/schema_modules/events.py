@@ -180,7 +180,7 @@ class CreateEventRequest(EventScheduleFields):
     description: str = Field(default="", max_length=EVENT_DESCRIPTION_MAX_LENGTH)
     min_stamp_spend_idr: int = Field(ge=0, le=MAX_EVENT_IDR_SETTING)
     admin_void_pin: str = Field(min_length=4, max_length=32)
-    # Left out: ticket-only when the event verifies tickets, else open.
+    # Left out: open, also when the event verifies tickets.
     check_in_mode: CheckInMode | None = None
     cold_bounty_multiplier: float = Field(default=1.5, ge=1.0, le=5.0)
     hidden_bounty_bonus_idr: int = Field(default=25000, ge=0, le=MAX_EVENT_IDR_SETTING)

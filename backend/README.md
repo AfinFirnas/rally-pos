@@ -315,6 +315,24 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs` (only wit
 
 ## Production Checklist
 
+### A clean production database
+
+`scripts\setup-production-db.ps1` creates the database without any demo data. It needs PostgreSQL 16+ on the server and asks for the `postgres` password. From the project folder:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File backend\scripts\setup-production-db.ps1
+```
+
+It creates a database user that owns only this database, loads `schema.sql` (never `seed.sql`), checks that the result is complete and empty, and writes `backend\.env` with new random secrets. It stops when the database already exists, and never overwrites a `backend\.env`: the new values then go to `backend\.env.new`. No migrations are needed afterwards.
+
+Set `CORS_ORIGINS`, `ALLOWED_HOSTS` and the `SMTP_*` values in that file and start the API. Nobody can create events yet: sign up in the app, enter the emailed code, then make that account the organizer:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File backend\scripts\setup-production-db.ps1 -GrantOrganizer you@example.com
+```
+
+`-Database`, `-AppUser`, `-DbHost`, `-Port`, `-AdminUser` and `-PgBin` change the defaults.
+
 **API**
 
 - [ ] `APP_ENV=production`, a random `JWT_SECRET` of 32+ characters, `TICKETING_MASTER_KEY` set, `ALLOW_DEMO_LOGIN` unset. Demo accounts and demo ticket codes from `seed.sql` do not belong in a production database.
@@ -328,7 +346,7 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs` (only wit
 
   `--forwarded-allow-ips` is the address of **your proxy**, never `*`: with `*` anybody can invent an address and slip past the limits.
 - [ ] The database user owns only this database (no superuser), and PostgreSQL is not reachable from the internet.
-- [ ] Migrations up to 019 applied.
+- [ ] Migrations up to 019 applied (a database made with the script above already has them).
 - [ ] `EMAIL_DELIVERY_MODE=smtp` with the `SMTP_*` settings, tried with a real sign-up. Without them nobody new can sign up. The sender's daily limit covers the visitors you expect.
 - [ ] `ENABLE_GOOGLE_SSO` unset or `false`.
 - [ ] No event still has the old default Void PIN, which every booth could read on its own void screen. New events get a random one; for older events:
