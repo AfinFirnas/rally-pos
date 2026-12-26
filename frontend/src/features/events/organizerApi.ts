@@ -4,6 +4,7 @@
  * that mirrors backend/app/events/routes/{organizer,bounties}.py.
  */
 import { buildBoothMap, isOrganizerOwnedBooth, upsertById } from '../../lib/booths';
+import { BOUNTIES_DISABLED_MESSAGE, isBountiesEnabled } from '../../lib/bounties';
 import { formatIdr } from '../sales/ledgerEngine';
 import { getLocalSessionUserId } from '../../services/api/authStorage';
 import { ApiHttpError, requestWithFallback } from '../../services/api/http';
@@ -26,6 +27,7 @@ import {
   type EventStatusResponse,
   type FloorTrafficResponse,
 } from './eventContracts';
+import { checkEventChanges, type EventChanges } from './eventEdit';
 import { normalizeEventSchedule, type EventSchedule } from './eventSchedule';
 import { computeFloorTraffic } from './floorTraffic';
 import { defaultConfigView } from './ticketVerification';
@@ -125,6 +127,14 @@ function adminAnnouncement(
   };
 }
 
+/** A Demo Mode bounty call: refused like the server's while bounties are off. */
+function whileBountiesAreOn<T>(run: () => T): () => T {
+  return () => {
+    if (!isBountiesEnabled()) throw new ApiHttpError(BOUNTIES_DISABLED_MESSAGE, 404);
+    return run();
+  };
+}
+
 function withAnnouncement(messages: EventChatMessage[], announcement: EventChatMessage | null): EventChatMessage[] {
   return announcement ? [announcement, ...messages] : messages;
 }
@@ -154,21 +164,25 @@ function parseSchedule(payload: CreateEventRequest): EventSchedule {
   }
 }
 
+/** The backend's answer to a PATCH: its checks, and a one-day event stores no end date. */
+function withEventChanges(event: Event, changes: EventChanges): Event {
+  try {
+    checkEventChanges(changes);
+    const next = { ...event, ...changes, updated_at: new Date().toISOString() };
+    return { ...next, ...normalizeEventSchedule(next) };
+  } catch (err) {
+    throw new ApiHttpError(err instanceof Error ? err.message : 'Invalid event settings.', 422);
+  }
+}
+
 /** PATCH the given event fields; the rest stays unchanged. */
-async function patchEvent(
-  eventId: string,
-  changes: Partial<Pick<Event, 'meetup_locations' | 'check_in_mode'>>
-): Promise<{ event: Event }> {
+async function patchEvent(eventId: string, changes: EventChanges): Promise<{ event: Event }> {
   const response = await requestWithFallback<{ event: Event }>(
     `/api/organizer/events/${encodeURIComponent(eventId)}`,
     { method: 'PATCH', body: JSON.stringify(changes) },
     () =>
       mutateLocalDataset((prev) => {
-        const { events, updated } = updateEvent(prev, eventId, (event) => ({
-          ...event,
-          ...changes,
-          updated_at: new Date().toISOString(),
-        }));
+        const { events, updated } = updateEvent(prev, eventId, (event) => withEventChanges(event, changes));
         return { next: { ...prev, events }, result: { event: updated } };
       })
   );
@@ -240,6 +254,11 @@ export const organizerApi = {
       }
     );
     return { event: normalizeEventMeetupLocations(response.event) };
+  },
+
+  /** Edit Event: title, schedule, min spend, entry mode or a new Void PIN. */
+  async updateEventDetails(eventId: string, changes: EventChanges): Promise<{ event: Event }> {
+    return patchEvent(eventId, changes);
   },
 
   async updateEventMeetupLocations(eventId: string, meetupLocations: string[]): Promise<{ event: Event }> {
@@ -331,7 +350,7 @@ export const organizerApi = {
     return requestWithFallback<ColdBountyResponse>(
       `/api/organizer/events/${encodeURIComponent(eventId)}/cold-bounty`,
       { method: 'POST', body: JSON.stringify(payload) },
-      () =>
+      whileBountiesAreOn(() =>
         mutateLocalDataset((prev) => {
           const durationMinutes = payload.duration_minutes ?? DEFAULT_COLD_BOUNTY_MINUTES;
           const expiresIso = new Date(Date.now() + durationMinutes * 60_000).toISOString();
@@ -378,6 +397,7 @@ export const organizerApi = {
             result: { tenant_events: updatedBooths, announcement },
           };
         })
+      )
     );
   },
 
@@ -385,7 +405,7 @@ export const organizerApi = {
     return requestWithFallback<{ tenant_event: TenantEvent }>(
       `/api/organizer/events/${encodeURIComponent(eventId)}/cold-bounty/${encodeURIComponent(tenantEventId)}`,
       { method: 'DELETE' },
-      () =>
+      whileBountiesAreOn(() =>
         mutateLocalDataset((prev) => {
           const booth = prev.tenant_events.find((te) => te.id === tenantEventId && te.event_id === eventId);
           if (!booth) throw new ApiHttpError(BOOTH_NOT_FOUND_MESSAGE, 404);
@@ -395,6 +415,7 @@ export const organizerApi = {
             result: { tenant_event: updated },
           };
         })
+      )
     );
   },
 
@@ -402,7 +423,7 @@ export const organizerApi = {
     return requestWithFallback<{ tenant_event: TenantEvent }>(
       `/api/organizer/booths/${encodeURIComponent(tenantEventId)}/hidden-bounty`,
       { method: 'PATCH', body: JSON.stringify({ is_hidden_bounty: isHiddenBounty }) },
-      () =>
+      whileBountiesAreOn(() =>
         mutateLocalDataset((prev) => {
           const booth = prev.tenant_events.find((te) => te.id === tenantEventId);
           if (!booth) throw new ApiHttpError(BOOTH_NOT_FOUND_MESSAGE, 404);
@@ -415,6 +436,7 @@ export const organizerApi = {
             result: { tenant_event: updated },
           };
         })
+      )
     );
   },
 
@@ -423,7 +445,7 @@ export const organizerApi = {
     return requestWithFallback<{ tenant_events: TenantEvent[] }>(
       `/api/organizer/events/${encodeURIComponent(eventId)}/hidden-bounty/rotate`,
       { method: 'POST', body: JSON.stringify({ count }) },
-      () =>
+      whileBountiesAreOn(() =>
         mutateLocalDataset((prev) => {
           const excluded = organizerBoothIds(prev, eventId);
           const eventBooths = prev.tenant_events.filter((te) => te.event_id === eventId && !excluded.has(te.id));
@@ -443,6 +465,7 @@ export const organizerApi = {
           });
           return { next: { ...prev, tenant_events }, result: { tenant_events: updatedEventBooths } };
         })
+      )
     );
   },
 };

@@ -519,7 +519,7 @@ function BoothPosSettings() {
       <div className="divide-y divide-line">
         <SegmentedSetting
           label="POS Sound Effects"
-          hint="Taps, charge chimes and bounty fanfares. Same switch as the speaker in the Event Hub bar."
+          hint="Taps and charge chimes. Same switch as the speaker in the Event Hub bar."
           value={soundMuted ? 'off' : 'on'}
           onChange={(v) => setSoundMuted(v === 'off')}
           options={[
@@ -539,7 +539,7 @@ function BoothPosSettings() {
         />
         <SegmentedSetting
           label="Catalog Density"
-          hint="Compact uses shorter tiles and an extra column on wide screens for big menus."
+          hint="Compact uses smaller text and a fourth column on wide screens for big menus."
           value={density}
           onChange={setDensity}
           options={[

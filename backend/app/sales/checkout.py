@@ -19,7 +19,7 @@ from fastapi import HTTPException, status
 from psycopg import Connection, Cursor, DataError, errors as pg_errors
 
 from .. import limits, rate_limit
-from ..config import settings
+from ..config import bounties_enabled, settings
 from ..digital.entitlements import grant_for_sale, unlocked_by_sale
 from ..events.attendance import enroll_visitor, find_pass, is_open_event, ticket_needed
 from ..events.repo import fetch_event, require_event
@@ -353,6 +353,7 @@ def _process_visitor_sale(
         existing_booth_stamp=existing_booth_stamp,
         now=now,
         cooldown_seconds=settings.pos_cooldown_seconds,
+        bounties_enabled=bounties_enabled(),
     )
     if not calc.allowed:
         raise HTTPException(

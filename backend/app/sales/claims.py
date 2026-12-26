@@ -17,6 +17,7 @@ from typing import Any
 from fastapi import HTTPException, status
 from psycopg import Connection, Cursor, errors as pg_errors
 
+from ..config import bounties_enabled
 from ..digital.entitlements import grant_for_sale, revoke_for_sale, unlocked_by_sale
 from ..events.attendance import enroll_visitor, is_open_event, with_attendee_badge
 from ..events.repo import fetch_event
@@ -38,7 +39,7 @@ from . import sales_repo
 from .booths_repo import attach_total_buyers_one, fetch_booth_with_owner, strip_owner_columns
 from .checkout import unlocked_albums_out
 from .line_items import attach_transaction_items_one
-from .rules import calculate_dual_idr_checkout, evaluate_void_reversal, parse_timestamp
+from .rules import calculate_dual_idr_checkout, evaluate_void_reversal, parse_timestamp, stamp_keep_minimum
 from .walkup import (
     CLAIM_EXPIRED_MESSAGE,
     CLAIM_NOT_FOUND_MESSAGE,
@@ -225,6 +226,7 @@ def claim_walk_up_sale(cur: Cursor[Row], *, token: str, current_user: Row) -> tu
         existing_booth_stamp=existing_stamp is not None,
         now=parse_timestamp(tx["created_at"]),
         cooldown_seconds=0,
+        bounties_enabled=bounties_enabled(),
     )
 
     now = datetime.now(timezone.utc)
@@ -402,7 +404,11 @@ def _uncredit_claimant(cur: Cursor[Row], *, tx: Row, event: Row, now: datetime) 
     booth_stamp = _booth_stamp(cur, tx, tx["participant_id"])
     reversal = evaluate_void_reversal(
         tx_to_void=tx,
-        event_min_stamp_spend_idr=int(event["min_stamp_spend_idr"]),
+        event_min_stamp_spend_idr=stamp_keep_minimum(
+            event_min_stamp_spend_idr=int(event["min_stamp_spend_idr"]),
+            booth_stamp=booth_stamp,
+            participant_transactions=participant_txs,
+        ),
         participant_transactions=participant_txs,
         participant_has_booth_stamp=booth_stamp is not None,
     )

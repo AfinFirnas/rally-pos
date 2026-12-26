@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { withBounties } from '../../testing/bountiesOn';
 import type { TicketUid, Transaction, TransactionItem } from '../../types/types';
 import {
   addCatalogItem,
@@ -309,7 +310,7 @@ test('demo pills only offer real demo codes of the selected event', () => {
 // Organizer booths are never bounty targets (Demo Mode mirrors the backend)
 // ---------------------------------------------------------------------------
 
-test('Demo Mode excludes organizer-owned booths from bounties', async () => {
+test('Demo Mode excludes organizer-owned booths from bounties', () => withBounties(async () => {
   const { apiClient } = await import('../../services/apiClient');
   const { EVENT_IDS } = await import('../../db/seed');
   apiClient.resetLocalState();
@@ -332,7 +333,7 @@ test('Demo Mode excludes organizer-owned booths from bounties', async () => {
     apiClient.activateColdBounty(EVENT_IDS.ACTIVE_COMIFURO, { tenant_event_ids: [hqBooth], multiplier: 1.5 }),
     /No matching booths/
   );
-});
+}));
 
 test('QRIS image accepts only https links or inline images', async () => {
   const { isAcceptableQrisImage, loadQrisImage, saveQrisImage } = await import('../../lib/qrisImage');

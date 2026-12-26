@@ -871,7 +871,7 @@ Create a new draft convention event.
 ```
 
 ### `PATCH /api/organizer/events/:eventId`
-Partially update an event's configuration. Organizer only. Supports `meetup_locations` and the schedule fields `start_date`, `end_date`, `event_time`, `venue_location` (written only when sent; `null` / `""` clears; the date range is checked against the stored values).
+Partially update an event's configuration. Organizer only (`403` for everybody else). Supports the *Edit Event* fields below, `check_in_mode`, `meetup_locations` and the schedule fields `start_date`, `end_date`, `event_time`, `venue_location` (written only when sent; `null` / `""` clears; the date range is checked against the stored values).
 
 **Request Body:**
 ```json
@@ -882,6 +882,19 @@ Partially update an event's configuration. Organizer only. Supports `meetup_loca
 
 Rules:
 - Omitted (or `null`) fields are left unchanged; `{}` is a no-op that returns the current event. Lists are **never** reset to defaults implicitly.
+- **Edit Event (Phase 24):**
+
+  | Field | Also accepted as | Rules |
+  | --- | --- | --- |
+  | `name` | `title` | 2 to 120 characters, trimmed |
+  | `description` | | up to 5000 characters |
+  | `venue_location` | `venue` | up to 160 characters |
+  | `min_stamp_spend_idr` | `min_spend_idr` | whole Rupiah, 0 or more |
+  | `admin_void_pin` | `global_void_pin` | 4 to 6 digits. Blank or `null` keeps the current PIN; a new one replaces it at once |
+
+  A value outside these rules answers `422` and changes nothing.
+- A new `min_stamp_spend_idr` counts **from then on**. Stamps and sales are never touched. When a sale is voided or its claim is taken back, a stamp earned under an older, lower minimum is judged by the amount that earned it.
+- `Event.has_void_pin` tells an organizer whether a PIN is set. Only organizers get `admin_void_pin` itself; for everybody else it is blank and `has_void_pin` is `false`.
 - `meetup_locations`, when provided: each entry is trimmed; blank entries are rejected; case-insensitive duplicates are removed (first occurrence wins, order preserved); at least one location is required. Violations return `422` with a human-readable `error`.
 
 **Response (`200 OK`):**
@@ -962,6 +975,9 @@ Every booth registered at the event, quietest first, for the Floor Traffic Radar
 }
 ```
 Booths with `is_organizer_booth: true` cannot get a Cold-Booth Bounty.
+
+### Bounties are off by default (Phase 24)
+Without `ENABLE_BOUNTIES=true` the four bounty endpoints below answer an organizer `404` with `code: "BOUNTIES_DISABLED"` (`401` / `403` for everybody else, as before). Every `TenantEvent` then reads as having no bounty, and no sale earns bounty credit. The stored columns are kept as they are. The frontend hides its bounty screens unless it is built with `VITE_ENABLE_BOUNTIES=true`.
 
 ### `POST /api/organizer/events/:eventId/cold-bounty`
 Activate a timed Gold Cold-Booth Bounty boost on up to 3 low-traffic booths and broadcast a pinned announcement (booths are named by brand). Legacy key `tenant_ids` is accepted as an alias.

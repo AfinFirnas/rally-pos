@@ -17,6 +17,7 @@ import { useJoinSync } from '../../events/useJoinSync';
 import { TransactionItemsList } from '../components/TransactionItemsList';
 import { formatIdr } from '../ledgerEngine';
 import { stripCheckInPrefix, CHECK_IN_REQUIRED_PREFIX } from '../walkUp';
+import { isBountiesEnabled } from '../../../lib/bounties';
 import { upsertById } from '../../../lib/booths';
 import { soundFeedback } from '../../../lib/soundFeedback';
 import { ApiHttpError } from '../../../services/api/http';
@@ -292,7 +293,7 @@ const ClaimSuccess: React.FC<{ res: ClaimOrderResponse }> = ({ res }) => {
         {stampStatus}
       </div>
 
-      {res.hidden_bounty_triggered && (
+      {isBountiesEnabled() && res.hidden_bounty_triggered && (
         <p className="rounded-xl border border-gold/50 bg-gold/15 px-3 py-2 text-sm font-semibold text-gold-ink">
           Hidden bounty hit! Ask the seller for your surprise prize.
         </p>

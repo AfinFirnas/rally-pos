@@ -22,6 +22,7 @@ from unittest import mock
 import httpx
 from fastapi.testclient import TestClient
 
+from app import config
 from app.database import get_db, get_db_scope
 from app.identity.tokens import create_access_token
 from app.main import app
@@ -41,6 +42,11 @@ KITSUNE_BOOTH = "30000000-0000-4000-8000-000000000101"
 PIXEL_BOOTH = "30000000-0000-4000-8000-000000000102"
 STARLIGHT_BOOTH = "30000000-0000-4000-8000-000000000104"
 VOID_PIN = "123456"
+
+
+def bounties_on() -> Any:
+    """Patch: this server runs with ENABLE_BOUNTIES=true."""
+    return mock.patch.object(config, "settings", dataclasses.replace(config.settings, bounties_enabled=True))
 
 
 @unittest.skipUnless(

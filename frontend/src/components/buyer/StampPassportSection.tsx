@@ -1,6 +1,7 @@
 import React, { memo } from 'react';
 import { CheckCircle2, Lock, Sparkles, Zap } from 'lucide-react';
 import { formatIdr } from '../../features/sales/ledgerEngine';
+import { isBountiesEnabled } from '../../lib/bounties';
 import { resolveBoothStampImage } from '../../lib/stampBadge';
 import type { Event, EventBooth } from '../../types/types';
 import { CountdownText } from './CountdownText';
@@ -40,7 +41,7 @@ export const StampPassportSection: React.FC<StampPassportSectionProps> = memo(({
       id: 'remaining',
       label: `Left (${Math.max(0, eventBooths.length - stampedBoothIds.size)})`,
     },
-    { id: 'bounty', label: 'Gold Spotlight' },
+    ...(isBountiesEnabled() ? [{ id: 'bounty', label: 'Gold Spotlight' } as const] : []),
   ];
 
   const showCheckInCard = albumFilter === 'all' || albumFilter === (joined ? 'unlocked' : 'remaining');

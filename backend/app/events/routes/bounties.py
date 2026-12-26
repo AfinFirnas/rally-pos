@@ -2,6 +2,9 @@
 
 Organizer-owned booths (test / HQ booths) are never bounty targets. Every
 change is published to live clients after commit.
+
+Phase 24: while ENABLE_BOUNTIES is off (the default) all of it answers an
+organizer 404. The stored bounty columns stay as they are.
 """
 
 from __future__ import annotations
@@ -13,6 +16,8 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg import Connection, Cursor
 
+from ...api_error import ApiError
+from ...config import bounties_enabled
 from ...database import get_db
 from ...identity.dependencies import require_organizer
 from ...live_events import commit_and_publish
@@ -30,11 +35,19 @@ from ...sales.booths_repo import attach_total_buyers, attach_total_buyers_one
 from ..repo import event_exists, event_not_found, insert_admin_announcement
 from ..rules import organizer_owned_booth_ids
 
-router = APIRouter(prefix="/api/organizer", tags=["organizer"])
+BOOTH_NOT_FOUND = "Booth not found."
+BOUNTIES_DISABLED_MESSAGE = "Bounties are switched off."
+
+
+def require_bounties(_: dict[str, Any] = Depends(require_organizer)) -> None:
+    """Who is asking comes first: 401 and 403 stay as they are on every organizer route."""
+    if not bounties_enabled():
+        raise ApiError(status.HTTP_404_NOT_FOUND, "BOUNTIES_DISABLED", BOUNTIES_DISABLED_MESSAGE)
+
+
+router = APIRouter(prefix="/api/organizer", tags=["organizer"], dependencies=[Depends(require_bounties)])
 
 Row = dict[str, Any]
-
-BOOTH_NOT_FOUND = "Booth not found."
 
 
 def _booth_not_found() -> HTTPException:

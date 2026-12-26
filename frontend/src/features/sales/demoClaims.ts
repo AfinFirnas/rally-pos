@@ -4,7 +4,7 @@
  *   demoClaimOrder     a signed-in visitor binds a walk-up sale to their pass
  *   demoRevokeClaim    the booth (or an organizer) undoes a sniped claim and re-issues the QR
  */
-import { calculateDualIdrCheckout, evaluateVoidReversal } from './ledgerEngine';
+import { calculateDualIdrCheckout, evaluateVoidReversal, stampKeepMinimum } from './ledgerEngine';
 import { upsertById } from '../../lib/booths';
 import type { LiveEvent } from '../../lib/liveEvents';
 import {
@@ -305,12 +305,13 @@ function uncreditClaimant(
   }
 ): { next: DemoSeedDataset; updatedParticipant: EventParticipant; reversedStampId: string | null } {
   const boothStamp = findBoothStamp(prev, { participantId: participant.id, boothId: booth.id });
+  const participantTransactions = prev.transactions.filter(
+    (t) => t.event_id === event.id && t.participant_id === participant.id
+  );
   const reversal = evaluateVoidReversal({
     transactionToVoid: tx,
-    eventMinStampSpendIdr: event.min_stamp_spend_idr,
-    participantRemainingTransactions: prev.transactions.filter(
-      (t) => t.event_id === event.id && t.participant_id === participant.id
-    ),
+    eventMinStampSpendIdr: stampKeepMinimum(event.min_stamp_spend_idr, boothStamp, participantTransactions),
+    participantRemainingTransactions: participantTransactions,
     participantHasBoothStamp: Boolean(boothStamp),
   });
   const reversedStampId = reversal.shouldReverseBoothStamp && boothStamp ? boothStamp.id : null;

@@ -4,6 +4,7 @@ import { useSession } from '../../context/AppContext';
 import { isOpenEvent } from '../../features/events/attendance';
 import { isOrganizer } from '../../features/identity/roles';
 import { buildEventBooths } from '../../lib/booths';
+import { isBountiesEnabled, isBountyAnnouncement } from '../../lib/bounties';
 import { mergeEventMeetups } from '../../lib/eventScope';
 import { getMeetupStatus } from '../../lib/meetupTimers';
 import { soundFeedback } from '../../lib/soundFeedback';
@@ -145,6 +146,7 @@ export const EventGroupChatPanel: React.FC<EventGroupChatPanelProps> = ({
     () =>
       dataset.event_chat_messages
         .filter((m) => m.event_id === event.id && (hasJoined || m.message_type === 'admin_announcement'))
+        .filter((m) => isBountiesEnabled() || !isBountyAnnouncement(m))
         .sort((a, b) => Date.parse(b.created_at) - Date.parse(a.created_at)),
     [dataset.event_chat_messages, event.id, hasJoined]
   );

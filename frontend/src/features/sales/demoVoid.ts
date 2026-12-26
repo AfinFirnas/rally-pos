@@ -4,7 +4,7 @@
  * Booth owners always need the Organizer Admin PIN, organizers only when they
  * type one; 5 wrong PINs in 60 s lock the caller out (429).
  */
-import { evaluateVoidReversal } from './ledgerEngine';
+import { evaluateVoidReversal, stampKeepMinimum } from './ledgerEngine';
 import { upsertById } from '../../lib/booths';
 import { restoreStock } from './itemStock';
 import {
@@ -47,12 +47,13 @@ export function demoReverseSale(
   const boothStamp = participant
     ? findBoothStamp(prev, { eventId: tx.event_id, participantId: tx.participant_id, boothId: tx.tenant_event_id })
     : undefined;
+  const participantTransactions = participant
+    ? prev.transactions.filter((item) => item.event_id === tx.event_id && item.participant_id === tx.participant_id)
+    : [];
   const reversal = evaluateVoidReversal({
     transactionToVoid: tx,
-    eventMinStampSpendIdr: event.min_stamp_spend_idr,
-    participantRemainingTransactions: participant
-      ? prev.transactions.filter((item) => item.event_id === tx.event_id && item.participant_id === tx.participant_id)
-      : [],
+    eventMinStampSpendIdr: stampKeepMinimum(event.min_stamp_spend_idr, boothStamp, participantTransactions),
+    participantRemainingTransactions: participantTransactions,
     participantHasBoothStamp: Boolean(boothStamp),
   });
   if (!reversal.valid) {

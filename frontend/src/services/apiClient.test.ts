@@ -9,6 +9,7 @@ import {
   validateAntiFraudAndCooldown,
 } from '../features/sales/ledgerEngine';
 import { DEMO_SEED_DATA, EVENT_IDS, TENANT_EVENT_IDS, verifySeedIntegrity } from '../db/seed';
+import { withBounties } from '../testing/bountiesOn';
 import { apiClient } from './apiClient';
 
 test('seed integrity check passes with zero mismatches', () => {
@@ -24,7 +25,7 @@ test('ledgerEngine formats and parses IDR cleanly', () => {
   assert.equal(isValidEventQrCode(qr, true), true);
 });
 
-test('ledgerEngine enforces 180s same-booth cooldown and applies booth boosts, never a streak', () => {
+test('ledgerEngine enforces 180s same-booth cooldown and applies booth boosts, never a streak', () => withBounties(() => {
   const event = DEMO_SEED_DATA.events.find((e) => e.id === EVENT_IDS.ACTIVE_COMIFURO)!;
   const participant = {
     ...DEMO_SEED_DATA.event_participants.find((p) => p.event_id === event.id)!,
@@ -80,7 +81,7 @@ test('ledgerEngine enforces 180s same-booth cooldown and applies booth boosts, n
 
   assert.equal(cooldownBlocked.allowed, false);
   assert.ok(cooldownBlocked.remainingCooldownSeconds > 140);
-});
+}));
 
 test('apiClient standalone fallback supports demo check-in, POS checkout, idempotency, void, and meetups', async () => {
   apiClient.resetLocalState();

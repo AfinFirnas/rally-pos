@@ -297,6 +297,8 @@ class Settings:
     demo_login_enabled: bool
     # Off: Google sign-in would skip the emailed verification code.
     google_sso_enabled: bool
+    # Off: no booth is a bounty target, whatever its row still says (Phase 24).
+    bounties_enabled: bool
     email: EmailSettings
     kyuucon_sso: KyuuconSsoSettings
     storage: StorageSettings
@@ -323,6 +325,7 @@ def load_settings() -> Settings:
         pos_cooldown_seconds=_parse_int_env("POS_COOLDOWN_SECONDS", 10, minimum=0),
         demo_login_enabled=app_env in _DEV_ENVS and _env_flag("ALLOW_DEMO_LOGIN"),
         google_sso_enabled=_env_flag("ENABLE_GOOGLE_SSO"),
+        bounties_enabled=_env_flag("ENABLE_BOUNTIES"),
         email=_load_email(app_env),
         kyuucon_sso=_load_kyuucon_sso(app_env, cors_origins),
         storage=_load_storage(),
@@ -330,3 +333,8 @@ def load_settings() -> Settings:
 
 
 settings = load_settings()
+
+
+def bounties_enabled() -> bool:
+    """Read per call, so every caller follows the one setting."""
+    return settings.bounties_enabled

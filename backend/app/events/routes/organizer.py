@@ -35,6 +35,10 @@ router = APIRouter(prefix="/api/organizer", tags=["organizer"])
 Row = dict[str, Any]
 
 SCHEDULE_COLUMNS = ("start_date", "end_date", "event_time", "venue_location")
+# Set when given. Unlike the schedule, none of these can be cleared with null.
+EDITABLE_COLUMNS = (
+    "name", "description", "min_stamp_spend_idr", "admin_void_pin", "check_in_mode", "meetup_locations"
+)
 DEFAULT_VENUE_ZONES = ["Main Stage", "Photo Zone A", "Photo Zone B", "Cosplay Lounge"]
 MIGRATION_008_MISSING = (
     "Event date, time and location are not available yet: "
@@ -126,13 +130,13 @@ def create_event(
 
 def _event_changes(payload: UpdateEventRequest) -> Row:
     changes: Row = {}
-    if payload.meetup_locations is not None:
-        changes["meetup_locations"] = payload.meetup_locations
+    for col in EDITABLE_COLUMNS:
+        value = getattr(payload, col)
+        if value is not None:
+            changes[col] = value
     for col in SCHEDULE_COLUMNS:
         if col in payload.model_fields_set:
             changes[col] = getattr(payload, col)
-    if payload.check_in_mode is not None:
-        changes["check_in_mode"] = payload.check_in_mode
     return changes
 
 

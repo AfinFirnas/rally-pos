@@ -1,6 +1,6 @@
 import React from 'react';
 import { AlertTriangle, RefreshCw, WifiOff } from 'lucide-react';
-import { useAppActions } from '../context/AppContext';
+import { useAppActions, useSession } from '../context/AppContext';
 import { useOfflineStatus } from '../features/sales/useOfflineStatus';
 
 // ============================================================================
@@ -17,6 +17,13 @@ interface OfflineSyncBadgeProps {
 export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false, labelFrom = 'sm' }) => {
   const offlineStatus = useOfflineStatus();
   const { triggerManualSync } = useAppActions();
+  const { currentUser } = useSession();
+  const { badgeState } = offlineStatus;
+
+  // Signed out there is nothing to sync, so all is well goes without saying.
+  // Sales still waiting on this device are worth a word, also at the login page.
+  if (!currentUser && offlineStatus.pendingCount + offlineStatus.failedCount === 0) return null;
+
   // Full class strings so Tailwind's scanner keeps both variants.
   const label = labelFrom === 'lg' ? 'hidden lg:inline' : 'hidden sm:inline';
   const srLabel = labelFrom === 'lg' ? 'sr-only lg:hidden' : 'sr-only sm:hidden';
@@ -26,7 +33,7 @@ export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false
       }`
     : 'inline-flex items-center gap-1.5 text-xs font-medium text-ink-muted whitespace-nowrap shrink-0';
 
-  if (offlineStatus.badgeState === 'syncing') {
+  if (badgeState === 'syncing') {
     return (
       <span className={quiet}>
         <RefreshCw className="h-3.5 w-3.5 animate-spin" />
@@ -35,7 +42,7 @@ export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false
     );
   }
 
-  if (offlineStatus.badgeState === 'error') {
+  if (badgeState === 'error') {
     return (
       <button
         type="button"
@@ -49,7 +56,7 @@ export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false
     );
   }
 
-  if (offlineStatus.badgeState === 'offline_queued') {
+  if (badgeState === 'offline_queued') {
     return (
       <button
         type="button"

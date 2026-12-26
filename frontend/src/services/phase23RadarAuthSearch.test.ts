@@ -26,6 +26,7 @@ import { EMPTY_OTP, pasteOtp } from '../features/identity/emailVerification';
 import { AuthPage } from '../features/identity/pages/AuthPage';
 import { SaleParties } from '../features/sales/components/SaleParties';
 import { VisitorSearchResults } from '../features/sales/components/VisitorSearchBox';
+import { withBounties } from '../testing/bountiesOn';
 import { installFakeBrowser } from '../testing/fakeBrowser';
 import { ApiHttpError, apiClient, loadLocalDataset, setLocalSessionUserId } from './apiClient';
 import { mutateLocalDataset } from './api/localStore';
@@ -110,9 +111,15 @@ test('radar: a registered booth without a sale is listed with zeros', async () =
   assert.match(html, /Kitsune Ink Studio/);
   assert.match(html, /0 sales · Cold/);
   assert.match(html, /No sales yet/);
-  assert.match(html, /Select Kitsune Ink Studio/);
   assert.doesNotMatch(html, /No tenant booths yet/);
 });
+
+test('radar: with bounties on, a booth can be picked for one', () => withBounties(() => {
+  const event = newEvent('quiet');
+  addBooth('quiet', BRAND_IDS.KITSUNE);
+  assert.match(showRadar(event), /Select Kitsune Ink Studio/);
+  assert.match(showRadar(event), /Trigger 30m Gold Bounty/);
+}));
 
 test("radar: an organizer's own booth is listed too, but cannot be boosted", async () => {
   const event = newEvent('hq');

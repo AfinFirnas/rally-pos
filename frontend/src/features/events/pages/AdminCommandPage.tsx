@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowRight, HardDrive, Radar, Shield, ShieldAlert, ShieldCheck, Sparkles, Ticket } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Shield } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { pickDefaultAdminEventId } from '../../../lib/adminDefaults';
 import { FlaggedQueuePanel } from '../../sales/organizer/FlaggedQueuePanel';
@@ -8,7 +8,9 @@ import { useFlaggedQueue } from '../../sales/organizer/useFlaggedQueue';
 import { useMasterLedger } from '../../sales/organizer/useMasterLedger';
 import { OrganizerStoragePanel } from '../../digital/organizer/OrganizerStoragePanel';
 import { TicketingIntegrationPanel } from '../components/TicketingIntegrationPanel';
+import { isBountiesEnabled } from '../../../lib/bounties';
 import type { AdminFeedback } from './admin/adminFeedback';
+import { AdminTabs, type AdminTab } from './admin/AdminTabs';
 import { HiddenBountyPanel } from './admin/HiddenBountyPanel';
 import { LifecycleTab } from './admin/LifecycleTab';
 import { RadarTab } from './admin/RadarTab';
@@ -16,8 +18,6 @@ import { TicketCodesTab } from './admin/TicketCodesTab';
 import { useBounties } from './admin/useBounties';
 import { useLifecycleTools } from './admin/useLifecycleTools';
 import { useTicketCodes } from './admin/useTicketCodes';
-
-type AdminTab = 'lifecycle' | 'tickets' | 'ticketing' | 'radar' | 'bounty_fraud' | 'storage';
 
 /**
  * Organizer Console. The page owns the selected event, the active tab and
@@ -67,7 +67,7 @@ export const AdminCommandPage: React.FC = () => {
   const { flaggedTransactions, flaggedAllEventsCount } = flagged;
 
   const openFlaggedQueue = () => {
-    setActiveTab('bounty_fraud');
+    setActiveTab('ledger');
     window.setTimeout(() => {
       document.getElementById('flagged-activity-queue')?.scrollIntoView({
         behavior: 'smooth',
@@ -91,7 +91,7 @@ export const AdminCommandPage: React.FC = () => {
   return (
     <div className="mx-auto max-w-7xl space-y-6 px-4 py-6">
       {/* Header & Target Event Selector */}
-      <section className="rounded-2xl border border-warning-500/35 bg-surface bg-gradient-to-br from-surface via-surface to-warning-950/30 p-6 shadow-xl">
+      <section className="rounded-2xl border border-warning-500/35 bg-surface bg-gradient-to-br from-surface via-surface to-warning-950/30 p-4 shadow-xl sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <div className="inline-flex items-center gap-1.5 rounded-full bg-warning-500/20 px-3 py-1 text-xs font-bold uppercase tracking-wider text-warning-300">
@@ -127,45 +127,7 @@ export const AdminCommandPage: React.FC = () => {
           </div>
         </div>
 
-        {/* Sub-navigation Tabs */}
-        <div className="mt-5 flex flex-wrap gap-2 border-t border-line pt-4">
-          {(
-            [
-              { id: 'radar', label: 'Floor Traffic Radar & Cold Bounty', icon: Radar },
-              {
-                id: 'bounty_fraud',
-                label: 'Flagged, Bounties & Ledger',
-                icon: ShieldAlert,
-              },
-              { id: 'tickets', label: 'Event Ticket Codes & CSV Import', icon: Ticket },
-              { id: 'ticketing', label: 'Ticket Verification', icon: ShieldCheck },
-              { id: 'lifecycle', label: 'Multi-Event Lifecycle', icon: Sparkles },
-              { id: 'storage', label: 'Storage', icon: HardDrive },
-            ] as const
-          ).map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => setActiveTab(tab.id)}
-                className={`inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition ${
-                  activeTab === tab.id
-                    ? 'bg-warning-500 text-on-gold shadow-lg shadow-warning-500/20'
-                    : 'border border-line bg-recess/60 text-ink-soft hover:bg-raised'
-                }`}
-              >
-                <Icon className="h-4 w-4" />
-                {tab.label}
-                {tab.id === 'bounty_fraud' && flaggedTransactions.length > 0 && (
-                  <span className="rounded-full bg-danger-600 px-1.5 py-0.5 text-[10px] font-extrabold text-on-brand">
-                    {flaggedTransactions.length}
-                  </span>
-                )}
-              </button>
-            );
-          })}
-        </div>
+        <AdminTabs activeTab={activeTab} onSelect={setActiveTab} alertCount={flaggedTransactions.length} />
       </section>
 
       {/* Unreviewed flagged activity: visible on every tab until handled */}
@@ -222,10 +184,10 @@ export const AdminCommandPage: React.FC = () => {
         <RadarTab selectedEvent={selectedEvent} bounties={bounties} onOpenTickets={() => setActiveTab('tickets')} />
       )}
 
-      {activeTab === 'bounty_fraud' && selectedEvent && (
+      {activeTab === 'ledger' && selectedEvent && (
         <div className="space-y-6">
           <FlaggedQueuePanel selectedEvent={selectedEvent} queue={flagged} />
-          <HiddenBountyPanel bounties={bounties} />
+          {isBountiesEnabled() && <HiddenBountyPanel bounties={bounties} />}
           <MasterLedgerPanel ledger={ledger} />
         </div>
       )}

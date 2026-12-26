@@ -27,7 +27,7 @@ from . import sales_repo
 from .booths_repo import attach_total_buyers_one, fetch_booth_with_owner
 from .checkout import stock_out
 from .line_items import attach_transaction_items_one
-from .rules import evaluate_void_reversal
+from .rules import evaluate_void_reversal, stamp_keep_minimum
 from .stock import restore_stock
 from .void_pin import INVALID_VOID_PIN_MESSAGE, void_pin_locked_message, void_pin_matches
 
@@ -111,7 +111,11 @@ def reverse_sale(cur: Cursor[Row], *, transaction_id: str, current_user: Row, pi
 
     reversal = evaluate_void_reversal(
         tx_to_void=tx,
-        event_min_stamp_spend_idr=int(event["min_stamp_spend_idr"]),
+        event_min_stamp_spend_idr=stamp_keep_minimum(
+            event_min_stamp_spend_idr=int(event["min_stamp_spend_idr"]),
+            booth_stamp=booth_stamp,
+            participant_transactions=participant_txs,
+        ),
         participant_transactions=participant_txs,
         participant_has_booth_stamp=booth_stamp is not None,
     )

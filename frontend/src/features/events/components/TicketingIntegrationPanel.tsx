@@ -195,7 +195,7 @@ export const TicketingIntegrationPanel: React.FC<{ event: Event }> = ({ event })
       setNotice(
         next.enabled
           ? `Live ticket verification is ON for ${event.name} (${PROVIDER_LABELS[next.provider_type]}).${
-              saved?.enabled ? '' : ' Visitors now need a ticket; change that in Multi-Event Lifecycle.'
+              saved?.enabled ? '' : ' Visitors now need a ticket; change that in the Events tab.'
             }`
           : `Ticketing settings saved. Verification is OFF for ${event.name}.`
       );

@@ -1,5 +1,17 @@
 import React from 'react';
-import { Award, Cat, Check, Lock, Palette, Shirt, Sparkles, Star, type LucideIcon } from 'lucide-react';
+import {
+  Award,
+  Cat,
+  Check,
+  Images,
+  Lock,
+  Palette,
+  Shirt,
+  Sparkles,
+  Star,
+  WalletCards,
+  type LucideIcon,
+} from 'lucide-react';
 import { QrImage } from '../../../components/QrImage';
 
 // ============================================================================
@@ -132,7 +144,7 @@ const PhoneMockup: React.FC = () => {
 };
 
 interface FloatingBadgeSpec {
-  kind: 'stamp' | 'seal' | 'check';
+  kind: 'stamp' | 'seal';
   icon: LucideIcon;
   className: string;
   rotate: string;
@@ -142,27 +154,39 @@ interface FloatingBadgeSpec {
 const FLOATING_BADGES: readonly FloatingBadgeSpec[] = [
   { kind: 'stamp', icon: Cat, className: 'left-[4%] top-[14%] h-16 w-16', rotate: '-10deg', delay: '0s' },
   { kind: 'seal', icon: Sparkles, className: 'right-[2%] top-[22%] h-16 w-16', rotate: '8deg', delay: '-1.6s' },
-  { kind: 'check', icon: Check, className: 'left-[10%] top-[46%] h-7 w-7', rotate: '0deg', delay: '-3.1s' },
   { kind: 'seal', icon: Award, className: 'left-[1%] top-[62%] h-14 w-14', rotate: '-6deg', delay: '-2.2s' },
   { kind: 'stamp', icon: Star, className: 'right-[4%] top-[66%] h-16 w-16', rotate: '12deg', delay: '-4.4s' },
-  { kind: 'check', icon: Check, className: 'right-[12%] top-[48%] h-7 w-7', rotate: '0deg', delay: '-0.8s' },
 ];
 
-/** Theme-aware floating 1:1 stamp, seal or checkmark around the phone. */
+/** What one purchase does, on cards that overlap the phone. */
+const PURCHASE_CARDS: ReadonlyArray<{ icon: LucideIcon; title: string; note: string; className: string; delay: string }> = [
+  { icon: WalletCards, title: 'QRIS paid', note: 'Rp 85.000', className: 'left-0 top-[40%]', delay: '-3.1s' },
+  { icon: Images, title: 'HD photo pack', note: 'Unlocked', className: 'right-0 top-[47%]', delay: '-0.8s' },
+];
+
+const PurchaseCard: React.FC<{ card: (typeof PURCHASE_CARDS)[number] }> = ({ card }) => {
+  const Icon = card.icon;
+  return (
+    <span
+      className={`landing-float absolute z-10 flex items-center gap-2.5 rounded-2xl border border-line-strong bg-surface px-3 py-2 shadow-lg ${card.className}`}
+      style={{ '--float-delay': card.delay } as React.CSSProperties}
+      aria-hidden="true"
+    >
+      <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-brand text-on-brand">
+        <Icon className="h-4 w-4" />
+      </span>
+      <span className="leading-tight">
+        <span className="block text-xs font-semibold text-ink">{card.title}</span>
+        <span className="block text-[11px] text-ink-muted tabular-nums">{card.note}</span>
+      </span>
+    </span>
+  );
+};
+
+/** Theme-aware floating 1:1 stamp or seal around the phone. */
 const FloatingBadge: React.FC<{ spec: FloatingBadgeSpec }> = ({ spec }) => {
   const Icon = spec.icon;
   const style = { '--float-rotate': spec.rotate, '--float-delay': spec.delay } as React.CSSProperties;
-  if (spec.kind === 'check') {
-    return (
-      <span
-        className={`landing-float absolute flex items-center justify-center rounded-full border border-brand-highlight/50 bg-surface/80 text-brand-highlight ${spec.className}`}
-        style={style}
-        aria-hidden="true"
-      >
-        <Icon className="h-3.5 w-3.5" strokeWidth={3} />
-      </span>
-    );
-  }
   return (
     <span
       className={`landing-float absolute flex items-center justify-center border-2 bg-surface/85 shadow-md ${
@@ -185,12 +209,15 @@ export const PassportShowcase: React.FC = () => (
   <div
     className="relative hidden min-h-[600px] items-center justify-center lg:flex"
     role="img"
-    aria-label={`Digital Stamp Passport preview: pass ${SHOWCASE_PASS_ID}, ${SHOWCASE_STAMPS_COLLECTED} of ${SHOWCASE_STAMPS_TOTAL} stamps collected, rank ${SHOWCASE_RANK}`}
+    aria-label={`Digital Stamp Passport preview: pass ${SHOWCASE_PASS_ID}, ${SHOWCASE_STAMPS_COLLECTED} of ${SHOWCASE_STAMPS_TOTAL} stamps collected, rank ${SHOWCASE_RANK}, a QRIS payment and an unlocked HD photo pack`}
   >
     {FLOATING_BADGES.map((b, i) => (
       <FloatingBadge key={i} spec={b} />
     ))}
     <PhoneMockup />
+    {PURCHASE_CARDS.map((card) => (
+      <PurchaseCard key={card.title} card={card} />
+    ))}
   </div>
 );
 

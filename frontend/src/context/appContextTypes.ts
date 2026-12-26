@@ -1,3 +1,4 @@
+import type { EventChanges } from '../features/events/eventEdit';
 import type { TicketingConfigInput } from '../features/events/ticketVerification';
 import type { PendingVerification } from '../features/identity/emailVerification';
 import type { DemoPresetRole, UpdateProfileRequest } from '../features/identity/identityApi';
@@ -125,6 +126,7 @@ export interface AppActions {
   updateProfile: (payload: UpdateProfileRequest) => Promise<User>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   createEvent: (payload: CreateEventPayload) => Promise<Event>;
+  updateEventDetails: (eventId: string, changes: EventChanges) => Promise<Event>;
   updateEventMeetupLocations: (eventId: string, locations: string[]) => Promise<Event>;
   updateEventCheckInMode: (eventId: string, mode: CheckInMode) => Promise<Event>;
   createTenantProfile: (payload: CreateTenantProfilePayload) => Promise<{ user: User; tenant: Tenant }>;

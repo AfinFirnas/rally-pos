@@ -13,8 +13,10 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { listDemoTickets } from '../../../lib/demoTickets';
+import { showsBoothCount, toPublicEvent } from '../../landing/publicEvents';
 import { isOpenEvent } from '../attendance';
 import { EventCheckInModal } from '../components/EventCheckInModal';
+import { EventSpotlightCard } from '../components/EventSpotlightCard';
 import { EventScheduleMeta } from '../../../components/EventScheduleMeta';
 import { JoinBoothModal } from '../components/JoinBoothModal';
 import { findUserBrands } from '../../../lib/booths';
@@ -74,7 +76,7 @@ export const EventsDirectoryPage: React.FC = () => {
     navigate(`/event/${eventId}`);
   };
 
-  const renderEventCard = (ev: Event) => {
+  const renderEventCard = (ev: Event, spotlight = false) => {
     const participant = getParticipantForEvent(ev.id);
     const booth = getBoothForEvent(ev.id);
     const isJoined = Boolean(participant || booth);
@@ -89,6 +91,130 @@ export const EventsDirectoryPage: React.FC = () => {
 
     const totalStampSlots = eventBooths.length + 1;
     const canJoinAsBooth = hasTenantBrand && ev.status === 'active' && !booth;
+    const countBooths = showsBoothCount(eventBooths.length);
+
+    const badge = isJoined ? (
+      <span className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-1.5 py-0.5 text-[11px] font-medium text-ink-muted">
+        <CheckCircle2 className="h-3.5 w-3.5" />
+        {isOpenEvent(ev) ? 'Joined' : 'Checked In'}
+      </span>
+    ) : ev.status === 'active' && isOpenEvent(ev) ? (
+      <span className="rounded-md border border-line bg-raised px-1.5 py-0.5 text-[11px] font-medium text-ink-muted">
+        No ticket code needed
+      </span>
+    ) : null;
+
+    const details = (
+      <div>
+        <div
+          className={`grid gap-2 rounded-xl border border-line bg-recess p-3 text-xs tabular-nums ${
+            countBooths ? 'grid-cols-3' : 'grid-cols-2'
+          }`}
+        >
+          <div>
+            <span className="flex items-center gap-1 text-ink-dim">
+              <Users className="h-3.5 w-3.5" />
+              Visitors
+            </span>
+            <p className="mt-0.5 font-semibold text-ink">{visitorCount}</p>
+          </div>
+          {countBooths && (
+            <div>
+              <span className="flex items-center gap-1 text-ink-dim">
+                <Store className="h-3.5 w-3.5" />
+                Booths
+              </span>
+              <p className="mt-0.5 font-semibold text-ink">{eventBooths.length}</p>
+            </div>
+          )}
+          <div>
+            <span className="text-ink-dim">Stamp Min</span>
+            <p className="mt-0.5 font-semibold text-ink">
+              {formatIdr(ev.min_stamp_spend_idr)}
+            </p>
+          </div>
+        </div>
+
+        {participant && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-raised px-3.5 py-2.5 text-xs tabular-nums">
+            <div className="flex items-center gap-2 text-ink-muted">
+              <QrCode className="h-4 w-4 text-ink-dim" />
+              <span>
+                Pass ID: <strong className="font-mono font-semibold text-ink">{participant.qr_code}</strong>
+              </span>
+            </div>
+            <span className="font-semibold text-ink">
+              Stamps: {participantStamps.length}/{totalStampSlots}
+            </span>
+          </div>
+        )}
+
+        {booth && (
+          <div className="mt-2 rounded-xl border border-line bg-raised px-3.5 py-2 text-xs text-ink-muted">
+            Your Booth: <strong className="font-semibold text-ink">{booth.booth_number}</strong> &middot; {booth.brand_name}
+          </div>
+        )}
+      </div>
+    );
+
+    const actions = (
+      <div className="space-y-2">
+        {canJoinAsBooth && (
+          <button
+            type="button"
+            onClick={() => setBoothTargetEvent(ev)}
+            className={`${
+              tenantMode ? 'tm-btn-primary' : 'tm-btn-ghost'
+            } min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm`}
+          >
+            <Store className="h-4 w-4" aria-hidden="true" />
+            <span>Join as Booth</span>
+          </button>
+        )}
+        {isJoined || (ev.status === 'active' && isOpenEvent(ev)) ? (
+          <button
+            type="button"
+            onClick={() => handleEnterJoinedEvent(ev.id)}
+            className="tm-btn-primary min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
+          >
+            <span>Open Event Hub</span>
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        ) : ev.status === 'active' ? (
+          <button
+            type="button"
+            onClick={() => setCheckInTargetEvent(ev)}
+            className="tm-btn-ghost min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
+          >
+            <Ticket className="h-4 w-4" />
+            <span>Event Check-In</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => handleEnterJoinedEvent(ev.id)}
+            className="tm-btn-ghost min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm text-ink-muted hover:text-ink"
+          >
+            <span>View Past Stamps</span>
+            <ArrowRight className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+    );
+
+    if (spotlight) {
+      return (
+        <EventSpotlightCard
+          key={ev.id}
+          heading="h3"
+          event={toPublicEvent(ev, eventBooths.length)}
+          badges={badge}
+          actions={actions}
+        >
+          {details}
+        </EventSpotlightCard>
+      );
+    }
 
     return (
       <article
@@ -117,109 +243,17 @@ export const EventsDirectoryPage: React.FC = () => {
               )}
             </span>
 
-            {isJoined && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-line bg-raised px-1.5 py-0.5 text-[11px] font-medium text-ink-muted">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {isOpenEvent(ev) ? 'Joined' : 'Checked In'}
-              </span>
-            )}
-            {!isJoined && ev.status === 'active' && isOpenEvent(ev) && (
-              <span className="rounded-md border border-line bg-raised px-1.5 py-0.5 text-[11px] font-medium text-ink-muted">
-                No ticket code needed
-              </span>
-            )}
+            {badge}
           </div>
 
           <h2 className="mt-2 text-xl font-semibold text-ink">{ev.name}</h2>
           <EventScheduleMeta event={ev} className="mt-1.5" />
           <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{ev.description}</p>
 
-          <div className="mt-4 grid grid-cols-3 gap-2 rounded-xl border border-line bg-recess p-3 text-xs tabular-nums">
-            <div>
-              <span className="flex items-center gap-1 text-ink-dim">
-                <Users className="h-3.5 w-3.5" />
-                Visitors
-              </span>
-              <p className="mt-0.5 font-semibold text-ink">{visitorCount}</p>
-            </div>
-            <div>
-              <span className="flex items-center gap-1 text-ink-dim">
-                <Store className="h-3.5 w-3.5" />
-                Booths
-              </span>
-              <p className="mt-0.5 font-semibold text-ink">{eventBooths.length}</p>
-            </div>
-            <div>
-              <span className="text-ink-dim">Stamp Min</span>
-              <p className="mt-0.5 font-semibold text-ink">
-                {formatIdr(ev.min_stamp_spend_idr)}
-              </p>
-            </div>
-          </div>
-
-          {participant && (
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-raised px-3.5 py-2.5 text-xs tabular-nums">
-              <div className="flex items-center gap-2 text-ink-muted">
-                <QrCode className="h-4 w-4 text-ink-dim" />
-                <span>
-                  Pass ID: <strong className="font-mono font-semibold text-ink">{participant.qr_code}</strong>
-                </span>
-              </div>
-              <span className="font-semibold text-ink">
-                Stamps: {participantStamps.length}/{totalStampSlots}
-              </span>
-            </div>
-          )}
-
-          {booth && (
-            <div className="mt-2 rounded-xl border border-line bg-raised px-3.5 py-2 text-xs text-ink-muted">
-              Your Booth: <strong className="font-semibold text-ink">{booth.booth_number}</strong> &middot; {booth.brand_name}
-            </div>
-          )}
+          <div className="mt-4">{details}</div>
         </div>
 
-        <div className="mt-5 space-y-2">
-          {canJoinAsBooth && (
-            <button
-              type="button"
-              onClick={() => setBoothTargetEvent(ev)}
-              className={`${
-                tenantMode ? 'tm-btn-primary' : 'tm-btn-ghost'
-              } min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm`}
-            >
-              <Store className="h-4 w-4" aria-hidden="true" />
-              <span>Join as Booth</span>
-            </button>
-          )}
-          {isJoined || (ev.status === 'active' && isOpenEvent(ev)) ? (
-            <button
-              type="button"
-              onClick={() => handleEnterJoinedEvent(ev.id)}
-              className="tm-btn-primary min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
-            >
-              <span>Open Event Hub</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          ) : ev.status === 'active' ? (
-            <button
-              type="button"
-              onClick={() => setCheckInTargetEvent(ev)}
-              className="tm-btn-ghost min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
-            >
-              <Ticket className="h-4 w-4" />
-              <span>Event Check-In</span>
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={() => handleEnterJoinedEvent(ev.id)}
-              className="tm-btn-ghost min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm text-ink-muted hover:text-ink"
-            >
-              <span>View Past Stamps</span>
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          )}
-        </div>
+        <div className="mt-5">{actions}</div>
       </article>
     );
   };
@@ -291,9 +325,11 @@ export const EventsDirectoryPage: React.FC = () => {
           <Sparkles className="h-5 w-5 text-ink-muted" />
           <h2 className="text-lg font-semibold text-ink">Live Events</h2>
         </div>
-        <div className="grid gap-5 md:grid-cols-2">
-          {activeEvents.map(renderEventCard)}
-        </div>
+        {activeEvents.length === 1 ? (
+          renderEventCard(activeEvents[0], true)
+        ) : (
+          <div className="grid gap-5 md:grid-cols-2">{activeEvents.map((ev) => renderEventCard(ev))}</div>
+        )}
       </section>
 
       {/* Past Events */}
@@ -304,7 +340,7 @@ export const EventsDirectoryPage: React.FC = () => {
             <h2 className="text-lg font-semibold text-ink-muted">Past Events</h2>
           </div>
           <div className="grid gap-5 md:grid-cols-2">
-            {archivedEvents.map(renderEventCard)}
+            {archivedEvents.map((ev) => renderEventCard(ev))}
           </div>
         </section>
       )}

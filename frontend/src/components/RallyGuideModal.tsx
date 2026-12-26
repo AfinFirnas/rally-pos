@@ -1,6 +1,7 @@
 import React from 'react';
 import { BookOpen, Gift, Keyboard, Snowflake, Stamp, Trophy } from 'lucide-react';
 import { ModalShell } from './ModalShell';
+import { isBountiesEnabled } from '../lib/bounties';
 import { DEFAULT_COOLDOWN_SECONDS, formatIdr } from '../features/sales/ledgerEngine';
 
 interface RallyGuideModalProps {
@@ -41,7 +42,7 @@ export const RallyGuideModal: React.FC<RallyGuideModalProps> = ({ isOpen, onClos
     isOpen={isOpen}
     onClose={onClose}
     title="Rally Guide & Shortcuts"
-    subtitle="How stamps, ranks and surprises work."
+    subtitle="How stamps and ranks work."
     icon={<BookOpen className="h-4 w-4" />}
     widthClass="max-w-lg"
   >
@@ -57,16 +58,20 @@ export const RallyGuideModal: React.FC<RallyGuideModalProps> = ({ isOpen, onClos
         stamps, then to whoever bought first. A voided sale no longer counts.
       </RuleCard>
 
-      <RuleCard icon={<Snowflake className="h-4 w-4" />} title="Gold Spotlight" accent="gold">
-        Organizers highlight quiet booths for a limited time. Look for the gold{' '}
-        <span className="font-semibold text-gold-ink">Spotlight</span> label in your passport. It
-        doesn&apos;t change your rank.
-      </RuleCard>
+      {isBountiesEnabled() && (
+        <>
+          <RuleCard icon={<Snowflake className="h-4 w-4" />} title="Gold Spotlight" accent="gold">
+            Organizers highlight quiet booths for a limited time. Look for the gold{' '}
+            <span className="font-semibold text-gold-ink">Spotlight</span> label in your passport. It
+            doesn&apos;t change your rank.
+          </RuleCard>
 
-      <RuleCard icon={<Gift className="h-4 w-4" />} title="Hidden Bounties" accent="gold">
-        A few booths secretly carry a bounty that moves around during the event. Buy there and the
-        booth&apos;s POS plays a fanfare: the seller has a surprise prize for you.
-      </RuleCard>
+          <RuleCard icon={<Gift className="h-4 w-4" />} title="Hidden Bounties" accent="gold">
+            A few booths secretly carry a bounty that moves around during the event. Buy there and the
+            booth&apos;s POS plays a fanfare: the seller has a surprise prize for you.
+          </RuleCard>
+        </>
+      )}
 
       <section className="rounded-xl border border-line bg-recess p-3.5">
         <h3 className="flex items-center gap-2 text-sm font-semibold text-ink">

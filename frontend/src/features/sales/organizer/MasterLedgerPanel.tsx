@@ -2,6 +2,7 @@ import React from 'react';
 import { Download, FileSpreadsheet, Search } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { TransactionItemsList } from '../components/TransactionItemsList';
+import { isBountiesEnabled } from '../../../lib/bounties';
 import { formatIdr } from '../ledgerEngine';
 import type { MasterLedger } from './useMasterLedger';
 
@@ -22,8 +23,8 @@ export const MasterLedgerPanel: React.FC<{ ledger: MasterLedger }> = ({ ledger }
             Master Ledger ({ledgerTotal})
           </h2>
           <p className="mt-1 text-xs text-ink-muted">
-            Full audit log. The leaderboard ranks by the paid amount; bounty credit is kept for the
-            record only.
+            Full audit log. The leaderboard ranks by the paid amount
+            {isBountiesEnabled() ? '; bounty credit is kept for the record only.' : '.'}
           </p>
         </div>
 

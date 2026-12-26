@@ -2,6 +2,7 @@ import type React from 'react';
 import { Crown, Flame, Trophy, Zap } from 'lucide-react';
 import { eventSpendIdr } from '../../features/sales/eventStandings';
 import { buildEventBooths } from '../../lib/booths';
+import { isBountiesEnabled } from '../../lib/bounties';
 import type { ClientDataset, EventBooth } from '../../types/types';
 
 export type AppUser = ClientDataset['users'][number];
@@ -46,6 +47,8 @@ const MERCHANT_STAMPS_MILESTONE = 5;
 const SPEEDRUN_BOOTHS = 3;
 const SPEEDRUN_WINDOW_MS = 60 * 60_000;
 
+const BOUNTY_BADGE_ID = 'Bounty Hunter';
+
 export const BUYER_TROPHY_BADGES: readonly BadgeDefinition[] = [
   {
     id: 'Completionist',
@@ -63,7 +66,7 @@ export const BUYER_TROPHY_BADGES: readonly BadgeDefinition[] = [
     accentClass: 'border-gold/50 bg-surface tint-gold text-gold-ink',
   },
   {
-    id: 'Bounty Hunter',
+    id: BOUNTY_BADGE_ID,
     title: 'Bounty Hunter',
     description: 'Purchased from a Gold Cold-Booth or Secret Hourly Bounty booth.',
     icon: Zap,
@@ -77,6 +80,11 @@ export const BUYER_TROPHY_BADGES: readonly BadgeDefinition[] = [
     accentClass: 'border-brand/50 bg-surface tint-brand text-brand-highlight',
   },
 ];
+
+/** The badges a visitor can earn. Nobody can hunt bounties while they are off. */
+export function visitorTrophyBadges(): readonly BadgeDefinition[] {
+  return isBountiesEnabled() ? BUYER_TROPHY_BADGES : BUYER_TROPHY_BADGES.filter((b) => b.id !== BOUNTY_BADGE_ID);
+}
 
 const EMPTY_PROFILE_STATS: GlobalProfileStats = {
   lifetimeActualSpentIdr: 0,
@@ -182,7 +190,7 @@ export function computeGlobalProfileStats(
     }
   }
 
-  if (hasBountyTx) earnedBadgeSet.add('Bounty Hunter');
+  if (hasBountyTx) earnedBadgeSet.add(BOUNTY_BADGE_ID);
   if (hasSpeedrun(ownSales)) earnedBadgeSet.add('Speedrunner Streak');
 
   for (const p of userParticipants) {

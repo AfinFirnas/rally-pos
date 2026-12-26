@@ -22,6 +22,7 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from helpers import fake_request, register_verified  # noqa: E402
+from live_db import bounties_on  # noqa: E402
 
 TEST_DB_URL = os.getenv("RALLYPOS_TEST_DATABASE_URL", "").strip()
 
@@ -250,6 +251,9 @@ class Phase2RolesDbTests(unittest.TestCase):
             ToggleHiddenBountyRequest,
         )
 
+        bounties = bounties_on()
+        bounties.start()
+        self.addCleanup(bounties.stop)
         organizer = self.load_user(ORGANIZER_ID)
         self._insert_ticket("TKT-TEST-HQ01", "merchant")
         res = self._check_in(organizer, "TKT-TEST-HQ01")

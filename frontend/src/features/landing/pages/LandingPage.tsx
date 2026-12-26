@@ -6,16 +6,15 @@ import {
   CalendarDays,
   Clock,
   Flame,
-  LogIn,
+  Images,
   MapPin,
   Package,
   QrCode,
   ScanLine,
   Sparkles,
-  Stamp,
   Store,
   Ticket,
-  Users,
+  Trophy,
   WalletCards,
   WifiOff,
   Zap,
@@ -23,12 +22,13 @@ import {
 } from 'lucide-react';
 import { useAppActions, useSession, type DemoPresetRole } from '../../../context/AppContext';
 import { soundFeedback } from '../../../lib/soundFeedback';
+import { EventSpotlightCard } from '../../events/components/EventSpotlightCard';
 import { formatEventDateRange } from '../../events/eventSchedule';
 import { DemoPresetPicker, DemoTicketHint } from '../../identity/components/DemoPresetPicker';
 import { SHOW_DEMO_PREVIEW } from '../../identity/demoPreview';
 import { AUTH_REGISTER_PATH, EVENT_HUB_PATH, LANDING_SECTIONS, publicEventDestination } from '../landingRoutes';
-import { eventGridClass, publicEventPhase, publicEventsApi, type PublicEvent } from '../publicEvents';
-import { LandingNavbar } from '../components/LandingNavbar';
+import { eventGridClass, publicEventPhase, publicEventsApi, showsBoothCount, type PublicEvent } from '../publicEvents';
+import { LandingNavbar, scrollToSection } from '../components/LandingNavbar';
 import { MiniStampStrip, PassportShowcase } from '../components/PassportShowcase';
 
 // ============================================================================
@@ -88,21 +88,21 @@ const Hero: React.FC = () => {
         <div className="min-w-0 space-y-5 sm:space-y-6 lg:space-y-4">
           <p className="landing-eyebrow inline-flex max-w-full items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold">
             <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Convention Pass &amp; Digital Stamp Rally</span>
+            <span>QRIS POS, Photo Packs &amp; Stamp Rally</span>
           </p>
 
           <h1
             id="landing-hero-title"
             className="text-[2rem] font-semibold leading-[1.1] tracking-tight text-ink [text-wrap:balance] sm:text-5xl lg:text-[3.25rem]"
           >
-            Every Booth Visited.
-            <span className="landing-accent-text block">Every Stamp Collected.</span>
+            Instant QRIS Checkout.
+            <span className="landing-accent-text block">HD Photo Packs Unlocked.</span>
           </h1>
 
           <p className="max-w-xl text-sm leading-relaxed text-ink-soft sm:text-base lg:text-[15px]">
-            Connect your KYUUCON 2026 or event ticket to unlock your Digital Stamp Passport. Explore artist booths,
-            collect custom 1:1 stamps with every purchase, climb the live leaderboard, and track your convention haul
-            in real time.
+            RallyPOS runs the convention table. Booths charge the exact total by QRIS in a few taps. Fans unlock HD
+            digital photo packs the moment they buy, climb each booth’s live fanmeet podium, and collect a stamp from
+            every booth on the way.
           </p>
 
           <div className="flex flex-wrap items-center gap-3">
@@ -110,6 +110,17 @@ const Hero: React.FC = () => {
               Get Started
               <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Link>
+            <a
+              href="#live-events"
+              onClick={(e) => {
+                e.preventDefault();
+                scrollToSection('live-events');
+              }}
+              className="tm-btn-ghost min-h-[46px] px-4 text-sm"
+            >
+              <CalendarDays className="h-4 w-4" aria-hidden="true" />
+              Browse Live Events
+            </a>
             {currentUser && (
               <Link to={EVENT_HUB_PATH} className="tm-btn-ghost min-h-[46px] px-4 text-sm">
                 Open Event Hub
@@ -159,42 +170,52 @@ interface FeatureCard {
 
 const VISITOR_STEPS: readonly FeatureCard[] = [
   {
-    icon: LogIn,
-    title: 'Sign In or Continue with KYUUCON',
-    body: 'Create a free RallyPOS pass with your email, or use Continue with KYUUCON to bring your convention account along.',
+    icon: QrCode,
+    title: 'Get Your QR',
+    body: 'Create a free account with your email. One personal QR works at every booth. Only events marked Ticket required ask for an Event Ticket Code first.',
   },
   {
-    icon: Ticket,
-    title: 'Show Your QR When You Buy',
-    body: 'Your QR works at every booth right away, no check-in needed. Only events marked Ticket required ask for your Event Ticket Code (or your KYUUCON 2026 ticket) first.',
+    icon: WalletCards,
+    title: 'Pay by QRIS at the Booth',
+    body: 'Scan the booth’s QRIS for the exact total and show your RallyPOS QR. No QR at hand? Scan the claim code on the seller’s screen after you pay.',
   },
   {
-    icon: Stamp,
-    title: 'Collect Stamps, Climb the Leaderboard',
-    body: 'Every qualifying purchase stamps the booth’s custom 1:1 badge. The leaderboard ranks everyone by the exact Rupiah they spent.',
+    icon: Images,
+    title: 'Unlock HD Photo Packs',
+    body: 'Buy a digital photo pack and it opens in My Collection right away, ready to view and download in full quality.',
   },
   {
-    icon: Users,
-    title: 'Track Your Haul & Meetups',
-    body: 'Your purchase history stays private to you, and you can hide your name on the leaderboard. Join live meetups and the event group chat to find friends on the floor.',
+    icon: Trophy,
+    title: 'Climb the Podium, Collect Stamps',
+    body: 'What you spend counts on the event leaderboard and on each booth’s live supporter podium, and booths stamp your passport. Rankings are public, but you can appear as Anonymous.',
   },
 ];
 
 const BOOTH_FEATURES: readonly FeatureCard[] = [
   {
-    icon: BadgeCheck,
-    title: 'Reusable Brand Profiles & Stamp Badges',
-    body: 'Set up your brand once and reuse it at every event, with your own 1:1 mascot or custom stamp badge.',
-  },
-  {
     icon: Package,
-    title: 'Quick-Tap POS with Live Per-SKU Stock',
-    body: 'A mobile-first POS with big tap tiles, live stock per item and Sold Out guards that stop overselling.',
+    title: 'Photo-First POS with Live Stock',
+    body: 'Big photo tiles you can hit without looking twice, live stock per item and Sold Out guards that stop overselling.',
   },
   {
     icon: WalletCards,
     title: 'Exact-Amount QRIS + Offline Queue',
     body: 'Show a dynamic QRIS for the exact total. Spotty venue Wi-Fi? Sales queue offline and sync when you’re back.',
+  },
+  {
+    icon: Images,
+    title: 'Sell HD Digital Photo Packs',
+    body: 'Upload an album and sell it as a menu item. Buyers get it the moment you complete the sale: nothing to print, nothing to run out of.',
+  },
+  {
+    icon: Trophy,
+    title: 'Live Fanmeet Supporter Podium',
+    body: 'Put your top supporters on a live podium during the event, and thank them with perks at your fanmeet.',
+  },
+  {
+    icon: BadgeCheck,
+    title: 'Reusable Brand Profile & Stamp',
+    body: 'Set up your brand once and bring it to every event, with your own mascot or custom stamp badge.',
   },
   {
     icon: ScanLine,
@@ -204,7 +225,7 @@ const BOOTH_FEATURES: readonly FeatureCard[] = [
 ];
 
 const FeatureGrid: React.FC<{ items: readonly FeatureCard[]; numbered?: boolean }> = ({ items, numbered }) => (
-  <ol className="mt-8 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+  <ol className={`mt-8 grid gap-4 sm:grid-cols-2 ${items.length % 3 === 0 ? 'lg:grid-cols-3' : 'lg:grid-cols-4'}`}>
     {items.map((item, i) => {
       const Icon = item.icon;
       return (
@@ -233,7 +254,7 @@ const HowItWorks: React.FC = () => (
       id="hiw-title"
       eyebrow="For Visitors"
       title="How It Works"
-      lede="From ticket to full passport in four steps, all from your phone."
+      lede="From sign-up to a full stamp passport in four steps, all from your phone."
     />
     <FeatureGrid items={VISITOR_STEPS} numbered />
     <p className="mt-5 flex items-start gap-2 text-sm text-ink-muted">
@@ -317,13 +338,13 @@ const EventCard: React.FC<{ event: PublicEvent; signedIn: boolean }> = ({ event,
               <dd>{event.location}</dd>
             </div>
           )}
-          <div className="flex items-center gap-2">
-            <dt className="sr-only">Booths</dt>
-            <Store className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
-            <dd className="tabular-nums">
-              {event.booth_count} {event.booth_count === 1 ? 'booth' : 'booths'}
-            </dd>
-          </div>
+          {showsBoothCount(event.booth_count) && (
+            <div className="flex items-center gap-2">
+              <dt className="sr-only">Booths</dt>
+              <Store className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+              <dd className="tabular-nums">{event.booth_count} booths</dd>
+            </div>
+          )}
         </dl>
         <span className="inline-flex items-center gap-1 text-sm font-semibold text-brand-highlight">
           {signedIn ? 'Open Event Hub' : 'Sign in to join'}
@@ -331,6 +352,44 @@ const EventCard: React.FC<{ event: PublicEvent; signedIn: boolean }> = ({ event,
         </span>
       </Link>
     </li>
+  );
+};
+
+/** What the Live Events section shows once the list has loaded. */
+export const LiveEventsList: React.FC<{ events: readonly PublicEvent[]; signedIn: boolean }> = ({
+  events,
+  signedIn,
+}) => {
+  if (events.length === 0) {
+    return (
+      <p className="sky-glass mt-8 flex items-center gap-2 p-5 text-sm text-ink-muted">
+        <CalendarDays className="h-4 w-4" aria-hidden="true" />
+        No live events right now. New conventions are announced here first.
+      </p>
+    );
+  }
+  if (events.length === 1) {
+    const [event] = events;
+    return (
+      <div className="mt-8">
+        <EventSpotlightCard
+          event={event}
+          actions={
+            <Link to={publicEventDestination(event.id, signedIn)} className="landing-cta min-h-[46px] px-5 text-sm">
+              {signedIn ? 'Open Event Hub' : 'Sign in to join'}
+              <ArrowRight className="h-4 w-4" aria-hidden="true" />
+            </Link>
+          }
+        />
+      </div>
+    );
+  }
+  return (
+    <ul className={`mt-8 grid gap-4 ${eventGridClass(events.length)}`}>
+      {events.map((ev) => (
+        <EventCard key={ev.id} event={ev} signedIn={signedIn} />
+      ))}
+    </ul>
   );
 };
 
@@ -356,7 +415,7 @@ const LiveEvents: React.FC = () => {
         id="le-title"
         eyebrow="Live & Upcoming"
         title="Live Events"
-        lede="Conventions running on RallyPOS right now or coming soon. Bring your ticket and start stamping."
+        lede="Conventions running on RallyPOS right now or coming soon."
       />
       {failed ? (
         <p className="sky-glass mt-8 flex items-center gap-2 p-5 text-sm text-ink-muted">
@@ -369,17 +428,8 @@ const LiveEvents: React.FC = () => {
             <li key={i} className="sky-glass h-56 animate-pulse motion-reduce:animate-none" />
           ))}
         </ul>
-      ) : events.length === 0 ? (
-        <p className="sky-glass mt-8 flex items-center gap-2 p-5 text-sm text-ink-muted">
-          <CalendarDays className="h-4 w-4" aria-hidden="true" />
-          No live events right now. New conventions are announced here first.
-        </p>
       ) : (
-        <ul className={`mt-8 grid gap-4 ${eventGridClass(events.length)}`}>
-          {events.map((ev) => (
-            <EventCard key={ev.id} event={ev} signedIn={Boolean(currentUser)} />
-          ))}
-        </ul>
+        <LiveEventsList events={events} signedIn={Boolean(currentUser)} />
       )}
     </section>
   );
@@ -393,7 +443,7 @@ const LandingFooter: React.FC = () => (
           <QrCode className="h-3.5 w-3.5 text-on-brand" aria-hidden="true" />
         </span>
         <span className="font-semibold text-ink">RallyPOS</span>
-        <span>· Convention Pass &amp; Digital Stamp Rally</span>
+        <span>· QRIS POS, Photo Packs &amp; Stamp Rally</span>
       </span>
       <span className="flex items-center gap-1.5">
         <Flame className="h-3.5 w-3.5 text-flame-300" aria-hidden="true" />

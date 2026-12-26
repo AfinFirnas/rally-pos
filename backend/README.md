@@ -362,7 +362,8 @@ powershell -ExecutionPolicy Bypass -File backend\scripts\setup-production-db.ps1
 - [ ] Migrations up to 020 applied (a database made with the script above already has them).
 - [ ] `EMAIL_DELIVERY_MODE=smtp` with the `SMTP_*` settings, tried with a real sign-up. Without them nobody new can sign up. The sender's daily limit covers the visitors you expect.
 - [ ] `ENABLE_GOOGLE_SSO` unset or `false`.
-- [ ] No event still has the old default Void PIN, which every booth could read on its own void screen. New events get a random one; for older events:
+- [ ] `ENABLE_BOUNTIES` unset or `false`, the same as `VITE_ENABLE_BOUNTIES` in the frontend build. Off means the bounty endpoints answer `404` and no booth shows or pays one. The stored bounty columns are kept.
+- [ ] No event still has the old default Void PIN, which every booth could read on its own void screen. New events get a random one. For older events, set a new one in Organizer Console → Events → Edit Event, or find them all with:
 
   ```sql
   SELECT id, name, status FROM public.events WHERE admin_void_pin = '123456';

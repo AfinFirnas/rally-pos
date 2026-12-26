@@ -122,7 +122,10 @@ export interface Event {
   /** Migration 017. Missing (older APIs) = ticket_required. */
   check_in_mode?: CheckInMode;
   min_stamp_spend_idr: number;
+  /** Blank for everybody but organizers. */
   admin_void_pin: string;
+  /** Phase 24, organizers only. Missing on older APIs and in Demo Mode. */
+  has_void_pin?: boolean;
   cold_bounty_multiplier: number;
   hidden_bounty_bonus_idr: number;
   venue_zones: string[];

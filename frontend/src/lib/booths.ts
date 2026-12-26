@@ -6,6 +6,7 @@
 
 import type { DemoSeedDataset, EventBooth, Tenant, TenantEvent, User } from '../types/types';
 import { hasRole } from '../features/identity/roles';
+import { withoutDisabledBounties } from './bounties';
 
 type BoothSource = Pick<DemoSeedDataset, 'tenants' | 'tenant_events'>;
 
@@ -18,7 +19,7 @@ export function resolveStampImageUrl(
 
 export function toEventBooth(booth: TenantEvent, brand: Tenant | null | undefined): EventBooth {
   return {
-    ...booth,
+    ...withoutDisabledBounties(booth),
     owner_user_id: brand?.owner_user_id ?? '',
     brand_name: brand?.brand_name ?? 'Unknown Booth',
     description: brand?.description ?? '',

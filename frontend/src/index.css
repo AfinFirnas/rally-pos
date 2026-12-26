@@ -688,6 +688,40 @@
 }
 
 /* ==========================================================================
+ * Phase 24: banner of the single-event spotlight card. The 700 shades are the
+ * ones that stay deep in every sky, so white text reads on all of them.
+ * ======================================================================== */
+.event-spotlight-banner {
+  color: rgb(255 255 255);
+  background-color: rgb(var(--scale-accent-700));
+  background-image:
+    linear-gradient(200deg, transparent 45%, rgb(0 0 0 / 0.35)),
+    radial-gradient(90% 120% at 100% 0%, rgb(var(--scale-flame-700)), transparent 62%),
+    radial-gradient(70% 90% at 0% 100%, rgb(var(--scale-danger-700) / 0.55), transparent 70%);
+}
+.event-spotlight-chip {
+  border: 1px solid rgb(255 255 255 / 0.28);
+  background-color: rgb(0 0 0 / 0.38);
+}
+.event-spotlight-stamp {
+  border: 2px dashed rgb(255 255 255 / 0.32);
+  color: rgb(255 255 255 / 0.42);
+}
+.event-spotlight-pulse {
+  animation: event-spotlight-pulse 1.8s ease-in-out infinite;
+}
+@keyframes event-spotlight-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .event-spotlight-pulse {
+    animation: none;
+  }
+}
+
+/* ==========================================================================
  * Phase 16: public landing homepage. Every color comes from the Sky Hours
  * tokens (--tm-*, --scale-*), so all four skies restyle it live.
  * ======================================================================== */

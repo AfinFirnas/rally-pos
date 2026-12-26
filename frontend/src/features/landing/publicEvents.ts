@@ -108,6 +108,13 @@ export function eventGridClass(count: number): string {
   return 'sm:grid-cols-2 lg:grid-cols-3';
 }
 
+/** Below this, "1 booth" makes a new event look empty: say nothing instead. */
+export const MIN_BOOTHS_SHOWN = 3;
+
+export function showsBoothCount(count: number): boolean {
+  return count >= MIN_BOOTHS_SHOWN;
+}
+
 export const publicEventsApi = {
   async listPublicEvents(): Promise<PublicEvent[]> {
     const res = await requestWithFallback<PublicEventsResponse>('/api/events/public', { method: 'GET' }, () =>

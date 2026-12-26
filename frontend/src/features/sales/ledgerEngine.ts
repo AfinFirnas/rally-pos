@@ -5,11 +5,13 @@ import type {
   DualIdrCheckoutResult,
   FraudFlagCode,
   CheckoutItemInput,
+  Stamp,
   TenantEvent,
   Transaction,
   VoidReversalInput,
   VoidReversalResult,
 } from '../../types/types';
+import { withoutDisabledBounties } from '../../lib/bounties';
 
 // ============================================================================
 // CONSTANTS & DEFAULTS
@@ -307,6 +309,7 @@ export function calculateDualIdrCheckout(
   }
 
   const nowMs = toTimestampMs(input.now);
+  const booth = withoutDisabledBounties(input.booth);
 
   // 1. Validate 180s same-booth cooldown and anti-fraud rules
   const cooldown = validateAntiFraudAndCooldown({
@@ -320,15 +323,15 @@ export function calculateDualIdrCheckout(
   });
 
   // 2. Evaluate Cold-Booth Bounty multiplier
-  const coldExpiresMs = input.booth.cold_bounty_expires_at
-    ? toTimestampMs(input.booth.cold_bounty_expires_at)
+  const coldExpiresMs = booth.cold_bounty_expires_at
+    ? toTimestampMs(booth.cold_bounty_expires_at)
     : null;
   const isColdActive =
-    input.booth.is_cold_bounty &&
+    booth.is_cold_bounty &&
     (coldExpiresMs === null || coldExpiresMs > nowMs);
 
   const configuredColdMultiplier =
-    input.booth.cold_bounty_multiplier ??
+    booth.cold_bounty_multiplier ??
     input.event.cold_bounty_multiplier ??
     input.options?.defaultColdBoothMultiplier ??
     DEFAULT_COLD_BOOTH_MULTIPLIER;
@@ -338,12 +341,12 @@ export function calculateDualIdrCheckout(
     : 1.0;
 
   // 3. Apply the Hourly Hidden Bounty bonus
-  const hiddenBountyTriggered = Boolean(input.booth.is_hidden_bounty);
+  const hiddenBountyTriggered = Boolean(booth.is_hidden_bounty);
   const hiddenBonusIdr = hiddenBountyTriggered
     ? Math.max(
         0,
         Math.round(
-          input.booth.hidden_bounty_bonus_idr ??
+          booth.hidden_bounty_bonus_idr ??
             input.event.hidden_bounty_bonus_idr ??
             input.options?.defaultHiddenBountyBonusIdr ??
             DEFAULT_HIDDEN_BOUNTY_BONUS_IDR
@@ -363,7 +366,7 @@ export function calculateDualIdrCheckout(
       coldBooth: {
         isActive: isColdActive,
         multiplierFromColdBooth,
-        expiresAt: isColdActive ? input.booth.cold_bounty_expires_at : null,
+        expiresAt: isColdActive ? booth.cold_bounty_expires_at : null,
       },
       hiddenBounty: {
         triggered: false,
@@ -390,7 +393,7 @@ export function calculateDualIdrCheckout(
     coldBooth: {
       isActive: isColdActive,
       multiplierFromColdBooth,
-      expiresAt: isColdActive ? input.booth.cold_bounty_expires_at : null,
+      expiresAt: isColdActive ? booth.cold_bounty_expires_at : null,
     },
     hiddenBounty: {
       triggered: hiddenBountyTriggered,
@@ -415,6 +418,33 @@ export function calculateDualIdrCheckout(
  * Computes exact Dual-IDR deductions and determines whether an unlocked booth stamp
  * should be reversed when an Organizer-PIN-authorized void occurs.
  */
+/** A stamp and the sale that earned it are written together. */
+const STAMP_UNLOCK_TOLERANCE_MS = 60_000;
+
+/**
+ * The least a remaining sale needs to keep a booth stamp when another one is
+ * undone. A new event minimum counts from then on: a stamp from an older, lower
+ * minimum is judged by the sale that earned it (backend sales/rules.py,
+ * stamp_keep_minimum).
+ */
+export function stampKeepMinimum(
+  eventMinStampSpendIdr: number,
+  stamp: Pick<Stamp, 'tenant_event_id' | 'unlocked_at'> | null | undefined,
+  participantTransactions: readonly Transaction[]
+): number {
+  if (!stamp) return eventMinStampSpendIdr;
+  const unlockedMs = Date.parse(stamp.unlocked_at);
+  let earning: { amountIdr: number; distanceMs: number } | null = null;
+  for (const tx of participantTransactions) {
+    if (tx.tenant_event_id !== stamp.tenant_event_id) continue;
+    const distanceMs = Math.abs(Date.parse(tx.claimed_at ?? tx.created_at) - unlockedMs);
+    if (distanceMs <= STAMP_UNLOCK_TOLERANCE_MS && (!earning || distanceMs < earning.distanceMs)) {
+      earning = { amountIdr: tx.actual_amount_idr, distanceMs };
+    }
+  }
+  return earning ? Math.min(eventMinStampSpendIdr, earning.amountIdr) : eventMinStampSpendIdr;
+}
+
 export function evaluateVoidReversal(input: VoidReversalInput): VoidReversalResult {
   const { transactionToVoid } = input;
   if (transactionToVoid.status === 'voided') {

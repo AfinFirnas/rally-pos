@@ -18,12 +18,13 @@ import {
 import { ProfileAvatarHero } from '../../features/identity/components/ProfileAvatarEditor';
 import { isMerchant, isOrganizer } from '../../features/identity/roles';
 import { formatIdr } from '../../features/sales/ledgerEngine';
+import { isBountiesEnabled } from '../../lib/bounties';
 import { resolveStampImage } from '../../lib/stampBadge';
 import {
-  BUYER_TROPHY_BADGES,
   type AppUser,
   type EventAlbumEntry,
   type GlobalProfileStats,
+  visitorTrophyBadges,
 } from './profileStats';
 
 interface StatCardProps {
@@ -210,8 +211,8 @@ export const TrophyBadgesSection: React.FC<{ earnedBadgeSet: ReadonlySet<string>
       <h2 className="text-lg font-semibold text-ink">Earned Badges Trophy Case</h2>
     </div>
 
-    <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-      {BUYER_TROPHY_BADGES.map((badge) => {
+    <div className={`grid gap-4 sm:grid-cols-2 ${isBountiesEnabled() ? 'lg:grid-cols-4' : 'lg:grid-cols-3'}`}>
+      {visitorTrophyBadges().map((badge) => {
         const Icon = badge.icon;
         const unlocked = earnedBadgeSet.has(badge.id);
 

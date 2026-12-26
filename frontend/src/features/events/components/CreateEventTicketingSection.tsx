@@ -133,7 +133,7 @@ export const CreateEventTicketingSection: React.FC<{
 
         {provider === 'none' && (
           <p className="text-[11px] text-ink-muted">
-            No external ticket check. You can connect a ticketing API later in the Ticket Verification tab.
+            No external ticket check. You can connect a ticketing API later in the Ticketing API tab.
           </p>
         )}
 

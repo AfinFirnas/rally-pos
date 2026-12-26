@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from datetime import date
 from typing import Annotated, Any, Literal
 
@@ -39,6 +40,9 @@ from .domain import (
     UserOut,
 )
 from .ticketing import TicketVerificationOut, TicketingConfigIn
+
+# ASCII digits only: cashiers type it on any keypad.
+NEW_VOID_PIN = re.compile(r"[0-9]{4,6}")
 
 LedgerStatusFilter = Literal["all", "completed", "voided", "flagged"]
 
@@ -206,12 +210,48 @@ class CreateEventRequest(EventScheduleFields):
 
 
 class UpdateEventRequest(EventScheduleFields):
-    """Partial update: omitted fields leave stored values unchanged.
-    null for check_in_mode means unchanged.
+    """Partial update: omitted fields leave stored values unchanged. So does
+    null, except for the schedule and venue, which null or blank text clears.
     """
 
+    name: str | None = Field(
+        default=None, min_length=2, max_length=120, validation_alias=AliasChoices("name", "title")
+    )
+    description: str | None = Field(default=None, max_length=EVENT_DESCRIPTION_MAX_LENGTH)
+    venue_location: str | None = Field(
+        default=None, max_length=400, validation_alias=AliasChoices("venue_location", "venue")
+    )
+    # Counts for sales from now on; stamps already earned stay.
+    min_stamp_spend_idr: int | None = Field(
+        default=None,
+        ge=0,
+        le=MAX_EVENT_IDR_SETTING,
+        strict=True,
+        validation_alias=AliasChoices("min_stamp_spend_idr", "min_spend_idr"),
+    )
+    # A new Void PIN. Blank keeps the current one, which stops working otherwise.
+    admin_void_pin: str | None = Field(
+        default=None,
+        repr=False,
+        validation_alias=AliasChoices("admin_void_pin", "global_void_pin"),
+    )
     check_in_mode: CheckInMode | None = None
     meetup_locations: list[str] | None = None
+
+    @field_validator("name", "description", mode="before")
+    @classmethod
+    def _trim(cls, v: Any) -> Any:
+        return v.strip() if isinstance(v, str) else v
+
+    @field_validator("admin_void_pin", mode="after")
+    @classmethod
+    def _check_new_void_pin(cls, v: str | None) -> str | None:
+        pin = (v or "").strip()
+        if not pin:
+            return None
+        if not NEW_VOID_PIN.fullmatch(pin):
+            raise ValueError("Void PIN must be 4 to 6 digits.")
+        return pin
 
     @field_validator("meetup_locations")
     @classmethod

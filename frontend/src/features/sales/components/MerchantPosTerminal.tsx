@@ -12,7 +12,6 @@ import {
   Clock,
   Delete,
   Flashlight,
-  ImageIcon,
   Keyboard,
   LayoutGrid,
   Loader2,
@@ -54,6 +53,7 @@ import {
   type TenderMethod,
 } from '../posCart';
 import { EVENT_TIME_ZONE_LABEL, formatEventClock } from '../boothAnalytics';
+import { isBountiesEnabled } from '../../../lib/bounties';
 import { upsertById } from '../../../lib/booths';
 import { TransactionItemsList } from './TransactionItemsList';
 import { IdrInput } from '../../../components/IdrInput';
@@ -77,17 +77,15 @@ import { provisionalPass } from '../provisionalPass';
 import {
   isSoldOut,
   mergeStockItems,
-  stockBadgeClass,
   stockCap,
-  stockTileLabel,
 } from '../itemStock';
 import { subscribeLiveEvents } from '../../../lib/liveEventBus';
 import { UNCLAIMED_LABEL, WALK_UP_LABEL } from '../walkUp';
+import { catalogGridClass, PosCatalogCard } from './PosCatalogCard';
 import { QrisPaymentPanel } from './QrisPaymentPanel';
 import { SaleParties } from './SaleParties';
 import { VisitorSearchBox } from './VisitorSearchBox';
 import { ClaimReceiptModal, type WalkUpClaimState } from './ClaimReceiptModal';
-import { itemTypeTag } from '../../digital/digitalContracts';
 import { holderPillLabel, outcomeMessage, type TicketVerification } from '../../events/ticketVerification';
 import type {
   CheckoutItemInput,
@@ -1555,124 +1553,18 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   )}
                 </div>
               ) : (
-                <div
-                  className={
-                    isCompactCatalog
-                      ? 'grid grid-cols-2 gap-2.5 sm:grid-cols-4 sm:gap-1.5 xl:grid-cols-5'
-                      : 'grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-3'
-                  }
-                >
-                  {activeCatalogItems.map((item) => {
-                    const inCart = cartQuantityByItemId.get(item.id) ?? 0;
-                    const soldOut = isSoldOut(item);
-                    const stockPill = stockTileLabel(item.stock_qty);
-                    const capNote = stockCapNote?.itemId === item.id ? stockCapNote.text : null;
-                    // Every tile has the same thumbnail slot (photo or a quiet
-                    // placeholder, as in Booth Setup) so names and prices line up.
-                    // Phones (< sm) stack the tile vertically with a small thumb so
-                    // the name gets the full tile width on 360-412px screens.
-                    const thumbSize = isCompactCatalog
-                      ? 'h-9 w-9 sm:h-10 sm:w-10'
-                      : 'h-9 w-9 sm:h-12 sm:w-12';
-                    const pillEl = stockPill ? (
-                      <span
-                        className={`whitespace-nowrap rounded-md border px-1.5 py-px text-[10px] font-semibold leading-tight tabular-nums ${stockBadgeClass(item.stock_qty)}`}
-                      >
-                        {stockPill}
-                      </span>
-                    ) : null;
-                    const typeTag = itemTypeTag(item.item_type);
-                    const inCartEl =
-                      inCart > 0 ? (
-                        <span className="whitespace-nowrap rounded-md bg-brand px-1.5 py-0.5 text-[11px] font-semibold leading-none tabular-nums text-on-brand">
-                          ×{inCart}
-                        </span>
-                      ) : null;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => tapCatalogItem(item)}
-                        disabled={soldOut}
-                        aria-disabled={soldOut}
-                        aria-label={`${item.item_name}, ${formatIdr(item.price_idr)}${
-                          soldOut ? ', sold out' : stockPill ? `, ${stockPill}` : ''
-                        }${inCart > 0 ? `, ${inCart} in cart` : ''}`}
-                        className={`relative flex flex-col items-stretch gap-1.5 rounded-xl border p-2.5 text-left transition sm:flex-row sm:items-center ${
-                          isCompactCatalog ? 'sm:min-h-[60px] sm:gap-2 sm:p-2' : 'sm:min-h-[76px] sm:gap-3 sm:p-3'
-                        } ${
-                          soldOut
-                            ? 'cursor-not-allowed border-dashed border-line bg-recess/60'
-                            : inCart > 0
-                              ? 'border-brand/50 bg-raised active:scale-[0.97]'
-                              : 'border-line bg-raised/60 hover:border-line-strong hover:bg-raised active:scale-[0.97]'
-                        }`}
-                      >
-                        {/* Phone top row: thumb left, stock pill + cart count right.
-                            From sm up this wrapper dissolves (display: contents) and
-                            the thumb sits beside the text as before. */}
-                        <span className="flex items-start justify-between gap-1.5 sm:contents">
-                          {item.image_url ? (
-                            <img
-                              src={item.image_url}
-                              alt=""
-                              loading="lazy"
-                              decoding="async"
-                              draggable={false}
-                              className={`shrink-0 rounded-lg border border-line bg-surface object-cover ${thumbSize} ${soldOut ? 'opacity-40 grayscale' : ''}`}
-                            />
-                          ) : (
-                            <span
-                              aria-hidden="true"
-                              className={`flex shrink-0 items-center justify-center rounded-lg border border-line bg-brand/[0.06] text-ink-dim ${thumbSize}`}
-                            >
-                              <ImageIcon className={isCompactCatalog ? 'h-4 w-4' : 'h-4 w-4 sm:h-5 sm:w-5'} />
-                            </span>
-                          )}
-                          {(pillEl || inCartEl) && (
-                            <span className="flex shrink-0 items-center gap-1 sm:hidden">
-                              {pillEl}
-                              {inCartEl}
-                            </span>
-                          )}
-                        </span>
-                        <span className="flex min-w-0 flex-1 flex-col sm:justify-center sm:self-stretch">
-                          <span
-                            className={`line-clamp-2 break-words font-semibold leading-snug [overflow-wrap:anywhere] sm:pr-7 ${
-                              soldOut ? 'text-ink-muted' : 'text-ink'
-                            } ${isCompactCatalog ? 'text-xs' : 'text-[13px]'}`}
-                          >
-                            {item.item_name}
-                          </span>
-                          <span
-                            className={`flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${
-                              isCompactCatalog ? 'mt-0.5' : 'mt-1'
-                            }`}
-                          >
-                            <span
-                              className={`whitespace-nowrap font-semibold tabular-nums text-ink-muted ${
-                                isCompactCatalog ? 'text-xs' : 'text-sm'
-                              } ${soldOut ? 'line-through decoration-ink-dim' : ''}`}
-                            >
-                              {formatIdr(item.price_idr)}
-                            </span>
-                            {typeTag && (
-                              <span className="whitespace-nowrap rounded-md bg-accent-soft px-1.5 py-px text-[10px] font-semibold leading-tight text-accent-strong">
-                                {typeTag}
-                              </span>
-                            )}
-                            {pillEl && <span className="hidden sm:inline-flex">{pillEl}</span>}
-                          </span>
-                          {capNote && (
-                            <span role="status" className="mt-0.5 text-[10px] font-semibold text-warning-300">
-                              {capNote}
-                            </span>
-                          )}
-                        </span>
-                        {inCartEl && <span className="absolute right-2 top-2 hidden sm:block">{inCartEl}</span>}
-                      </button>
-                    );
-                  })}
+                <div className={`p-0.5 ${catalogGridClass(isCompactCatalog)}`}>
+                  {activeCatalogItems.map((item) => (
+                    <PosCatalogCard
+                      key={item.id}
+                      item={item}
+                      quantity={cartQuantityByItemId.get(item.id) ?? 0}
+                      compact={isCompactCatalog}
+                      capNote={stockCapNote?.itemId === item.id ? stockCapNote.text : null}
+                      onAdd={tapCatalogItem}
+                      onRemoveOne={({ id }) => stepCartLine(id, -1)}
+                    />
+                  ))}
                 </div>
               )}
             </div>
@@ -2221,7 +2113,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                           Walk-Up · Claimed
                         </span>
                       )}
-                      {tx.hit_hidden_bounty && !isVoided && (
+                      {isBountiesEnabled() && tx.hit_hidden_bounty && !isVoided && (
                         <span className="rounded bg-gold/15 px-1.5 py-0.5 text-[10px] font-semibold text-gold-ink">
                           Bounty
                         </span>

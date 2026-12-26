@@ -22,6 +22,8 @@ os.environ["EMAIL_DELIVERY_MODE"] = "console"
 for _name in ("SMTP_HOST", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USERNAME", "SMTP_APP_PASSWORD", "SMTP_FROM_EMAIL"):
     os.environ[_name] = "465" if _name == "SMTP_PORT" else ""
 os.environ["ENABLE_GOOGLE_SSO"] = "false"
+# Off as in production; a bounty test switches them on (live_db.bounties_on).
+os.environ["ENABLE_BOUNTIES"] = "false"
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:

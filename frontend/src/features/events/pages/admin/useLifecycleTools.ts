@@ -11,12 +11,13 @@ import { randomVoidPin } from '../../../../lib/voidPin';
 import { DEFAULT_MEETUP_LOCATIONS } from '../../../../types/types';
 import type { CheckInMode, ClientDataset, Event } from '../../../../types/types';
 import { parseIdrInput } from '../../../sales/ledgerEngine';
+import type { EventChanges } from '../../eventEdit';
 import { organizerApi } from '../../organizerApi';
 import type { TicketingConfigInput } from '../../ticketVerification';
 import type { AdminFeedback } from './adminFeedback';
 
 /**
- * Multi-Event Lifecycle tab state: the Create Event form, per-event meetup
+ * Events tab state: the Create Event form, Edit Event, per-event meetup
  * location editor, void PIN reveal and Start / Archive. Lives in the page so
  * a half-typed form survives switching tabs.
  */
@@ -31,6 +32,7 @@ export function useLifecycleTools({
   const {
     updateDataset,
     createEvent: createEventAction,
+    updateEventDetails,
     updateEventMeetupLocations,
     updateEventCheckInMode,
   } = useAppActions();
@@ -70,6 +72,16 @@ export function useLifecycleTools({
   const [revealedPinEventIds, setRevealedPinEventIds] = useState<Set<string>>(() => new Set());
   // Event that was just created/started: its card offers "Generate ticket codes".
   const [ticketCtaEventId, setTicketCtaEventId] = useState<string | null>(null);
+
+  // Edit Event: the event whose form is open, and a PIN it just saved.
+  const [editingEvent, setEditingEvent] = useState<Event | null>(null);
+  const [savedVoidPin, setSavedVoidPin] = useState<{ eventId: string; pin: string } | null>(null);
+
+  const saveEventChanges = async (event: Event, changes: EventChanges): Promise<Event> => {
+    const updated = await updateEventDetails(event.id, changes);
+    if (changes.admin_void_pin) setSavedVoidPin({ eventId: event.id, pin: changes.admin_void_pin });
+    return updated;
+  };
 
   const togglePinReveal = (eventId: string) => {
     setRevealedPinEventIds((prev) => {
@@ -153,7 +165,7 @@ export function useLifecycleTools({
       await soundFeedback.playSuccessChime(false);
       showToast(
         newEvent.ticketing_provider_type
-          ? `Created draft event "${newEvent.name}" with ${TICKETING_BADGE_LABELS[newEvent.ticketing_provider_type]} ticket verification. Edit it anytime in Ticket Verification.`
+          ? `Created draft event "${newEvent.name}" with ${TICKETING_BADGE_LABELS[newEvent.ticketing_provider_type]} ticket verification. Edit it anytime in the Ticketing API tab.`
           : `Created draft event "${newEvent.name}". Generate its ticket codes, then Start Event to go live.`
       );
     } catch (err) {
@@ -270,6 +282,7 @@ export function useLifecycleTools({
     meetupLocationsDraft, setMeetupLocationsDraft, meetupLocationInput, setMeetupLocationInput,
     savingMeetupLocations, creatingEvent, editingMeetupEventId, setEditingMeetupEventId,
     revealedPinEventIds, ticketCtaEventId, setTicketCtaEventId,
+    editingEvent, setEditingEvent, saveEventChanges, savedVoidPin, setSavedVoidPin,
     togglePinReveal, openMeetupEditor, handleCreateEvent, addNewMeetupLocation, addMeetupLocation,
     handleSaveMeetupLocations, handleSetEventStatus,
   };

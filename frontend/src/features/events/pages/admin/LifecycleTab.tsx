@@ -1,22 +1,26 @@
 import React, { useMemo } from 'react';
-import { Archive, ArrowRight, ChevronDown, DoorOpen, Eye, EyeOff, Info, KeyRound, MapPin, Play, Plus, ShieldCheck, Ticket, X } from 'lucide-react';
+import { Archive, ArrowRight, ChevronDown, DoorOpen, Eye, EyeOff, Info, KeyRound, MapPin, Pencil, Play, Plus, ShieldCheck, Ticket, X } from 'lucide-react';
 import { useApp } from '../../../../context/AppContext';
 import { EventScheduleMeta } from '../../../../components/EventScheduleMeta';
+import { useToast } from '../../../../components/Toast';
 import { isOpenEvent } from '../../attendance';
+import { hasVoidPin } from '../../eventEdit';
 import { CHECK_IN_MODE_LABELS, CheckInModeField } from '../../components/CheckInModeField';
 import { CreateEventTicketingSection } from '../../components/CreateEventTicketingSection';
+import { EditEventModal, NewVoidPinBanner } from '../../components/EditEventModal';
 import { TICKETING_BADGE_LABELS } from '../../../../lib/createEventTicketing';
 import { eventTicketCta, eventTicketSummary, externalTicketingProviderName } from '../../../../lib/externalTicketingUi';
 import { formatIdr, parseIdrInput } from '../../../sales/ledgerEngine';
 import type { LifecycleTools } from './useLifecycleTools';
 
-/** Multi-Event Lifecycle: create draft events and start / archive every event. */
+/** Events: create, edit draft events and start / archive every event. */
 export const LifecycleTab: React.FC<{
   lifecycle: LifecycleTools;
   onOpenTicketing: (eventId: string) => void;
   goToTicketGenerator: (eventId: string) => void;
 }> = ({ lifecycle, onOpenTicketing, goToTicketGenerator }) => {
   const { dataset: liveDataset } = useApp();
+  const { showToast, toast } = useToast();
   const {
     newEventName, setNewEventName, newEventDesc, setNewEventDesc,
     newEventMinSpend, setNewEventMinSpend, newEventPin, setNewEventPin,
@@ -29,6 +33,7 @@ export const LifecycleTab: React.FC<{
     meetupLocationsDraft, setMeetupLocationsDraft, meetupLocationInput, setMeetupLocationInput,
     savingMeetupLocations, creatingEvent, editingMeetupEventId, setEditingMeetupEventId,
     revealedPinEventIds, ticketCtaEventId,
+    editingEvent, setEditingEvent, saveEventChanges, savedVoidPin, setSavedVoidPin,
     togglePinReveal, openMeetupEditor, handleCreateEvent, addNewMeetupLocation, addMeetupLocation,
     handleSaveMeetupLocations, handleSetEventStatus,
   } = lifecycle;
@@ -288,6 +293,10 @@ export const LifecycleTab: React.FC<{
                 ticketCtaEventId === ev.id ? 'border-success-500/50' : 'border-line'
               }`}
             >
+              {savedVoidPin?.eventId === ev.id && (
+                <NewVoidPinBanner eventName={ev.name} pin={savedVoidPin.pin} onDismiss={() => setSavedVoidPin(null)} />
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -308,7 +317,7 @@ export const LifecycleTab: React.FC<{
                         type="button"
                         onClick={() => onOpenTicketing(ev.id)}
                         data-testid="event-ticketing-badge"
-                        title="Open Ticket Verification for this event"
+                        title="Open the Ticketing API tab for this event"
                         className="inline-flex items-center gap-1 rounded-full border border-line-strong bg-surface px-2 py-0.5 text-[10px] font-semibold text-ink hover:bg-raised"
                       >
                         <ShieldCheck className="h-3 w-3" aria-hidden="true" />
@@ -325,7 +334,7 @@ export const LifecycleTab: React.FC<{
                     </span>{' '}
                     &middot; Void PIN:
                     <code className="font-mono text-warning-300">
-                      {pinRevealed ? ev.admin_void_pin : '••••••'}
+                      {!hasVoidPin(ev) ? 'not set' : pinRevealed ? ev.admin_void_pin : '••••••'}
                     </code>
                     <button
                       type="button"
@@ -340,6 +349,16 @@ export const LifecycleTab: React.FC<{
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingEvent(ev)}
+                    aria-haspopup="dialog"
+                    aria-label={`Edit ${ev.name}`}
+                    className="tm-btn-secondary min-h-[36px] px-3 py-2 text-xs"
+                  >
+                    <Pencil className="h-3.5 w-3.5" aria-hidden="true" />
+                    Edit Event
+                  </button>
                   <button
                     type="button"
                     onClick={() => openMeetupEditor(ev)}
@@ -511,6 +530,18 @@ export const LifecycleTab: React.FC<{
           );
         })}
       </div>
+
+      {editingEvent && (
+        <EditEventModal
+          event={editingEvent}
+          onClose={() => setEditingEvent(null)}
+          onSave={async (changes) => {
+            const updated = await saveEventChanges(editingEvent, changes);
+            showToast(`${updated.name} saved`);
+          }}
+        />
+      )}
+      {toast}
     </div>
   );
 };

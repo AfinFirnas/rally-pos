@@ -7,6 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import type { EventChanges } from '../features/events/eventEdit';
 import { eventsApi } from '../features/events/eventsApi';
 import { organizerApi } from '../features/events/organizerApi';
 import { NEW_PASSWORD_MIN_LENGTH, normalizeDisplayName } from '../features/identity/accountSettings';
@@ -450,6 +451,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [updateDataset]
   );
 
+  const updateEventDetails = useCallback(
+    async (eventId: string, changes: EventChanges): Promise<Event> => {
+      const { event } = await organizerApi.updateEventDetails(eventId, changes);
+      setIsFallbackMode(apiClient.isFallbackActive());
+      updateDataset((prev) => ({
+        ...prev,
+        events: prev.events.map((item) => (item.id === eventId ? event : item)),
+      }));
+      return event;
+    },
+    [updateDataset]
+  );
+
   const updateEventMeetupLocations = useCallback(
     async (eventId: string, locations: string[]): Promise<Event> => {
       const { event } = await organizerApi.updateEventMeetupLocations(eventId, locations);
@@ -679,6 +693,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateProfile,
       changePassword,
       createEvent,
+      updateEventDetails,
       updateEventMeetupLocations,
       updateEventCheckInMode,
       createTenantProfile,
@@ -707,6 +722,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateProfile,
       changePassword,
       createEvent,
+      updateEventDetails,
       updateEventMeetupLocations,
       updateEventCheckInMode,
       createTenantProfile,

@@ -5,6 +5,7 @@ import { PACKS_PATH } from '../../features/digital/components/PackUnlockedBanner
 import { unlocksPack } from '../../features/digital/packUnlocks';
 import { formatIdr } from '../../features/sales/ledgerEngine';
 import { TransactionItemsList } from '../../features/sales/components/TransactionItemsList';
+import { isBountiesEnabled } from '../../lib/bounties';
 import type { EventBooth } from '../../types/types';
 import type { EventTransaction } from './buyerUtils';
 
@@ -47,7 +48,7 @@ export const PurchaseHistorySection: React.FC<PurchaseHistorySectionProps> = mem
                       {booth?.booth_number ?? 'BOOTH'}
                     </span>
                     <span className="font-bold text-ink">{booth?.brand_name ?? 'Creator Booth'}</span>
-                    {tx.hit_hidden_bounty && !isVoided && (
+                    {isBountiesEnabled() && tx.hit_hidden_bounty && !isVoided && (
                       <span className="inline-flex items-center gap-0.5 text-[11px] font-bold text-accent-300">
                         <Gift className="h-3 w-3" />
                         Hidden Bounty

@@ -4,6 +4,7 @@ from typing import Any
 
 from pydantic import Field, computed_field, field_validator, model_validator
 
+from ..config import bounties_enabled
 from ..identity.passwords import account_has_password
 from ..identity.roles import MERCHANT, ORGANIZER
 from ..meetup_timers import MeetupStatus, meetup_status
@@ -118,7 +119,9 @@ class EventOut(ApiBaseModel):
     description: str
     status: EventStatus
     min_stamp_spend_idr: int
+    # Organizers only; blank, with has_void_pin false, for everyone else.
     admin_void_pin: str = ""
+    has_void_pin: bool = False
     # Ticket-only until migration 017 adds the setting.
     check_in_mode: CheckInMode = "ticket_required"
     cold_bounty_multiplier: CoercedFloat
@@ -139,6 +142,11 @@ class EventOut(ApiBaseModel):
     ticketing_enabled: bool = False
     # Visitors who joined; None where a response does not count them.
     participants_count: int | None = None
+
+    @model_validator(mode="after")
+    def _report_void_pin(self) -> "EventOut":
+        self.has_void_pin = bool(self.admin_void_pin)
+        return self
 
 
 class TicketUidOut(ApiBaseModel):
@@ -218,6 +226,18 @@ class TenantEventOut(ApiBaseModel):
     hidden_bounty_bonus_idr: int
     created_at: IsoDatetime
     updated_at: IsoDatetime
+
+    @model_validator(mode="after")
+    def _hide_switched_off_bounties(self) -> "TenantEventOut":
+        # Here, because every booth leaves the server through this model. The
+        # row keeps its values, so switching bounties back on loses nothing.
+        if not bounties_enabled():
+            self.is_cold_bounty = False
+            self.cold_bounty_expires_at = None
+            self.cold_bounty_multiplier = None
+            self.is_hidden_bounty = False
+            self.hidden_bounty_bonus_idr = 0
+        return self
 
 
 class TenantItemOut(ApiBaseModel):

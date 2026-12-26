@@ -28,6 +28,9 @@ DEFAULT_MERCHANT_BURST_WINDOW_SECONDS = 60
 DEFAULT_MERCHANT_BURST_TX_THRESHOLD = 6
 DEFAULT_HIGH_VALUE_ANOMALY_IDR = 10_000_000
 
+# A stamp and the sale that earned it are written together; a claim takes one of
+# the two times from the database clock.
+STAMP_UNLOCK_TOLERANCE = timedelta(minutes=1)
 
 # Sorts after nothing: only compared between visitors who have not bought yet.
 _NO_PURCHASE = datetime.min.replace(tzinfo=timezone.utc)
@@ -193,9 +196,11 @@ def calculate_dual_idr_checkout(
     existing_booth_stamp: bool = False,
     now: datetime | None = None,
     cooldown_seconds: int = DEFAULT_COOLDOWN_SECONDS,
+    bounties_enabled: bool = True,
 ) -> DualIdrCheckoutEvaluation:
     """`tenant` is the booth (public.tenant_events row); a NULL cold_bounty_multiplier
-    falls back to the event's. `recent_*_txs` carry `tenant_event_id`."""
+    falls back to the event's. `recent_*_txs` carry `tenant_event_id`. With
+    bounties off the credit is the amount paid, whatever the booth row says."""
     if actual_amount_idr <= 0:
         raise ValueError("actual_amount_idr must be a positive integer.")
 
@@ -212,7 +217,7 @@ def calculate_dual_idr_checkout(
 
     cold_expires_raw = tenant.get("cold_bounty_expires_at")
     cold_expires = parse_timestamp(cold_expires_raw) if cold_expires_raw else None
-    is_cold_active = bool(tenant.get("is_cold_bounty")) and (
+    is_cold_active = bounties_enabled and bool(tenant.get("is_cold_bounty")) and (
         cold_expires is None or cold_expires > now_dt
     )
     configured_cold = float(
@@ -222,7 +227,7 @@ def calculate_dual_idr_checkout(
     )
     cold_multiplier = _round_multiplier(max(1.0, configured_cold)) if is_cold_active else 1.0
 
-    hidden_triggered = bool(tenant.get("is_hidden_bounty"))
+    hidden_triggered = bounties_enabled and bool(tenant.get("is_hidden_bounty"))
     hidden_bonus = (
         max(
             0,
@@ -272,6 +277,43 @@ def calculate_dual_idr_checkout(
         new_participant_actual_spent_idr=int(participant["actual_spent_idr"]) + actual_amount_idr,
         new_participant_leaderboard_idr=int(participant["leaderboard_idr"]) + leaderboard_amount_idr,
     )
+
+
+def stamp_keep_minimum(
+    *,
+    event_min_stamp_spend_idr: int,
+    booth_stamp: dict[str, Any] | None,
+    participant_transactions: list[dict[str, Any]],
+) -> int:
+    """The least a remaining sale needs to keep the visitor's booth stamp when
+    another sale is undone.
+
+    A new event minimum counts from then on. If the sale that earned this stamp
+    was below it, the stamp came from an older, lower minimum: judging it by the
+    new one would take it away with any unrelated void. The minimum of that time
+    is not stored, so the amount of the earning sale stands in for it. That sale
+    is the one credited (sold, or claimed) in the moment the stamp was unlocked.
+    """
+    if booth_stamp is None:
+        return event_min_stamp_spend_idr
+    unlocked_at = parse_timestamp(booth_stamp["unlocked_at"])
+
+    def distance(tx: dict[str, Any]) -> timedelta:
+        return abs(parse_timestamp(tx.get("claimed_at") or tx["created_at"]) - unlocked_at)
+
+    earning_sale = min(
+        (
+            tx
+            for tx in participant_transactions
+            if str(tx["tenant_event_id"]) == str(booth_stamp["tenant_event_id"])
+            and distance(tx) <= STAMP_UNLOCK_TOLERANCE
+        ),
+        key=distance,
+        default=None,
+    )
+    if earning_sale is None:
+        return event_min_stamp_spend_idr
+    return min(event_min_stamp_spend_idr, int(earning_sale["actual_amount_idr"]))
 
 
 def evaluate_void_reversal(
