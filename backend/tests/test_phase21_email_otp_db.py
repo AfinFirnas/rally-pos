@@ -19,6 +19,7 @@ from live_db import (
 )
 
 MIGRATION_019 = SQL_DIR / "migrations" / "019_phase21_email_otp_verification.sql"
+MIGRATION_020 = SQL_DIR / "migrations" / "020_phase23_password_reset_otp.sql"  # widens a rule of 019
 PASSWORD = "pw-for-tests-1"
 REGISTER, LOGIN = "/api/auth/register", "/api/auth/login"
 VERIFY, RESEND = "/api/auth/verify-email-otp", "/api/auth/resend-email-otp"
@@ -371,6 +372,7 @@ class EmailOtpDbTests(LiveDbCase):
         with self.psycopg.connect(TEST_DB_URL, autocommit=True) as conn:
             conn.add_notice_handler(lambda n: notices.append(n.message_primary))
             conn.execute(MIGRATION_019.read_text(encoding="utf-8"))
+            conn.execute(MIGRATION_020.read_text(encoding="utf-8"))
         return notices
 
     def test_migration_019_builds_the_same_schema_and_keeps_everybody(self) -> None:
@@ -378,7 +380,7 @@ class EmailOtpDbTests(LiveDbCase):
         people = self.sql("SELECT * FROM public.users ORDER BY id")
         self.undo_migration()
         self.assertNotEqual(self.shape(), fresh)
-        self.assertIn("Migration 019 verified", self.migrate()[-1])
+        self.assertIn("Migration 019 verified", " ".join(self.migrate()))
         self.assertEqual(self.shape(), fresh)
         after = self.sql("SELECT * FROM public.users ORDER BY id")
         self.assertTrue(all(row["email_verified_at"] for row in after))

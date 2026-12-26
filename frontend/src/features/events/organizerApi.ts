@@ -10,6 +10,7 @@ import { ApiHttpError, requestWithFallback } from '../../services/api/http';
 import {
   createUuid,
   hydrateUser,
+  loadLocalDataset,
   mutateLocalDataset,
   normalizeEventMeetupLocations,
 } from '../../services/api/localStore';
@@ -23,8 +24,10 @@ import {
   type CreateEventRequest,
   type CreateEventTicketsRequest,
   type EventStatusResponse,
+  type FloorTrafficResponse,
 } from './eventContracts';
 import { normalizeEventSchedule, type EventSchedule } from './eventSchedule';
+import { computeFloorTraffic } from './floorTraffic';
 import { defaultConfigView } from './ticketVerification';
 import type {
   CheckInMode,
@@ -176,6 +179,20 @@ async function patchEvent(
 // API
 // ---------------------------------------------------------------------------
 export const organizerApi = {
+  /** Floor Traffic Radar: every registered booth, also those without a sale. */
+  async getFloorTraffic(eventId: string): Promise<FloorTrafficResponse> {
+    return requestWithFallback<FloorTrafficResponse>(
+      `/api/organizer/events/${encodeURIComponent(eventId)}/floor-traffic`,
+      { method: 'GET' },
+      () => {
+        const ds = loadLocalDataset();
+        if (!ds.events.some((e) => e.id === eventId)) throw new ApiHttpError(EVENT_NOT_FOUND_MESSAGE, 404);
+        const usersById = new Map(ds.users.map((u) => [u.id, hydrateUser(ds, u)]));
+        return { event_id: eventId, booths: computeFloorTraffic(ds, eventId, usersById) };
+      }
+    );
+  },
+
   async createEvent(payload: CreateEventRequest, createdByUserId?: string): Promise<{ event: Event }> {
     const schedule = parseSchedule(payload);
     const { ticketing_verification: ticketing, ...eventFields } = payload;

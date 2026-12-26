@@ -4,6 +4,7 @@ Public / booth:
   GET  /api/events/{event_id}/ticketing                 is verification on? (no secrets)
   GET  /api/events/{event_id}/participants/lookup?code= POS pass scan: the visitor
                                                         plus a FRESH ticket lookup
+  GET  /api/events/{event_id}/participants/search?q=    POS visitor search by name
 
 Organizer:
   GET  /api/admin/events/{event_id}/ticketing-config    config, secrets masked
@@ -38,6 +39,8 @@ from ...schemas import (
     TicketingPresaveTestRequest,
     TicketingTestRequest,
     TicketingTestResponse,
+    VisitorSearchHit,
+    VisitorSearchResponse,
 )
 from ...services.ticketing import verification_service
 from ...services.ticketing.crypto import SecretDecryptError, SecretStoreUnavailable
@@ -48,6 +51,7 @@ from ..attendance import find_pass, is_open_event, ticket_needed, with_attendee_
 from ..repo import event_not_found, require_event
 from ..ticket_verification import verify_participant_pass
 from ..visibility import fetch_anonymous_ids, participant_for_booth
+from ..visitor_search import MIN_QUERY_LENGTH, is_full_code, search_visitors
 from ..ticketing_config import (
     PROVIDER_LABELS,
     config_out,
@@ -111,6 +115,55 @@ def _pos_username(cur: Cursor[Row], user_id: Any, viewer: Row) -> str:
     return str(row["username"]) if row else "Visitor"
 
 
+def _event_for_booth(cur: Cursor[Row], event_id: str, viewer: Row) -> Row:
+    """The event, if the caller runs a booth there or is an organizer."""
+    event = _event_or_404(cur, event_id)
+    if not is_organizer(viewer) and not fetch_user_booth(
+        cur, event_id=str(event["id"]), user_id=str(viewer["id"])
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only booths at this event can look up its visitors.",
+        )
+    return event
+
+
+@events_router.get("/{event_id}/participants/search", response_model=VisitorSearchResponse)
+def search_participants_for_pos(
+    event_id: str,
+    q: str = Query(max_length=64, description=f"At least {MIN_QUERY_LENGTH} characters of a name, or a whole code"),
+    current_user: dict[str, Any] = Depends(require_booth),
+    conn: Connection[dict[str, Any]] = Depends(get_db),
+) -> VisitorSearchResponse:
+    """The visitors a cashier may mean. A short query finds nobody, so the list
+    of attendees cannot be read out letter by letter.
+
+    A whole pass code or User QR finds its one pass, under the same limit on
+    wrong codes as a scan.
+    """
+    query = q.strip()
+    exact = is_full_code(query)
+    misses = limits.PASS_LOOKUP_MISS.key(current_user["id"])
+    rate_limit.take(conn, limits.VISITOR_SEARCH.key(current_user["id"]), *([misses] if exact else []))
+    hits: list[VisitorSearchHit] = []
+    with conn.cursor() as cur:
+        event_uuid = str(_event_for_booth(cur, event_id, current_user)["id"])
+        rows: list[Row] = []
+        if exact:
+            participant, _user = find_pass(cur, event_id=event_uuid, code=query.upper())
+            if participant is not None:
+                rows = [{**participant, "username": _pos_username(cur, participant["user_id"], current_user)}]
+        elif len(query) >= MIN_QUERY_LENGTH:
+            rows = search_visitors(cur, event_id=event_uuid, query=query, as_organizer=is_organizer(current_user))
+        for row in rows:
+            username = row.pop("username")
+            seen = participant_for_booth(cur, row, current_user, scanned=exact)
+            hits.append(VisitorSearchHit(participant=EventParticipantOut.model_validate(seen), username=username))
+    if exact and hits:
+        rate_limit.give_back(conn, misses)
+    return VisitorSearchResponse(results=hits)
+
+
 @events_router.get("/{event_id}/participants/lookup", response_model=ParticipantLookupResponse)
 def lookup_participant_for_pos(
     event_id: str,
@@ -132,15 +185,8 @@ def lookup_participant_for_pos(
     misses = limits.PASS_LOOKUP_MISS.key(current_user["id"])
     rate_limit.take(conn, limits.PASS_LOOKUP.key(current_user["id"]), misses)
     with conn.cursor() as cur:
-        event = _event_or_404(cur, event_id)
+        event = _event_for_booth(cur, event_id, current_user)
         event_uuid = str(event["id"])
-        if not is_organizer(current_user) and not fetch_user_booth(
-            cur, event_id=event_uuid, user_id=str(current_user["id"])
-        ):
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Only booths at this event can look up its visitors.",
-            )
         participant, user = find_pass(cur, event_id=event_uuid, code=clean)
         if participant is None and user is None:
             raise HTTPException(

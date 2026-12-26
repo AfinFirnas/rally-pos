@@ -105,6 +105,54 @@ class ResendEmailOtpResponse(BaseModel):
     resend_available_in_seconds: int
 
 
+class ForgotPasswordRequest(BaseModel):
+    """POST /api/auth/forgot-password."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class ForgotPasswordResponse(BaseModel):
+    """The same answer whether or not the email has an account."""
+
+    ok: Literal[True] = True
+    message: str
+    expires_in_seconds: int
+    resend_available_in_seconds: int
+
+
+class ResetPasswordRequest(BaseModel):
+    """POST /api/auth/reset-password."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=320)
+    code: str = Field(pattern=r"^[0-9]{6}$")
+    new_password: str = Field(min_length=1, max_length=1024)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @field_validator("new_password")
+    @classmethod
+    def _strong_password(cls, v: str) -> str:
+        validate_password_strength(v)
+        return v
+
+
+class ResetPasswordResponse(BaseModel):
+    ok: Literal[True] = True
+    message: str
+
+
 class DisplayNameAvailabilityResponse(BaseModel):
     """GET /api/auth/display-name-available. Never reveals who holds the name."""
 

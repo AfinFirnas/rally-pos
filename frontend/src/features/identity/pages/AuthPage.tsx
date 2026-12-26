@@ -6,8 +6,6 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
-  Eye,
-  EyeOff,
   Loader2,
   Zap,
 } from 'lucide-react';
@@ -24,6 +22,8 @@ import { AlternativeSignIns } from '../components/AlternativeSignIns';
 import { DemoKyuuconModal } from '../components/KyuuconSignIn';
 import { DemoPresetPicker, DemoTicketHint } from '../components/DemoPresetPicker';
 import { EmailOtpStep } from '../components/EmailOtpStep';
+import { ForgotPasswordStep } from '../components/ForgotPasswordStep';
+import { PasswordInput } from '../components/PasswordInput';
 import {
   loadPendingVerification,
   savePendingVerification,
@@ -63,7 +63,9 @@ export const AuthPage: React.FC = () => {
   const [email, setEmail] = useState('');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [showPassword, setShowPassword] = useState(false);
+  // Phase 23: "Forgot password?" replaces the card until the password is changed.
+  const [forgot, setForgot] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
   const [demoPreset, setDemoPreset] = useState<DemoPresetRole>('fresh_buyer');
   // Below lg the demo preview sits behind a toggle so sign-in stays above the fold.
   const [demoOpen, setDemoOpen] = useState(false);
@@ -130,6 +132,7 @@ export const AuthPage: React.FC = () => {
     }
 
     setError(null);
+    setNotice(null);
     setSubmitting(true);
     try {
       await soundFeedback.unlockAudioContext();
@@ -233,6 +236,20 @@ export const AuthPage: React.FC = () => {
             }}
           />
         </div>
+      ) : forgot ? (
+        <div className="rounded-2xl border border-line-strong bg-surface p-5 shadow-2xl shadow-black/20 sm:px-8 sm:py-6">
+          <ForgotPasswordStep
+            initialEmail={email}
+            onBack={() => setForgot(false)}
+            onDone={(done) => {
+              setForgot(false);
+              setMode('login');
+              setEmail(done.email);
+              setPassword('');
+              setNotice(done.message);
+            }}
+          />
+        </div>
       ) : (
         <>
           <div className="rounded-2xl border border-line-strong bg-surface p-5 shadow-2xl shadow-black/20 sm:px-8 sm:py-6">
@@ -252,6 +269,7 @@ export const AuthPage: React.FC = () => {
                 onClick={() => {
                   setMode('register');
                   setError(null);
+                  setNotice(null);
                 }}
                 className={`tm-seg-btn min-h-[40px] py-2 text-sm ${mode === 'register' ? 'tm-seg-btn-active' : ''}`}
               >
@@ -281,6 +299,16 @@ export const AuthPage: React.FC = () => {
               >
                 {error}
               </div>
+            )}
+
+            {notice && (
+              <p
+                role="status"
+                className="mt-4 flex items-start gap-2 rounded-xl bg-accent-soft px-3.5 py-2.5 text-xs font-semibold text-accent-strong"
+              >
+                <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                {notice}
+              </p>
             )}
 
             <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-3.5">
@@ -356,40 +384,32 @@ export const AuthPage: React.FC = () => {
                 />
               </div>
 
-              <div>
-                <label
-                  htmlFor="auth-password"
-                  className="mb-1.5 block text-xs font-semibold text-ink-muted"
-                >
-                  Password
-                </label>
-                <div className="relative">
-                  <input
-                    id="auth-password"
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => {
-                      setPassword(e.target.value);
-                      if (error) setError(null);
-                    }}
-                    placeholder={mode === 'register' ? `Minimum ${NEW_PASSWORD_MIN_LENGTH} characters` : 'Your password'}
-                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                    className="tm-input min-h-[44px] w-full px-3.5 py-2.5 pr-11 text-sm"
-                  />
+              <PasswordInput
+                id="auth-password"
+                label="Password"
+                value={password}
+                onChange={(next) => {
+                  setPassword(next);
+                  if (error) setError(null);
+                }}
+                placeholder={mode === 'register' ? `Minimum ${NEW_PASSWORD_MIN_LENGTH} characters` : 'Your password'}
+                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+              />
+              {mode === 'login' && (
+                <div className="!mt-1 text-right">
                   <button
                     type="button"
-                    onClick={() => setShowPassword((p) => !p)}
-                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-ink-dim hover:text-ink"
-                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                    onClick={() => {
+                      setForgot(true);
+                      setError(null);
+                      setNotice(null);
+                    }}
+                    className="inline-flex min-h-[36px] items-center text-xs font-semibold text-brand-highlight underline-offset-2 hover:underline"
                   >
-                    {showPassword ? (
-                      <EyeOff className="h-4 w-4" />
-                    ) : (
-                      <Eye className="h-4 w-4" />
-                    )}
+                    Forgot password?
                   </button>
                 </div>
-              </div>
+              )}
 
               {mode === 'register' && (
                 <div className="flex items-center gap-2 rounded-xl border border-line bg-raised px-3 py-2 text-xs text-ink-muted">

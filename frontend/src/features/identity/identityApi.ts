@@ -25,13 +25,17 @@ import {
   type KyuuconSsoConfig,
 } from './kyuuconSso';
 import {
+  cancelDemoCode,
   demoCodeForSignIn,
   redeemDemoCode,
+  redeemDemoResetCode,
   sendDemoCode,
+  sendDemoResetCode,
   userIdOfDemoToken,
 } from './demoEmailOtp';
 import {
   isVerificationRequired,
+  RESEND_COOLDOWN_SECONDS,
   toPendingVerification,
   verificationFromError,
   type PendingVerification,
@@ -48,7 +52,7 @@ import {
   storeSession,
   getBrowserSecret,
 } from '../../services/api/authStorage';
-import { ApiHttpError, requestWithFallback } from '../../services/api/http';
+import { ApiHttpError, isRemoteApiConfigured, requestWithFallback } from '../../services/api/http';
 import { cleanImageUrl } from '../../services/api/imageInput';
 import { createUuid, hydrateUser, loadLocalDataset, mutateLocalDataset } from '../../services/api/localStore';
 import type { DemoSeedDataset, User, UserRecord, ViewMode } from '../../types/types';
@@ -87,11 +91,29 @@ export interface ChangePasswordRequest {
   new_password: string;
 }
 
+export interface ForgotPasswordResult {
+  /** The same whether the address has an account or not. */
+  message: string;
+  /** When another code may be asked for. */
+  resendAtMs: number;
+  /** Demo Mode only, and only for an address with an account. */
+  demoCode?: string;
+}
+
+export interface ResetPasswordRequest {
+  email: string;
+  code: string;
+  newPassword: string;
+}
+
 export const DEMO_PASSWORD_CHANGE_MESSAGE =
   'Password changes need Synced mode. Demo Mode accounts have no real password.';
 
 /** The same text whether the email or the password is wrong, like the server. */
 const LOGIN_FAILED_MESSAGE = 'Incorrect email or password.';
+const RESET_CODE_SENT_MESSAGE = 'If an account exists for that email, we sent a 6-digit reset code.';
+const PASSWORD_CHANGED_MESSAGE = 'Your password has been changed. Sign in with the new one.';
+const RESET_NEEDS_CONNECTION_MESSAGE = 'Resetting a password needs a connection to RallyPOS. Please try again.';
 const EMAIL_TAKEN_MESSAGE = 'An account with this email already exists.';
 const SIGN_UP_ENDED_MESSAGE = 'This sign-up is no longer valid. Please register again.';
 const KYUUCON_TICKET_INVALID_MESSAGE = 'This sign-in link has expired or was already used. Please sign in again.';
@@ -184,6 +206,14 @@ function signInDemoPreset(prev: DemoSeedDataset, preset: DemoPresetRole): { next
   }
   return { next: prev, result: localSession(prev, user) };
 }
+
+/** An unreachable server is not Demo Mode: no real password changes on this device. */
+function requireDemoMode(): void {
+  if (isRemoteApiConfigured) throw new ApiHttpError(RESET_NEEDS_CONNECTION_MESSAGE, 503);
+}
+
+const demoUserByEmail = (users: readonly UserRecord[], email: string): UserRecord | null =>
+  users.find((u) => u.email.toLowerCase() === email) ?? null;
 
 const emailTakenError = () => new ApiHttpError(EMAIL_TAKEN_MESSAGE, 409, { code: 'EMAIL_TAKEN' });
 
@@ -364,6 +394,65 @@ export const identityApi = {
       resendAtMs: Date.now() + res.resend_available_in_seconds * 1000,
       ...(res.demo_code ? { demoCode: res.demo_code } : {}),
     };
+  },
+
+  /** POST /api/auth/forgot-password: emails a code if the address has an account. */
+  async forgotPassword(email: string): Promise<ForgotPasswordResult> {
+    const address = email.trim().toLowerCase();
+    const res = await requestWithFallback<{
+      message: string;
+      resend_available_in_seconds: number;
+      demo_code?: string | null;
+    }>('/api/auth/forgot-password', { method: 'POST', body: JSON.stringify({ email: address }) }, () => {
+      requireDemoMode();
+      const user = demoUserByEmail(loadLocalDataset().users, address);
+      return {
+        message: RESET_CODE_SENT_MESSAGE,
+        resend_available_in_seconds: RESEND_COOLDOWN_SECONDS,
+        demo_code: sendDemoResetCode(user?.id ?? null, address),
+      };
+    });
+    return {
+      message: res.message,
+      resendAtMs: Date.now() + res.resend_available_in_seconds * 1000,
+      ...(res.demo_code ? { demoCode: res.demo_code } : {}),
+    };
+  },
+
+  /** POST /api/auth/reset-password: the emailed code sets a new password. Signs nobody in. */
+  async resetPassword({ email, code, newPassword }: ResetPasswordRequest): Promise<{ message: string }> {
+    const address = email.trim().toLowerCase();
+    return requestWithFallback<{ message: string }>(
+      '/api/auth/reset-password',
+      { method: 'POST', body: JSON.stringify({ email: address, code, new_password: newPassword }) },
+      () => {
+        requireDemoMode();
+        return mutateLocalDataset((prev) => {
+          const user = demoUserByEmail(prev.users, address);
+          redeemDemoResetCode(user?.id ?? null, code);
+          const { id } = user as UserRecord;
+          cancelDemoCode(id);
+          const nowIso = new Date().toISOString();
+          return {
+            next: {
+              ...prev,
+              users: prev.users.map((u) =>
+                u.id === id
+                  ? {
+                      ...u,
+                      password_hash: `DEMO_PW_${newPassword}`,
+                      // Whoever entered the code reads that inbox.
+                      email_verified_at: u.email_verified_at === null ? nowIso : u.email_verified_at,
+                      updated_at: nowIso,
+                    }
+                  : u
+              ),
+            },
+            result: { message: PASSWORD_CHANGED_MESSAGE },
+          };
+        });
+      }
+    );
   },
 
   async loginDemo(preset: DemoPresetRole = 'fresh_buyer'): Promise<AuthResponse> {

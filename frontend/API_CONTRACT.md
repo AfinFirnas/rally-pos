@@ -43,7 +43,7 @@ Existing databases are upgraded with `backend/sql/migrations/001_phase1_tenant_e
 Organizer-configured meetup spots offered in the Meetup board's location picker (booths are appended client-side as `Booth <number> (<brand name>)`). Defaults to `["Main Stage", "Photo Zone A", "Cosplay Lounge", "Food Court"]`. Independent of `venue_zones`, which is no longer used for meetups.
 
 **`TenantEvent.total_buyers`** (`integer`, server-computed, read-only)
-Distinct buyers (`participant_id`) with at least one **completed** (non-voided) transaction at the booth (`tenant_event_id`). Returned on **every** `TenantEvent` payload (bootstrap, event detail, check-in, POS checkout/reverse, booth and organizer endpoints), so it is accurate immediately after a sale or void without re-fetching. Backed by the `transactions (tenant_event_id, status, created_at)` index. Powers the Organizer Floor Traffic Radar (ascending sort) and Merchant Booth Analytics. Not to be confused with `unique_stamps_count`, which still tracks booth stamps unlocked by purchases meeting `min_stamp_spend_idr`.
+Distinct buyers (`participant_id`) with at least one **completed** (non-voided) transaction at the booth (`tenant_event_id`). Returned on **every** `TenantEvent` payload (bootstrap, event detail, check-in, POS checkout/reverse, booth and organizer endpoints), so it is accurate immediately after a sale or void without re-fetching. Backed by the `transactions (tenant_event_id, status, created_at)` index. Powers Merchant Booth Analytics. The Organizer Floor Traffic Radar has its own endpoint, `GET /api/organizer/events/:eventId/floor-traffic`. Not to be confused with `unique_stamps_count`, which still tracks booth stamps unlocked by purchases meeting `min_stamp_spend_idr`.
 
 ---
 
@@ -121,6 +121,25 @@ Errors have a `code`: `400 OTP_INVALID` (with `attempts_left`), `400 OTP_EXPIRED
 Body: `{ "email": "...", "verification_token": "...", "new_email": "optional corrected address" }`. Sends a new code; earlier ones stop working. Response: `{ "ok": true, "email": "...", "expires_in_seconds": 600, "resend_available_in_seconds": 60 }`.
 
 Errors: `429 OTP_COOLDOWN` / `429 OTP_RATE_LIMITED` with `retry_after_seconds`, `409 EMAIL_TAKEN`, `503 EMAIL_SEND_FAILED` / `503 EMAIL_UNAVAILABLE`.
+
+### `POST /api/auth/forgot-password`
+Body: `{ "email": "..." }`. Emails a 6-digit reset code if the account exists. The answer is the same either way:
+
+```json
+{
+  "ok": true,
+  "message": "If an account exists for that email, we sent a 6-digit reset code.",
+  "expires_in_seconds": 600,
+  "resend_available_in_seconds": 60
+}
+```
+
+Errors, also the same for unknown addresses: `429 OTP_COOLDOWN` / `429 OTP_RATE_LIMITED` with `retry_after_seconds`, `503` when email is not set up or migration 020 is missing.
+
+### `POST /api/auth/reset-password`
+Body: `{ "email": "...", "code": "012345", "new_password": "..." }`. The password follows the same rules as registration. Success ends every earlier session, marks the email as verified and returns no token: `{ "ok": true, "message": "Your password has been changed. Sign in with the new one." }`.
+
+Every refused code (wrong, expired, used, locked after 5 tries, unknown email) is the same `400 OTP_INVALID`. Sign-up codes do not work here, and reset codes do not verify a sign-up.
 
 ### `/api/auth/google`, `/api/auth/google/start`, `/api/auth/google/callback`
 `404 GOOGLE_SSO_DISABLED` while `ENABLE_GOOGLE_SSO=false`, the default. The app hides its button unless `VITE_ENABLE_GOOGLE_SSO=true`.
@@ -920,6 +939,30 @@ Generate a batch of unique Event Ticket Codes or bulk-import parsed CSV codes.
 }
 ```
 
+### `GET /api/organizer/events/:eventId/floor-traffic`
+Every booth registered at the event, quietest first, for the Floor Traffic Radar. Only completed sales count, so a booth with no sales, or only voided ones, is listed with zeros. `booths` is empty only when no booth is registered.
+
+**Response (`200 OK`):**
+```json
+{
+  "event_id": "event-uuid",
+  "booths": [
+    {
+      "tenant_event_id": "booth-uuid-1",
+      "tenant_id": "brand-uuid-1",
+      "booth_number": "B-01",
+      "brand_name": "RetaLOL",
+      "is_organizer_booth": false,
+      "order_count": 0,
+      "unique_buyers": 0,
+      "total_revenue_idr": 0,
+      "last_sale_at": null
+    }
+  ]
+}
+```
+Booths with `is_organizer_booth: true` cannot get a Cold-Booth Bounty.
+
 ### `POST /api/organizer/events/:eventId/cold-bounty`
 Activate a timed Gold Cold-Booth Bounty boost on up to 3 low-traffic booths and broadcast a pinned announcement (booths are named by brand). Legacy key `tenant_ids` is accepted as an alias.
 
@@ -1036,6 +1079,7 @@ Blocked passes: `403` with a message starting `Ticket not verified: ` (`UNPAID`,
 | --- | --- | --- | --- |
 | `GET` | `/api/events/{event_id}/ticketing` | public | `{ event_id, enabled, provider_type, provider_label }` |
 | `GET` | `/api/events/{event_id}/participants/lookup?code=EV-XXXXXX` or `RP-...` | booth owner at the event, organizer | `{ participant, username, joins_on_sale, ticket_verification }`; `participant` is `null` with `joins_on_sale: true` for a User QR whose owner has not joined this `open` event yet (`403` at a `ticket_required` one); always `200` for a known pass, `ticket_verification.allowed=false` when blocked (null when the event does not verify) |
+| `GET` | `/api/events/{event_id}/participants/search?q=` | booth owner at the event, organizer | `{ results: [{ participant, username }] }`, at most 10. Under 3 characters the list is empty, unless `q` is a whole `EV-` / `RP-` code. For booths, `qr_code` is blank and anonymous visitors are not found by name |
 | `GET` | `/api/admin/events/{event_id}/ticketing-config` | organizer | masked: `has_api_key`, `api_key_hint` (`••••xxxx`), `has_signing_secret`, never plaintext |
 | `PUT` | `/api/admin/events/{event_id}/ticketing-config` | organizer | SSRF-checked URL; new `api_key` / `signing_secret` are encrypted (write-only); `clear_api_key` / `clear_signing_secret` remove them. Changing `endpoint_url` needs the secrets again (`422`). `secret_env_key` only works for KYUUCON's host and those in `TICKETING_ENV_KEY_HOSTS` |
 | `POST` | `/api/admin/events/{event_id}/ticketing-config/test` | organizer | `{ ticket_code, config? }` → `valid`, `status`, holder/pass preview, `http_status`, `latency_ms`, `upstream_request_id`, quota headers |

@@ -5,7 +5,7 @@
 -- FRESH INSTALLS ONLY. This file describes the current schema for an empty
 -- database. Databases created from the pre-Phase-1 schema must be upgraded with
 -- sql/migrations/001_phase1_tenant_events_and_tx_items.sql and then
--- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 019, instead
+-- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 020, instead
 -- (re-running this file does NOT reshape existing tables).
 --
 -- Role model (Phase 2):
@@ -81,7 +81,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_kyuucon_sub
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_user_qr_code
     ON public.users (user_qr_code);
 
--- Phase 21 (migration 019): one row per emailed code. Only a keyed hash of the
+-- Phase 21 (migration 019; password reset: 020): one row per emailed code. Only a keyed hash of the
 -- code is stored, never the code itself.
 CREATE TABLE IF NOT EXISTS public.email_otp_codes (
     id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -89,7 +89,7 @@ CREATE TABLE IF NOT EXISTS public.email_otp_codes (
     email TEXT NOT NULL
         CONSTRAINT chk_email_otp_codes_email CHECK (email = LOWER(BTRIM(email))),
     purpose TEXT NOT NULL
-        CONSTRAINT chk_email_otp_codes_purpose CHECK (purpose IN ('verify_email')),
+        CONSTRAINT chk_email_otp_codes_purpose CHECK (purpose IN ('verify_email', 'reset_password')),
     code_hash TEXT NOT NULL,
     attempts INT NOT NULL DEFAULT 0
         CONSTRAINT chk_email_otp_codes_attempts CHECK (attempts >= 0),

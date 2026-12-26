@@ -23,25 +23,13 @@ export function useBounties({ selectedEvent, feedback }: { selectedEvent: Event 
     [liveDataset.users]
   );
 
-  // Floor Traffic Radar: prioritize booths with the fewest unique buyers.
-  // Organizer-owned booths (e.g. Event HQ) are never boost / bounty targets.
-  const { radarBooths, organizerBooths } = useMemo(() => {
-    if (!selectedEvent) return { radarBooths: [], organizerBooths: [] };
-    const all = buildEventBooths(liveDataset, selectedEvent.id);
-    const isOrgBooth = (b: (typeof all)[number]) =>
-      isOrganizerOwnedBooth(b, liveDataset.tenants, userMap);
-    return {
-      radarBooths: all
-        .filter((b) => !isOrgBooth(b))
-        .sort((a, b) => {
-          const buyerDifference = a.total_buyers - b.total_buyers;
-          if (buyerDifference !== 0) {
-            return buyerDifference;
-          }
-          return a.event_sales_idr - b.event_sales_idr;
-        }),
-      organizerBooths: all.filter(isOrgBooth),
-    };
+  // Quietest first. Organizer-owned booths (e.g. Event HQ) are never boost /
+  // bounty targets; the radar itself lists them too (useFloorTraffic).
+  const radarBooths = useMemo(() => {
+    if (!selectedEvent) return [];
+    return buildEventBooths(liveDataset, selectedEvent.id)
+      .filter((b) => !isOrganizerOwnedBooth(b, liveDataset.tenants, userMap))
+      .sort((a, b) => a.total_buyers - b.total_buyers || a.event_sales_idr - b.event_sales_idr);
   }, [liveDataset, selectedEvent, userMap]);
 
   const toggleColdBoothSelection = (tenantId: string) => {
@@ -157,7 +145,7 @@ export function useBounties({ selectedEvent, feedback }: { selectedEvent: Event 
   };
 
   return {
-    radarBooths, organizerBooths, selectedColdBoothIds,
+    radarBooths, selectedColdBoothIds,
     toggleColdBoothSelection, handleActivateColdBounty, handleClearColdBounty,
     handleToggleHiddenBounty, handleRotateHourlyHiddenBounties,
   };

@@ -21,7 +21,6 @@ import {
   Plus,
   QrCode,
   RotateCcw,
-  Search,
   ShieldAlert,
   ShoppingCart,
   Smartphone,
@@ -70,6 +69,7 @@ import { posApi } from '../posApi';
 import { eventsApi } from '../../events/eventsApi';
 import { extractVisitorCode, isOpenEvent, isUserQr } from '../../events/attendance';
 import { ticketingApi } from '../../events/ticketingApi';
+import { matchVisitors } from '../../events/visitorSearch';
 import { loadQrScanner, type Html5Qrcode } from '../../../lib/qrScanner';
 import { useDeadlineClock, useNow } from '../../../lib/useNow';
 import { useJoinSync } from '../../events/useJoinSync';
@@ -84,6 +84,8 @@ import {
 import { subscribeLiveEvents } from '../../../lib/liveEventBus';
 import { UNCLAIMED_LABEL, WALK_UP_LABEL } from '../walkUp';
 import { QrisPaymentPanel } from './QrisPaymentPanel';
+import { SaleParties } from './SaleParties';
+import { VisitorSearchBox } from './VisitorSearchBox';
 import { ClaimReceiptModal, type WalkUpClaimState } from './ClaimReceiptModal';
 import { itemTypeTag } from '../../digital/digitalContracts';
 import { holderPillLabel, outcomeMessage, type TicketVerification } from '../../events/ticketVerification';
@@ -398,17 +400,12 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     ? userNameMap.get(selectedParticipant.user_id) ?? 'Visitor'
     : null;
 
-  // Manual search candidates (QR code or Username)
-  const searchCandidates = useMemo(() => {
-    const q = manualQuery.trim().toLowerCase();
-    if (!q) return [];
-    return eventParticipants
-      .filter((p) => {
-        const uname = (userNameMap.get(p.user_id) ?? '').toLowerCase();
-        return p.qr_code.toLowerCase().includes(q) || uname.includes(q);
-      })
-      .slice(0, 5);
-  }, [manualQuery, eventParticipants, userNameMap]);
+  /** Visitor search by name. An unreachable server leaves the visitors this device knows. */
+  const searchVisitors = async (query: string, signal: AbortSignal) => {
+    const { results } = await ticketingApi.searchVisitorsForPos(event.id, query, { signal });
+    if (!apiClient.isRemoteConfigured() || !apiClient.isFallbackActive()) return results;
+    return matchVisitors(eventParticipants, (p) => userNameMap.get(p.user_id) ?? 'Visitor', query, { byCode: true });
+  };
 
   // Live cooldown & anti-fraud preview for the selected buyer and current cart
   const selectedBuyerGuardrail = useMemo(() => {
@@ -1794,53 +1791,18 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   )}
                 </div>
               ) : (
-                <div className="relative min-w-0 flex-1">
-                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-dim" />
-                  <input
-                    type="text"
-                    value={manualQuery}
-                    onChange={(e) => {
-                      setManualQuery(e.target.value);
-                      setLookupError(null);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key !== 'Enter') return;
-                      e.preventDefault();
-                      const typed = manualQuery.trim();
-                      if (searchCandidates.length === 1) {
-                        void selectBuyerByCodeOrId(searchCandidates[0].id);
-                      } else if (typed && extractVisitorCode(typed)) {
-                        // A full code (also of a visitor not synced to this device yet).
-                        void selectBuyerByCodeOrId(typed);
-                      }
-                    }}
-                    aria-label="Find visitor (optional)"
-                    placeholder={`Visitor (optional): username or ${
-                      isOpenEvent(event) ? 'RP- / EV- code' : 'EV-XXXXXX...'
-                    }`}
-                    className="tm-input min-h-[40px] w-full bg-recess py-2 pl-9 pr-3 text-xs sm:min-h-0"
-                  />
-                  {/* Results overlay the cart instead of pushing it down */}
-                  {searchCandidates.length > 0 && (
-                    <div className="absolute left-0 right-0 top-full z-20 mt-1 divide-y divide-line overflow-hidden rounded-xl border border-line-strong bg-overlay shadow-2xl">
-                      {searchCandidates.map((cand: EventParticipant) => (
-                        <button
-                          key={cand.id}
-                          type="button"
-                          onClick={() => void selectBuyerByCodeOrId(cand.id)}
-                          className="flex w-full items-center justify-between px-3.5 py-2 text-left text-xs hover:bg-raised"
-                        >
-                          <span className="font-semibold text-ink">
-                            {userNameMap.get(cand.user_id) ?? 'Visitor'}
-                          </span>
-                          <span className="font-mono font-semibold text-ink-muted">
-                            {cand.qr_code}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                <VisitorSearchBox
+                  value={manualQuery}
+                  onChange={(value) => {
+                    setManualQuery(value);
+                    setLookupError(null);
+                  }}
+                  search={searchVisitors}
+                  onPick={(codeOrPassId) => void selectBuyerByCodeOrId(codeOrPassId)}
+                  placeholder={`Visitor (optional): username or ${
+                    isOpenEvent(event) ? 'RP- / EV- code' : 'EV-XXXXXX...'
+                  }`}
+                />
               )}
 
               <div className="flex items-center gap-2 sm:contents">
@@ -2390,7 +2352,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           aria-labelledby="charge-confirm-title"
         >
           <div
-            className="motion-panel w-full max-w-sm rounded-2xl border border-line-strong bg-overlay p-5 shadow-2xl"
+            className="motion-panel max-h-full w-full max-w-sm overflow-y-auto rounded-2xl border border-line-strong bg-overlay p-5 shadow-2xl"
           >
             <div className="flex items-center gap-2 text-ink-muted">
               {confirmStep === 'qris' ? (
@@ -2432,6 +2394,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
               {formatIdr(cartTotal)}
             </p>
 
+            {confirmStep === 'qris' && (
+              <SaleParties
+                boothName={booth.brand_name}
+                buyerName={selectedParticipantUsername ?? WALK_UP_LABEL}
+                buyerCode={selectedParticipant?.qr_code}
+              />
+            )}
             {confirmStep === 'qris' && (
               <QrisPaymentPanel
                 staticPayload={brandQrisPayload}

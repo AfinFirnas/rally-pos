@@ -119,6 +119,19 @@ def test_the_email_says_everything_in_both_formats(monkeypatch: pytest.MonkeyPat
     assert PASSWORD not in message.as_string()
 
 
+def test_the_password_reset_email_is_another_one(monkeypatch: pytest.MonkeyPatch, smtp: type[FakeSmtp]) -> None:
+    config_ = email_settings(monkeypatch)
+    message = email_service.build_password_reset_email(config_, to="fan@mail.example", code="012345", expires_in_minutes=10)
+    assert message["Subject"] == "012345 is your RallyPOS password reset code"
+    for kind in ("plain", "html"):
+        text = message.get_body((kind,)).get_content()
+        assert "012345" in text and "10 minutes" in text and "choose a new password" in text, kind
+        assert "did not ask to reset" in text and "finish signing in" not in text, kind
+    use(monkeypatch, config_)
+    asyncio.run(email_service.send_password_reset_code(to="fan@mail.example", code="012345", expires_in_minutes=10))
+    assert smtp.log[-2:] == [("send", "fan@mail.example"), "quit"]
+
+
 class FakeSmtp:
     """Stands in for smtplib.SMTP and SMTP_SSL and records the conversation."""
 

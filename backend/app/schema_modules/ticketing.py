@@ -63,6 +63,17 @@ class ParticipantLookupResponse(BaseModel):
     ticket_verification: TicketVerificationOut | None = None
 
 
+class VisitorSearchHit(BaseModel):
+    participant: EventParticipantOut
+    username: str
+
+
+class VisitorSearchResponse(BaseModel):
+    """GET /api/events/{event_id}/participants/search: the closest matches."""
+
+    results: list[VisitorSearchHit]
+
+
 class EventTicketingStatusOut(BaseModel):
     event_id: str
     enabled: bool

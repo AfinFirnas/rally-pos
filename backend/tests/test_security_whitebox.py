@@ -65,6 +65,8 @@ PUBLIC_ROUTES = {
     "POST /api/auth/register",
     "POST /api/auth/verify-email-otp",
     "POST /api/auth/resend-email-otp",
+    "POST /api/auth/forgot-password",
+    "POST /api/auth/reset-password",
     "POST /api/auth/demo",  # 404 unless demo login is on
     "GET /api/auth/display-name-available",
     "GET /api/auth/kyuucon/config",

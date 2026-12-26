@@ -108,6 +108,14 @@ def account_has_password(stored_hash: str | None) -> bool:
     return not stored_hash.startswith(EXTERNAL_AUTH_HASH_PREFIXES)
 
 
+def is_locked_demo_account(stored_hash: str | None) -> bool:
+    """A seeded demo account where demo sign-in is off: nobody may sign in to
+    it, and a password reset must not open it either (its address is made up)."""
+    return not settings.demo_login_enabled and (stored_hash or "").startswith(
+        (_DEMO_ANY_PASSWORD_PREFIX, _DEMO_CLEARTEXT_PREFIX)
+    )
+
+
 def validate_password_strength(password: str, *, label: str = "Password") -> None:
     """Rules for any password somebody chooses. Raises ValueError with a user-facing message."""
     if len(password) < NEW_PASSWORD_MIN_LENGTH:

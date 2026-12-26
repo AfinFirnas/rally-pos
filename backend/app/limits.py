@@ -45,6 +45,8 @@ CLAIM_USER = RateLimit("claim", 30, 5 * MINUTE)
 PASS_LOOKUP = RateLimit("pass-lookup", 120, MINUTE)
 # Visitor pass lookups that find nobody (failures).
 PASS_LOOKUP_MISS = RateLimit("pass-lookup-miss", 30, 5 * MINUTE)
+# The POS visitor search by name (every request; the app waits for a pause in typing).
+VISITOR_SEARCH = RateLimit("visitor-search", 120, MINUTE)
 
 # Fanmeet pages (every request). The public one reloads itself every 30 seconds
 # on every phone around the booth, so its limit only stops floods.

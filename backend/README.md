@@ -252,6 +252,19 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\019_phase21_em
 
 It prints `Migration 019 verified: ...`. Then set up Gmail below.
 
+#### Password reset codes (migration 020)
+
+Phase 23 adds *Forgot password?*, which emails a 6-digit code through the same service. The migration only lets `email_otp_codes.purpose` also be `reset_password`; no account, password or sale changes.
+
+It works in either order with the API update. Until it has run, everything works as before and *Forgot password?* answers `503`. It needs migration 019, runs in one transaction and can run again at any time. Back up first, then:
+
+```powershell
+pg_dump -U postgres -d rallypos -Fc -f rallypos_before_020.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\020_phase23_password_reset_otp.sql
+```
+
+It prints `Migration 020 verified: ...`.
+
 > **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
 
 #### Send the codes with Gmail
@@ -346,7 +359,7 @@ powershell -ExecutionPolicy Bypass -File backend\scripts\setup-production-db.ps1
 
   `--forwarded-allow-ips` is the address of **your proxy**, never `*`: with `*` anybody can invent an address and slip past the limits.
 - [ ] The database user owns only this database (no superuser), and PostgreSQL is not reachable from the internet.
-- [ ] Migrations up to 019 applied (a database made with the script above already has them).
+- [ ] Migrations up to 020 applied (a database made with the script above already has them).
 - [ ] `EMAIL_DELIVERY_MODE=smtp` with the `SMTP_*` settings, tried with a real sign-up. Without them nobody new can sign up. The sender's daily limit covers the visitors you expect.
 - [ ] `ENABLE_GOOGLE_SSO` unset or `false`.
 - [ ] No event still has the old default Void PIN, which every booth could read on its own void screen. New events get a random one; for older events:

@@ -1,21 +1,18 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, MailCheck, RotateCw } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { ArrowLeft, ArrowRight, MailCheck } from 'lucide-react';
 import { useAppActions } from '../../../context/AppContext';
-import { useNow } from '../../../lib/useNow';
 import { ApiHttpError } from '../../../services/api/http';
-import { formatCountdown } from '../../sales/walkUp';
 import {
-  backspaceOtp,
   completeOtp,
   EMPTY_OTP,
   OTP_LENGTH,
-  pasteOtp,
   retryAfterSeconds,
-  typeOtp,
   type OtpDigits,
-  type OtpEdit,
   type PendingVerification,
 } from '../emailVerification';
+import { DemoCodeNotice } from './DemoCodeNotice';
+import { OtpBoxes, type OtpBoxesHandle } from './OtpBoxes';
+import { ResendButton } from './ResendButton';
 
 interface EmailOtpStepProps {
   pending: PendingVerification;
@@ -29,29 +26,6 @@ interface EmailOtpStepProps {
 const messageOf = (err: unknown) =>
   err instanceof Error ? err.message : 'Something went wrong. Please try again.';
 
-/** "Resend code" with the seconds left. Alone, so only it re-renders every second. */
-const ResendButton: React.FC<{ resendAtMs: number; busy: boolean; onResend: () => void }> = ({
-  resendAtMs,
-  busy,
-  onResend,
-}) => {
-  const [waiting, setWaiting] = useState(() => resendAtMs > Date.now());
-  const nowMs = useNow(waiting);
-  const secondsLeft = Math.max(0, Math.ceil((resendAtMs - nowMs) / 1000));
-  useEffect(() => setWaiting(resendAtMs > Date.now()), [resendAtMs, secondsLeft]);
-  return (
-    <button
-      type="button"
-      onClick={onResend}
-      disabled={busy || secondsLeft > 0}
-      className="tm-disabled tm-btn-ghost min-h-[44px] w-full gap-2 px-4 py-2.5 text-xs tabular-nums"
-    >
-      <RotateCw className="h-3.5 w-3.5" aria-hidden="true" />
-      {secondsLeft > 0 ? `Resend code in ${formatCountdown(secondsLeft)}` : 'Resend code'}
-    </button>
-  );
-};
-
 /** Enter the 6-digit code from the email. The last digit submits it. */
 export const EmailOtpStep: React.FC<EmailOtpStepProps> = ({ pending, onPending, onVerified, onBack }) => {
   const { verifyEmailOtp, resendEmailOtp } = useAppActions();
@@ -62,7 +36,7 @@ export const EmailOtpStep: React.FC<EmailOtpStepProps> = ({ pending, onPending, 
   /** The sign-up itself is over: only going back helps. */
   const [ended, setEnded] = useState(false);
   const [newEmail, setNewEmail] = useState<string | null>(null);
-  const boxes = useRef<Array<HTMLInputElement | null>>([]);
+  const boxes = useRef<OtpBoxesHandle>(null);
   const verifying = useRef(false);
 
   const fail = (err: unknown) => {
@@ -84,18 +58,17 @@ export const EmailOtpStep: React.FC<EmailOtpStepProps> = ({ pending, onPending, 
     } catch (err) {
       fail(err);
       setDigits(EMPTY_OTP);
-      boxes.current[0]?.focus();
+      boxes.current?.focusFirst();
     } finally {
       verifying.current = false;
       setBusy(null);
     }
   };
 
-  const apply = (edit: OtpEdit) => {
-    setDigits(edit.digits);
+  const enter = (next: OtpDigits) => {
+    setDigits(next);
     setError(null);
-    boxes.current[edit.focus]?.focus();
-    const code = completeOtp(edit.digits);
+    const code = completeOtp(next);
     if (code) void verify(code);
   };
 
@@ -109,7 +82,7 @@ export const EmailOtpStep: React.FC<EmailOtpStepProps> = ({ pending, onPending, 
       setDigits(EMPTY_OTP);
       setNewEmail(null);
       setNotice(`We sent a new code to ${next.email}. Earlier codes no longer work.`);
-      boxes.current[0]?.focus();
+      boxes.current?.focusFirst();
     } catch (err) {
       fail(err);
       const wait = retryAfterSeconds(err);
@@ -149,15 +122,7 @@ export const EmailOtpStep: React.FC<EmailOtpStepProps> = ({ pending, onPending, 
         {pending.codeSent ? 'It works for 10 minutes. Check your spam folder too.' : 'Use Resend code below to try again.'}
       </p>
 
-      {pending.demoCode && (
-        <p
-          data-testid="demo-otp-notice"
-          className="mt-3 rounded-xl border border-dashed border-line-strong bg-raised px-3.5 py-2 text-xs text-ink-muted"
-        >
-          Demo Mode sends no email. Your code is{' '}
-          <strong className="font-mono text-sm tracking-widest text-ink">{pending.demoCode}</strong>
-        </p>
-      )}
+      {pending.demoCode && <DemoCodeNotice code={pending.demoCode} />}
 
       {error && (
         <div
@@ -179,40 +144,13 @@ export const EmailOtpStep: React.FC<EmailOtpStepProps> = ({ pending, onPending, 
       {!ended && (
         <>
           <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-3.5">
-            <div role="group" aria-label="6-digit code" className="grid grid-cols-6 gap-1.5 sm:gap-2.5">
-              {digits.map((digit, i) => (
-                <input
-                  key={i}
-                  ref={(el) => {
-                    boxes.current[i] = el;
-                  }}
-                  type="text"
-                  inputMode="numeric"
-                  autoComplete={i === 0 ? 'one-time-code' : 'off'}
-                  autoFocus={i === 0}
-                  value={digit}
-                  readOnly={busy === 'verify'}
-                  aria-label={`Digit ${i + 1}`}
-                  aria-invalid={Boolean(error) || undefined}
-                  onFocus={(e) => e.target.select()}
-                  onChange={(e) => apply(typeOtp(digits, i, e.target.value))}
-                  onPaste={(e) => {
-                    e.preventDefault();
-                    if (busy !== 'verify') apply(pasteOtp(digits, i, e.clipboardData.getData('text')));
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Backspace' && !digit) {
-                      e.preventDefault();
-                      apply(backspaceOtp(digits, i));
-                    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
-                      e.preventDefault();
-                      boxes.current[i + (e.key === 'ArrowLeft' ? -1 : 1)]?.focus();
-                    }
-                  }}
-                  className="tm-input min-h-[52px] w-full min-w-0 px-0 text-center font-mono text-xl font-semibold tabular-nums"
-                />
-              ))}
-            </div>
+            <OtpBoxes
+              ref={boxes}
+              digits={digits}
+              onDigits={enter}
+              readOnly={busy === 'verify'}
+              invalid={Boolean(error)}
+            />
             <button
               type="submit"
               disabled={busy !== null}
@@ -225,7 +163,6 @@ export const EmailOtpStep: React.FC<EmailOtpStepProps> = ({ pending, onPending, 
 
           <div className="mt-3">
             <ResendButton
-              // A new deadline starts a new countdown.
               key={pending.resendAtMs}
               resendAtMs={pending.resendAtMs}
               busy={busy !== null}

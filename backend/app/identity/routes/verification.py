@@ -39,7 +39,7 @@ router = APIRouter()
 EMAIL_NOT_VERIFIED = "EMAIL_NOT_VERIFIED"
 OTP_EXPIRES_IN_SECONDS = int(OTP_TTL.total_seconds())
 
-EMAIL_UNAVAILABLE_MESSAGE = "RallyPOS cannot send verification emails right now. Please try again later."
+EMAIL_UNAVAILABLE_MESSAGE = "RallyPOS cannot send emails right now. Please try again later."
 SEND_FAILED_MESSAGE = "We could not send the email. Please try again in a moment."
 OTP_INVALID_MESSAGE = "That code is not right."
 OTP_EXPIRED_MESSAGE = "This code has expired. Send a new one."
@@ -55,6 +55,7 @@ class OutgoingCode:
     user_id: str
     email: str
     otp: str = field(repr=False)
+    purpose: str = email_otp.VERIFY_EMAIL
 
 
 def require_email_service() -> None:
@@ -98,15 +99,20 @@ def _take(conn: Connection[dict[str, Any]], code: str, message: Any, *keys: Limi
         ) from exc
 
 
-def new_code(cur: Any, user: dict[str, Any]) -> OutgoingCode:
-    return OutgoingCode(str(user["id"]), str(user["email"]).lower(), email_otp.issue_code(cur, user))
+def new_code(cur: Any, user: dict[str, Any], purpose: str = email_otp.VERIFY_EMAIL) -> OutgoingCode:
+    otp = email_otp.issue_code(cur, user, purpose)
+    return OutgoingCode(str(user["id"]), str(user["email"]).lower(), otp, purpose)
 
 
 async def send(db: DbScope, outgoing: OutgoingCode) -> bool:
-    """False when the email did not leave: the code is cancelled and another
-    one can be asked for at once."""
+    """False when the email did not leave: the code is cancelled."""
+    deliver = (
+        email_service.send_password_reset_code
+        if outgoing.purpose == email_otp.RESET_PASSWORD
+        else email_service.send_verification_code
+    )
     try:
-        await email_service.send_verification_code(
+        await deliver(
             to=outgoing.email, code=outgoing.otp, expires_in_minutes=OTP_EXPIRES_IN_SECONDS // 60
         )
     except EmailDeliveryError:
@@ -118,8 +124,11 @@ async def send(db: DbScope, outgoing: OutgoingCode) -> bool:
 def _not_sent(db: DbScope, outgoing: OutgoingCode) -> None:
     with db() as conn:
         with conn.transaction(), conn.cursor() as cur:
-            email_otp.cancel_codes(cur, outgoing.user_id)
-        rate_limit.clear(conn, limits.OTP_COOLDOWN.key(outgoing.email))
+            email_otp.cancel_codes(cur, outgoing.user_id, outgoing.purpose)
+        # A reset code waits its minute all the same: skipping it would only
+        # ever happen to an email that has an account.
+        if outgoing.purpose == email_otp.VERIFY_EMAIL:
+            rate_limit.clear(conn, limits.OTP_COOLDOWN.key(outgoing.email))
 
 
 def verification_required(

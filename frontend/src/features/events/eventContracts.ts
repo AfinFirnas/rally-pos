@@ -74,6 +74,32 @@ export interface LinkBoothResponse {
   ticket_uid?: TicketUid;
 }
 
+/** One registered booth on the Floor Traffic Radar, with its confirmed sales. */
+export interface FloorTrafficBooth {
+  tenant_event_id: string;
+  tenant_id: string;
+  booth_number: string;
+  brand_name: string;
+  /** Run by an organizer: shown, but never a bounty target. */
+  is_organizer_booth: boolean;
+  order_count: number;
+  unique_buyers: number;
+  total_revenue_idr: number;
+  last_sale_at: string | null;
+}
+
+/** GET /api/organizer/events/{id}/floor-traffic, coldest booth first. */
+export interface FloorTrafficResponse {
+  event_id: string;
+  booths: FloorTrafficBooth[];
+}
+
+/** GET /api/events/{id}/participants/search: the visitors a cashier may mean. */
+export interface VisitorSearchHit {
+  participant: EventParticipant;
+  username: string;
+}
+
 /** GET /api/events/{id}/participants/lookup: POS scan of a pass or a User QR. */
 export interface ParticipantLookupResponse {
   /** null for a User QR whose owner has not joined this open event yet. */

@@ -1,14 +1,34 @@
 import React, { useMemo } from 'react';
 import { Flame, Radar, Ticket, Zap } from 'lucide-react';
+import { formatEventClock } from '../../../sales/boothAnalytics';
 import { formatIdr } from '../../../sales/ledgerEngine';
 import { useDeadlineClock, useNow } from '../../../../lib/useNow';
 import type { Event } from '../../../../types/types';
+import { isColdBooth, type RadarRow } from '../../floorTraffic';
 import type { BountyTools } from './useBounties';
+import { useFloorTraffic } from './useFloorTraffic';
 
 /** Minutes left, updated on its own so the table does not re-render every second. */
 const MinutesLeft: React.FC<{ endsAtMs: number }> = ({ endsAtMs }) => (
   <>{Math.ceil(Math.max(0, endsAtMs - useNow()) / 60_000)}m left</>
 );
+
+/** Unique visitors, or the mark of a booth that has not sold anything yet. */
+const TrafficBadge: React.FC<{ row: RadarRow }> = ({ row }) => {
+  const badge = 'inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 font-mono font-bold';
+  if (isColdBooth(row)) {
+    return <span className={`${badge} bg-danger-500/20 text-danger-300`}>0 sales · Cold</span>;
+  }
+  return (
+    <span
+      className={`${badge} ${
+        row.unique_buyers <= 2 ? 'bg-danger-500/20 text-danger-300' : 'bg-success-500/15 text-success-300'
+      }`}
+    >
+      {row.unique_buyers} {row.unique_buyers === 1 ? 'visitor' : 'visitors'}
+    </span>
+  );
+};
 
 /** Floor Traffic Radar: quietest booths first, with the 30-minute Cold-Booth Bounty switch. */
 export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; onOpenTickets: () => void }> = ({
@@ -17,13 +37,17 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
   onOpenTickets,
 }) => {
   const {
-    radarBooths, organizerBooths, selectedColdBoothIds,
-    toggleColdBoothSelection, handleActivateColdBounty, handleClearColdBounty,
+    selectedColdBoothIds, toggleColdBoothSelection, handleActivateColdBounty, handleClearColdBounty,
   } = bounties;
+  const { rows, stale } = useFloorTraffic(selectedEvent.id);
+  const organizerBooths = rows.filter((row) => row.is_organizer_booth);
   const nowMs = useDeadlineClock(
     useMemo(
-      () => radarBooths.flatMap((b) => (b.cold_bounty_expires_at ? [Date.parse(b.cold_bounty_expires_at)] : [])),
-      [radarBooths]
+      () =>
+        rows.flatMap(({ booth }) =>
+          booth?.cold_bounty_expires_at ? [Date.parse(booth.cold_bounty_expires_at)] : []
+        ),
+      [rows]
     )
   );
 
@@ -37,7 +61,7 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
               Floor Traffic Radar &mdash; {selectedEvent.name}
             </h2>
             <p className="mt-1 text-xs text-ink-muted">
-              Sorted from lowest to highest unique visitors. Select up to 3 quiet booths to
+              Every registered booth, sorted from lowest to highest unique visitors. Select up to 3 quiet booths to
               launch a 30-minute Gold Cold-Booth Bounty: they are announced and highlighted
               in every passport. It doesn&apos;t change the leaderboard.
             </p>
@@ -45,6 +69,11 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
               <p className="mt-1 text-[11px] text-ink-dim">
                 Organizer booths are excluded from boosts and bounties:{' '}
                 {organizerBooths.map((b) => `${b.booth_number} ${b.brand_name}`).join(', ')}.
+              </p>
+            )}
+            {stale && (
+              <p role="status" className="mt-1 text-[11px] font-semibold text-warning-300">
+                Could not update the sales. These are the last known numbers.
               </p>
             )}
           </div>
@@ -62,7 +91,7 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
           </div>
         </div>
 
-        {radarBooths.length === 0 ? (
+        {rows.length === 0 ? (
           <div className="mt-5 flex flex-col items-center rounded-xl border border-dashed border-line bg-recess/60 px-4 py-10 text-center">
             <Radar className="h-8 w-8 text-ink-dim" aria-hidden="true" />
             <p className="mt-2 text-sm font-semibold text-ink">No tenant booths yet</p>
@@ -94,43 +123,48 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
               </tr>
             </thead>
             <tbody className="divide-y divide-line/80">
-              {radarBooths.map((booth) => {
-                const checked = selectedColdBoothIds.includes(booth.id);
-                const coldEndsAt = booth.cold_bounty_expires_at
-                  ? Date.parse(booth.cold_bounty_expires_at)
+              {rows.map((row) => {
+                const boothId = row.tenant_event_id;
+                const coldEndsAt = row.booth?.cold_bounty_expires_at
+                  ? Date.parse(row.booth.cold_bounty_expires_at)
                   : null;
-                const isColdActive = booth.is_cold_bounty && (coldEndsAt === null || coldEndsAt > nowMs);
+                const isColdActive =
+                  Boolean(row.booth?.is_cold_bounty) && (coldEndsAt === null || coldEndsAt > nowMs);
 
                 return (
-                  <tr key={booth.id} className="hover:bg-recess/50">
+                  <tr key={boothId} className="hover:bg-recess/50">
                     <td className="py-3 pr-3">
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleColdBoothSelection(booth.id)}
-                        className="h-4 w-4 rounded border-line-strong bg-recess text-warning-500"
-                        aria-label={`Select ${booth.brand_name}`}
-                      />
+                      {!row.is_organizer_booth && (
+                        <input
+                          type="checkbox"
+                          checked={selectedColdBoothIds.includes(boothId)}
+                          onChange={() => toggleColdBoothSelection(boothId)}
+                          className="h-4 w-4 rounded border-line-strong bg-recess text-warning-500"
+                          aria-label={`Select ${row.brand_name}`}
+                        />
+                      )}
                     </td>
                     <td className="py-3 pr-3">
-                      <span className="mr-2 rounded bg-raised px-1.5 py-0.5 font-mono font-bold text-brand-highlight">
-                        {booth.booth_number}
+                      <span className="mr-2 inline-block whitespace-nowrap rounded bg-raised px-1.5 py-0.5 font-mono font-bold text-brand-highlight">
+                        {row.booth_number}
                       </span>
-                      <span className="font-semibold text-ink">{booth.brand_name}</span>
+                      <span className="font-semibold text-ink">{row.brand_name}</span>
+                      {row.is_organizer_booth && (
+                        <span className="mt-1 block text-[11px] text-ink-dim">Organizer booth</span>
+                      )}
                     </td>
                     <td className="py-3 pr-3">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 font-mono font-bold ${
-                          booth.total_buyers <= 2
-                            ? 'bg-danger-500/20 text-danger-300'
-                            : 'bg-success-500/15 text-success-300'
-                        }`}
-                      >
-                        {booth.total_buyers} {booth.total_buyers === 1 ? 'visitor' : 'visitors'}
-                      </span>
+                      <TrafficBadge row={row} />
                     </td>
-                    <td className="py-3 pr-3 font-mono font-semibold text-ink">
-                      {formatIdr(booth.event_sales_idr)}
+                    <td className="whitespace-nowrap py-3 pr-3">
+                      <span className="block font-mono font-semibold text-ink">{formatIdr(row.total_revenue_idr)}</span>
+                      <span className="text-[11px] text-ink-dim">
+                        {row.last_sale_at === null
+                          ? 'No sales yet'
+                          : `${row.order_count} ${row.order_count === 1 ? 'sale' : 'sales'} · last ${formatEventClock(
+                              row.last_sale_at
+                            )}`}
+                      </span>
                     </td>
                     <td className="py-3 pr-3">
                       {isColdActive ? (
@@ -151,7 +185,7 @@ export const RadarTab: React.FC<{ selectedEvent: Event; bounties: BountyTools; o
                       {isColdActive && (
                         <button
                           type="button"
-                          onClick={() => void handleClearColdBounty(booth.id)}
+                          onClick={() => void handleClearColdBounty(boothId)}
                           className="rounded-lg border border-line-strong px-2.5 py-1 text-[11px] font-semibold text-ink-soft hover:bg-raised"
                         >
                           Stop Spotlight

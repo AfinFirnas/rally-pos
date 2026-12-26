@@ -94,6 +94,17 @@ export function userHasPassword(user: Pick<User, 'has_password'> | null | undefi
   return user?.has_password !== false;
 }
 
+/** The server's rules for a new password (register, change, reset). Error message or null. */
+export function newPasswordError(password: string): string | null {
+  if (password.length < NEW_PASSWORD_MIN_LENGTH) {
+    return `New password must be at least ${NEW_PASSWORD_MIN_LENGTH} characters.`;
+  }
+  if (password.length > NEW_PASSWORD_MAX_LENGTH) {
+    return `New password must be at most ${NEW_PASSWORD_MAX_LENGTH} characters.`;
+  }
+  return password.trim() ? null : 'New password cannot be only spaces.';
+}
+
 /** Client-side check for the Change Password form. Returns an error message or null. */
 export function validatePasswordChange(
   currentPassword: string,
@@ -101,13 +112,8 @@ export function validatePasswordChange(
   confirmPassword: string
 ): string | null {
   if (!currentPassword) return 'Enter your current password.';
-  if (newPassword.length < NEW_PASSWORD_MIN_LENGTH) {
-    return `New password must be at least ${NEW_PASSWORD_MIN_LENGTH} characters.`;
-  }
-  if (newPassword.length > NEW_PASSWORD_MAX_LENGTH) {
-    return `New password must be at most ${NEW_PASSWORD_MAX_LENGTH} characters.`;
-  }
-  if (!newPassword.trim()) return 'New password cannot be only spaces.';
+  const problem = newPasswordError(newPassword);
+  if (problem) return problem;
   if (newPassword === currentPassword) {
     return 'New password must be different from your current password.';
   }

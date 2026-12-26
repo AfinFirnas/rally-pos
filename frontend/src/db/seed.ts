@@ -559,6 +559,27 @@ const SEED_SUPPORTER_PERKS: BoothSupporterPerk[] = [
   },
 ];
 
+/** Starlight also registered at the archived event but sold nothing there (Floor Traffic Radar sample). */
+function withQuietBooth<T extends Pick<DemoSeedDataset, 'tenant_events' | 'users'>>(ds: T): T {
+  const model = ds.tenant_events.find((te) => te.id === TENANT_EVENT_IDS.T04);
+  if (!model) return ds;
+  const quiet = {
+    ...model,
+    id: '30000000-0000-4000-8000-000000000003',
+    event_id: EVENT_IDS.ARCHIVED_CSF,
+    booth_number: 'AA-12',
+    event_sales_idr: 0,
+    total_buyers: 0,
+    unique_stamps_count: 0,
+    created_at: archivedIsoAtMinutes(-60),
+  };
+  return {
+    ...ds,
+    tenant_events: [...ds.tenant_events, quiet],
+    users: ds.users.map((u) => (u.id === USER_IDS.MERCHANT_04 ? { ...u, events_count: u.events_count + 1 } : u)),
+  };
+}
+
 const BASE_SEED_DATA = buildDemoSeedDataset({
   events: SEED_EVENTS,
   participantBlueprints: PARTICIPANT_BLUEPRINTS,
@@ -581,8 +602,8 @@ const BASE_SEED_DATA = buildDemoSeedDataset({
   chatMessages: SEED_CHAT_MESSAGES,
 });
 
-/** The seed plus the sample photo packs, which only Demo Mode has. */
-export const DEMO_SEED_DATA: DemoSeedDataset = withDemoPhotoPacks(BASE_SEED_DATA);
+/** The seed plus the sample photo packs and a booth without sales, which only Demo Mode has. */
+export const DEMO_SEED_DATA: DemoSeedDataset = withDemoPhotoPacks(withQuietBooth(BASE_SEED_DATA));
 
 export function verifySeedIntegrity(dataset: DemoSeedDataset = DEMO_SEED_DATA): {
   valid: boolean;

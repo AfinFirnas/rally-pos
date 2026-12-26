@@ -3,6 +3,9 @@
     issue_code     a new 6-digit code; every earlier one stops working
     redeem_code    check a code; the right one verifies the account, once
 
+A code has a purpose, to verify an email or to reset a password (Phase 23), and
+is worthless for the other one.
+
 Only HMAC-SHA256(server secret, "email:purpose:code") is stored. A code lives
 10 minutes and dies on the 5th wrong guess.
 
@@ -30,6 +33,7 @@ from .roles import attach_roles_one
 Row = dict[str, Any]
 
 VERIFY_EMAIL = "verify_email"
+RESET_PASSWORD = "reset_password"
 OTP_DIGITS = 6
 OTP_TTL = timedelta(minutes=10)
 OTP_MAX_ATTEMPTS = 5
@@ -40,6 +44,9 @@ _VERIFICATION_AUDIENCE = "rallypos:email-verification"
 
 MIGRATION_019_MISSING = (
     "Sign-up is not available yet: apply sql/migrations/019_phase21_email_otp_verification.sql."
+)
+MIGRATION_020_MISSING = (
+    "Password reset is not available yet: apply sql/migrations/020_phase23_password_reset_otp.sql."
 )
 
 
@@ -67,7 +74,7 @@ def _lock_user(cur: Cursor[Row], user_id: Any) -> Row | None:
     return cur.fetchone()
 
 
-def issue_code(cur: Cursor[Row], user: Row) -> str:
+def issue_code(cur: Cursor[Row], user: Row, purpose: str = VERIFY_EMAIL) -> str:
     """Store a new code for the account's address and return it for sending."""
     email = str(user["email"]).lower()
     _lock_user(cur, user["id"])
@@ -76,7 +83,7 @@ def issue_code(cur: Cursor[Row], user: Row) -> str:
         UPDATE public.email_otp_codes SET consumed_at = NOW()
         WHERE (user_id = %s OR email = %s) AND purpose = %s AND consumed_at IS NULL
         """,
-        (user["id"], email, VERIFY_EMAIL),
+        (user["id"], email, purpose),
     )
     otp = generate_otp()
     cur.execute(
@@ -84,18 +91,36 @@ def issue_code(cur: Cursor[Row], user: Row) -> str:
         INSERT INTO public.email_otp_codes (user_id, email, purpose, code_hash, max_attempts, expires_at)
         VALUES (%s, %s, %s, %s, %s, NOW() + %s)
         """,
-        (user["id"], email, VERIFY_EMAIL, hash_otp(email, otp), OTP_MAX_ATTEMPTS, OTP_TTL),
+        (user["id"], email, purpose, hash_otp(email, otp, purpose), OTP_MAX_ATTEMPTS, OTP_TTL),
     )
     cur.execute("DELETE FROM public.email_otp_codes WHERE expires_at < NOW() - INTERVAL '1 day'")
     return otp
 
 
-def cancel_codes(cur: Cursor[Row], user_id: Any) -> None:
+def cancel_codes(cur: Cursor[Row], user_id: Any, purpose: str = VERIFY_EMAIL) -> None:
     """The email never left: its code must not look like one that did."""
     cur.execute(
-        "UPDATE public.email_otp_codes SET consumed_at = NOW() WHERE user_id = %s AND consumed_at IS NULL",
-        (user_id,),
+        """
+        UPDATE public.email_otp_codes SET consumed_at = NOW()
+        WHERE user_id = %s AND purpose = %s AND consumed_at IS NULL
+        """,
+        (user_id, purpose),
     )
+
+
+def reset_codes_allowed(cur: Cursor[Row]) -> bool:
+    """Whether migration 020 is applied."""
+    cur.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1 FROM pg_constraint
+            WHERE conrelid = to_regclass('public.email_otp_codes')
+              AND conname = 'chk_email_otp_codes_purpose'
+              AND pg_get_constraintdef(oid) LIKE '%''reset_password''%'
+        ) AS allowed
+        """
+    )
+    return bool(cur.fetchone()["allowed"])
 
 
 def live_code_age_seconds(cur: Cursor[Row], user_id: Any) -> int | None:
@@ -127,9 +152,11 @@ class Redemption(NamedTuple):
     attempts_left: int | None = None
 
 
-def redeem_code(cur: Cursor[Row], user_id: Any, otp: str) -> Redemption:
-    """Check `otp` against the newest code of the account. The caller must
-    commit whatever the outcome is: a wrong guess has to stay counted."""
+def redeem_code(cur: Cursor[Row], user_id: Any, otp: str, purpose: str = VERIFY_EMAIL) -> Redemption:
+    """Check `otp` against the newest code of the account for `purpose`. The
+    caller must commit whatever the outcome is: a wrong guess has to stay
+    counted. Any code that arrived proves the address, so the account comes
+    back verified."""
     user = _lock_user(cur, user_id)
     if user is None:
         return Redemption(Outcome.INVALID)
@@ -141,7 +168,7 @@ def redeem_code(cur: Cursor[Row], user_id: Any, otp: str) -> Redemption:
         LIMIT 1
         FOR UPDATE
         """,
-        (user_id, VERIFY_EMAIL),
+        (user_id, purpose),
     )
     code = cur.fetchone()
     email = str(user["email"]).lower()
@@ -154,7 +181,7 @@ def redeem_code(cur: Cursor[Row], user_id: Any, otp: str) -> Redemption:
     if code["expired"]:
         return Redemption(Outcome.EXPIRED)
 
-    if not hmac.compare_digest(hash_otp(email, otp).encode(), str(code["code_hash"]).encode()):
+    if not hmac.compare_digest(hash_otp(email, otp, purpose).encode(), str(code["code_hash"]).encode()):
         cur.execute(
             """
             UPDATE public.email_otp_codes

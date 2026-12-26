@@ -14,6 +14,8 @@ from .common import (
     MAX_EVENT_IDR_SETTING,
     MAX_TICKETS_PER_IMPORT,
     MAX_VENUE_NAMES,
+    OptionalIsoDatetime,
+    StrUUID,
     TICKET_CODE_MAX_LENGTH,
     TicketRoleType,
     UserTypeCode,
@@ -277,6 +279,28 @@ class RotateHiddenBountyRequest(BaseModel):
 
 class TenantEventsListResponse(BaseModel):
     tenant_events: list[TenantEventOut]
+
+
+class FloorTrafficBoothOut(BaseModel):
+    """One registered booth and its confirmed (not voided) sales."""
+
+    tenant_event_id: StrUUID
+    tenant_id: StrUUID
+    booth_number: str
+    brand_name: str
+    # Run by an organizer of the event: shown, but never a bounty target.
+    is_organizer_booth: bool
+    order_count: int
+    unique_buyers: int
+    total_revenue_idr: int
+    last_sale_at: OptionalIsoDatetime = None
+
+
+class FloorTrafficResponse(BaseModel):
+    """GET /api/organizer/events/{event_id}/floor-traffic, coldest booth first."""
+
+    event_id: StrUUID
+    booths: list[FloorTrafficBoothOut]
 
 
 class TransactionEnvelope(BaseModel):

@@ -3,7 +3,9 @@
  * pass lookup, organizer ticketing config) with Demo Mode fallbacks.
  */
 import { ApiHttpError, requestWithFallback } from '../../services/api/http';
-import { mutateLocalDataset } from '../../services/api/localStore';
+import { getLocalSessionUserId } from '../../services/api/authStorage';
+import { hydrateUser, loadLocalDataset, mutateLocalDataset } from '../../services/api/localStore';
+import { isOrganizer } from '../identity/roles';
 import {
   demoConfigFromInput,
   demoEnabledTicketingConfig,
@@ -15,7 +17,13 @@ import {
 } from './demoTicketing';
 import { isOpenEvent } from './attendance';
 import { findPassByCode } from './demoAttendance';
-import { ticketNeededMessage, visitorQrNotRegisteredMessage, type ParticipantLookupResponse } from './eventContracts';
+import { isFullVisitorCode, matchVisitors, VISITOR_SEARCH_MIN_LENGTH } from './visitorSearch';
+import {
+  ticketNeededMessage,
+  visitorQrNotRegisteredMessage,
+  type ParticipantLookupResponse,
+  type VisitorSearchHit,
+} from './eventContracts';
 import {
   defaultConfigView,
   loadDemoTicketingStore,
@@ -86,6 +94,43 @@ export const ticketingApi = {
             },
           };
         })
+    );
+  },
+
+  /**
+   * POS visitor search by name: nobody under 3 characters, at most 10 people.
+   * Mirror of backend app/events/visitor_search.py.
+   */
+  async searchVisitorsForPos(
+    eventId: string,
+    query: string,
+    options: { signal?: AbortSignal } = {}
+  ): Promise<{ results: VisitorSearchHit[] }> {
+    const clean = query.trim();
+    return requestWithFallback<{ results: VisitorSearchHit[] }>(
+      `/api/events/${encodeURIComponent(eventId)}/participants/search?q=${encodeURIComponent(clean)}`,
+      { method: 'GET', signal: options.signal },
+      () => {
+        const ds = loadLocalDataset();
+        const users = new Map(ds.users.map((u) => [u.id, u]));
+        if (isFullVisitorCode(clean)) {
+          const { pass } = findPassByCode(ds, eventId, clean);
+          return {
+            results: pass ? [{ participant: pass, username: users.get(pass.user_id)?.username ?? 'Visitor' }] : [],
+          };
+        }
+        if (clean.length < VISITOR_SEARCH_MIN_LENGTH) return { results: [] };
+        const viewer = users.get(getLocalSessionUserId() ?? '');
+        const asOrganizer = Boolean(viewer && isOrganizer(hydrateUser(ds, viewer)));
+        const passes = ds.event_participants.filter(
+          (p) => p.event_id === eventId && (asOrganizer || !users.get(p.user_id)?.anonymous_leaderboard)
+        );
+        return {
+          results: matchVisitors(passes, (p) => users.get(p.user_id)?.username ?? 'Visitor', clean, {
+            byCode: asOrganizer,
+          }).map((hit) => (asOrganizer ? hit : { ...hit, participant: { ...hit.participant, qr_code: '' } })),
+        };
+      }
     );
   },
 

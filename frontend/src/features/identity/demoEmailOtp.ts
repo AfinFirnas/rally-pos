@@ -20,7 +20,7 @@ interface DemoOtp {
 }
 
 interface DemoOtpStore {
-  /** The live code of each waiting account. */
+  /** The live code of each account: its id, or resetKey(id) for a password reset. */
   codes: Record<string, DemoOtp>;
   /** When each address was sent a code. */
   sends: Record<string, number[]>;
@@ -85,9 +85,8 @@ function describe(userId: string, email: string, otp: DemoOtp | null, resendIn: 
   };
 }
 
-/** "Send" a code: 429 inside the 60-second pause or after 5 in 15 minutes. */
-export function sendDemoCode(userId: string, email: string, nowMs: number = Date.now()): VerificationRequired {
-  const store = load();
+/** Counts one email to this address: 429 inside the 60-second pause or after 5 in 15 minutes. */
+function takeSendSlot(store: DemoOtpStore, email: string, nowMs: number): DemoOtpStore {
   const sends = (store.sends[email] ?? []).filter((at) => at > nowMs - SEND_WINDOW_MS);
   const wait = secondsUntilNextSend(sends, nowMs);
   if (wait) {
@@ -100,12 +99,57 @@ export function sendDemoCode(userId: string, email: string, nowMs: number = Date
       details: { retry_after_seconds: wait.seconds },
     });
   }
+  return { ...store, sends: { ...store.sends, [email]: [...sends, nowMs] } };
+}
+
+function withNewCode(store: DemoOtpStore, key: string, nowMs: number): { store: DemoOtpStore; otp: DemoOtp } {
   const otp: DemoOtp = { code: randomCode(), expiresAtMs: nowMs + CODE_TTL_MS, attempts: 0 };
-  save({
-    codes: { ...store.codes, [userId]: otp },
-    sends: { ...store.sends, [email]: [...sends, nowMs] },
-  });
+  return { store: { ...store, codes: { ...store.codes, [key]: otp } }, otp };
+}
+
+/** "Send" a verification code. */
+export function sendDemoCode(userId: string, email: string, nowMs: number = Date.now()): VerificationRequired {
+  const { store, otp } = withNewCode(takeSendSlot(load(), email, nowMs), userId, nowMs);
+  save(store);
   return describe(userId, email, otp, RESEND_COOLDOWN_SECONDS);
+}
+
+/** Reset codes live apart from verification codes: neither works as the other. */
+const resetKey = (userId: string): string => `reset:${userId}`;
+
+/**
+ * "Send" a password reset code. An unknown address (`userId` null) is counted
+ * the same way and gets no code. Returns the code to show, if any.
+ */
+export function sendDemoResetCode(userId: string | null, email: string, nowMs: number = Date.now()): string | null {
+  const counted = takeSendSlot(load(), email, nowMs);
+  if (userId === null) {
+    save(counted);
+    return null;
+  }
+  const { store, otp } = withNewCode(counted, resetKey(userId), nowMs);
+  save(store);
+  return otp.code;
+}
+
+export const DEMO_RESET_CODE_REFUSED =
+  `That code is wrong or has expired. After ${MAX_ATTEMPTS} wrong tries a code stops working and you need a new one.`;
+
+/** Uses a reset code up. Every refusal reads the same, also for an unknown address. */
+export function redeemDemoResetCode(userId: string | null, code: string, nowMs: number = Date.now()): void {
+  try {
+    if (userId === null) throw refused('OTP_INVALID', DEMO_RESET_CODE_REFUSED);
+    redeemDemoCode(resetKey(userId), code, nowMs);
+  } catch {
+    throw refused('OTP_INVALID', DEMO_RESET_CODE_REFUSED);
+  }
+}
+
+/** The address is proven another way: its verification code is no longer needed. */
+export function cancelDemoCode(userId: string): void {
+  const store = load();
+  const { [userId]: _gone, ...codes } = store.codes;
+  save({ ...store, codes });
 }
 
 /** Signing in with an unverified account: the live code, or a new one if allowed. */
