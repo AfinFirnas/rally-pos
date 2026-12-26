@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
+import { SHOW_DEMO_PREVIEW } from '../identity/demoPreview';
 import {
   AUTH_PATH,
   AUTH_REGISTER_PATH,
@@ -290,6 +291,12 @@ test('/auth is the focused card only: no duplicate marketing hero', () => {
   assert.match(auth, /max-w-md/);
   assert.match(auth, /Try Interactive Demo/);
   assert.doesNotMatch(auth, /Continue with Google/);
+});
+
+test('Interactive Demo Preview is hidden on the landing page and /auth', () => {
+  assert.equal(SHOW_DEMO_PREVIEW, false);
+  assert.match(read('features/landing/pages/LandingPage.tsx'), /\{SHOW_DEMO_PREVIEW && !currentUser && \(/);
+  assert.match(read('features/identity/pages/AuthPage.tsx'), /\{SHOW_DEMO_PREVIEW && \(/);
 });
 
 test('route changes scroll to top (except #hash links)', () => {

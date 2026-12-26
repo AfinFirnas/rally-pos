@@ -25,6 +25,7 @@ import { useAppActions, useSession, type DemoPresetRole } from '../../../context
 import { soundFeedback } from '../../../lib/soundFeedback';
 import { formatEventDateRange } from '../../events/eventSchedule';
 import { DemoPresetPicker, DemoTicketHint } from '../../identity/components/DemoPresetPicker';
+import { SHOW_DEMO_PREVIEW } from '../../identity/demoPreview';
 import { AUTH_REGISTER_PATH, EVENT_HUB_PATH, LANDING_SECTIONS, publicEventDestination } from '../landingRoutes';
 import { eventGridClass, publicEventPhase, publicEventsApi, type PublicEvent } from '../publicEvents';
 import { LandingNavbar } from '../components/LandingNavbar';
@@ -118,7 +119,7 @@ const Hero: React.FC = () => {
 
           <MiniStampStrip />
 
-          {!currentUser && (
+          {SHOW_DEMO_PREVIEW && !currentUser && (
             <div className="max-w-xl">
               <DemoPreviewCard />
             </div>

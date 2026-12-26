@@ -21,6 +21,7 @@ import {
 import { AlternativeSignIns } from '../components/AlternativeSignIns';
 import { DemoKyuuconModal } from '../components/KyuuconSignIn';
 import { DemoPresetPicker, DemoTicketHint } from '../components/DemoPresetPicker';
+import { SHOW_DEMO_PREVIEW } from '../demoPreview';
 import { EmailOtpStep } from '../components/EmailOtpStep';
 import { ForgotPasswordStep } from '../components/ForgotPasswordStep';
 import { PasswordInput } from '../components/PasswordInput';
@@ -453,42 +454,44 @@ export const AuthPage: React.FC = () => {
           </div>
 
           {/* Compact, collapsed demo entry under the card (quieter than Sign In). */}
-          <div className="mt-4 rounded-2xl border border-line/60 bg-surface/80 px-4 py-1">
-            <button
-              type="button"
-              onClick={() => setDemoOpen((open) => !open)}
-              aria-expanded={demoOpen}
-              aria-controls="auth-demo-preview"
-              className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left"
-            >
-              <span className="flex items-center gap-2 text-sm font-semibold text-ink">
-                <Zap className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-                Try Interactive Demo
-              </span>
-              <span className="flex items-center gap-2">
-                <span className="text-[11px] font-medium text-ink-muted">
-                  {isDemoMode ? 'Offline-Ready' : 'Quick Preview'}
+          {SHOW_DEMO_PREVIEW && (
+            <div className="mt-4 rounded-2xl border border-line/60 bg-surface/80 px-4 py-1">
+              <button
+                type="button"
+                onClick={() => setDemoOpen((open) => !open)}
+                aria-expanded={demoOpen}
+                aria-controls="auth-demo-preview"
+                className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left"
+              >
+                <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+                  <Zap className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                  Try Interactive Demo
                 </span>
-                <ChevronDown
-                  className={`h-4 w-4 shrink-0 text-ink-muted transition ${demoOpen ? 'rotate-180' : ''}`}
-                  aria-hidden="true"
-                />
-              </span>
-            </button>
-            {demoOpen && (
-              <div id="auth-demo-preview" className="pb-4">
-                <p className="text-xs text-ink-muted">
-                  <DemoTicketHint />
-                </p>
-                <DemoPresetPicker
-                  value={demoPreset}
-                  onChange={setDemoPreset}
-                  onLaunch={() => void handleDemoContinue(demoPreset)}
-                  busy={submitting}
-                />
-              </div>
-            )}
-          </div>
+                <span className="flex items-center gap-2">
+                  <span className="text-[11px] font-medium text-ink-muted">
+                    {isDemoMode ? 'Offline-Ready' : 'Quick Preview'}
+                  </span>
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 text-ink-muted transition ${demoOpen ? 'rotate-180' : ''}`}
+                    aria-hidden="true"
+                  />
+                </span>
+              </button>
+              {demoOpen && (
+                <div id="auth-demo-preview" className="pb-4">
+                  <p className="text-xs text-ink-muted">
+                    <DemoTicketHint />
+                  </p>
+                  <DemoPresetPicker
+                    value={demoPreset}
+                    onChange={setDemoPreset}
+                    onLaunch={() => void handleDemoContinue(demoPreset)}
+                    busy={submitting}
+                  />
+                </div>
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

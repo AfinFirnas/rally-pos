@@ -114,10 +114,9 @@ type WorkspaceTab = 'catalog' | 'keypad';
 
 /**
  * Feature flag: the custom-amount Keypad tab (and the Catalog | Keypad
- * switcher) is hidden for now. The keypad logic below stays intact; flip this
- * to true to bring it back.
+ * switcher). Set this to false to hide it; the catalog then fills the workspace.
  */
-const SHOW_POS_KEYPAD = false;
+const SHOW_POS_KEYPAD: boolean = true;
 
 type CashSelection =
   | { kind: 'exact' }
