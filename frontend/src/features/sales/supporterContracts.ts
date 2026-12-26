@@ -15,11 +15,12 @@ export interface BoothSupporter {
   display_name: string;
   avatar_url: string | null;
   is_anonymous: boolean;
-  total_spend_idr: number;
+  /** The three totals are null for a device in Cashier Mode. */
+  total_spend_idr: number | null;
   /** Supporter tier reached; null / missing below the first one. */
   tier?: string | null;
-  transaction_count: number;
-  items_count: number;
+  transaction_count: number | null;
+  items_count: number | null;
   last_visit_at: string;
   perk_claimed: boolean;
   perk_note: string | null;
@@ -30,8 +31,8 @@ export interface BoothSupportersResponse {
   event_id: string;
   scope: SupporterScope;
   visibility: SupporterBoardVisibility;
-  /** Fanmeet goal and tiers. Missing on APIs before Phase 19. */
-  settings?: FanmeetSettings;
+  /** Fanmeet goal and tiers. Missing on APIs before Phase 19, null in Cashier Mode. */
+  settings?: FanmeetSettings | null;
   supporters: BoothSupporter[];
 }
 

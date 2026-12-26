@@ -4,9 +4,10 @@ A session is an HS256 JWT carrying the user id (`sub`) and a unique `jti`.
 Roles in the token are informational only: every request re-reads the user
 and roles from the database (authenticate_token).
 
-Two ways a still-unexpired token stops working:
+Ways a still-unexpired token stops working:
     logout             its `jti` goes to public.revoked_tokens (migration 010)
     password change    users.tokens_valid_after rejects anything issued earlier
+    unlocking          a Cashier Mode session dies with its lock (cashier.py)
 """
 
 from __future__ import annotations
@@ -21,11 +22,12 @@ from fastapi import HTTPException, status
 from psycopg import Connection, errors as pg_errors
 
 from ..config import settings
-from . import users_repo
+from . import cashier, users_repo
 
 logger = logging.getLogger("rallypos.security")
 
 SESSION_REVOKED_MESSAGE = "This session has been signed out. Please sign in again."
+CASHIER_SESSION_ENDED_MESSAGE = "This Cashier Mode session has ended. Please sign in again."
 
 # Per-process copy of signed-out token ids: applies a logout immediately and is
 # the only record before migration 010 (public.revoked_tokens) is applied.
@@ -42,18 +44,36 @@ def unauthorized(detail: str) -> HTTPException:
 # ----------------------------------------------------------------------------
 
 
-def create_access_token(user: dict[str, Any], *, now: datetime | None = None) -> str:
-    now = now or datetime.now(timezone.utc)
+def session_expiry(now: datetime) -> datetime:
+    return now + timedelta(minutes=settings.jwt_expire_minutes)
+
+
+def _encode_session(claims: dict[str, Any], now: datetime) -> str:
     payload = {
-        "sub": str(user["id"]),
-        "email": user["email"],
-        # Informational only: every request re-reads roles from the database.
-        "roles": list(user.get("roles") or []),
+        **claims,
         "jti": secrets.token_hex(12),
         "iat": int(now.timestamp()),
-        "exp": int((now + timedelta(minutes=settings.jwt_expire_minutes)).timestamp()),
+        "exp": int(session_expiry(now).timestamp()),
     }
     return jwt.encode(payload, settings.jwt_secret, algorithm=settings.jwt_algorithm)
+
+
+def create_access_token(user: dict[str, Any], *, now: datetime | None = None) -> str:
+    return _encode_session(
+        {
+            "sub": str(user["id"]),
+            "email": user["email"],
+            # Informational only: every request re-reads roles from the database.
+            "roles": list(user.get("roles") or []),
+        },
+        now or datetime.now(timezone.utc),
+    )
+
+
+def create_cashier_token(user_id: Any, *, lock_id: str, event_id: Any, brand_id: Any, now: datetime) -> str:
+    """A session that only works for one booth, and only while its lock exists."""
+    claims = cashier.session_claims(lock_id=lock_id, event_id=event_id, brand_id=brand_id)
+    return _encode_session({"sub": str(user_id), **claims}, now)
 
 
 def decode_access_token(token: str) -> dict[str, Any]:
@@ -82,12 +102,18 @@ def decode_access_token(token: str) -> dict[str, Any]:
 # ----------------------------------------------------------------------------
 
 
-def authenticate_token(conn: Connection[dict[str, Any]], token: str) -> dict[str, Any]:
+def authenticate_token(
+    conn: Connection[dict[str, Any]], token: str, *, allow_cashier: bool = False
+) -> dict[str, Any]:
     """Resolve a bearer token to its user (with roles), or raise 401.
 
     Rejects bad signatures, expired tokens, signed-out tokens (POST
     /api/auth/logout) and tokens issued before the account's last password
     change.
+
+    A session in Cashier Mode is 403 CASHIER_MODE_LOCKED unless the caller
+    allows it. An allowed one comes back without organizer powers and with the
+    booth it is locked to under "cashier": the caller must check that scope.
     """
     payload = decode_access_token(token)
     if _jti_revoked_in_db(conn, str(payload["jti"])):
@@ -100,7 +126,14 @@ def authenticate_token(conn: Connection[dict[str, Any]], token: str) -> dict[str
     # Never issued to one, so this is a second lock on the same door.
     if not users_repo.is_email_verified(user):
         raise unauthorized("Verify your email first. Please sign in again.")
-    return user
+    if not cashier.is_cashier_session(payload):
+        return user
+    scope = cashier.find_scope(conn, payload, user["id"])
+    if scope is None:
+        raise unauthorized(CASHIER_SESSION_ENDED_MESSAGE)
+    if not allow_cashier:
+        raise cashier.cashier_locked()
+    return cashier.as_cashier(user, scope)
 
 
 # Authentication runs before the route touches the connection, so on an error

@@ -35,6 +35,12 @@ OTP_VERIFY_ADDRESS = RateLimit("email-otp-verify", 200, 15 * MINUTE)
 VOID_PIN = RateLimit("void-pin", 5, MINUTE)
 VOID_PIN_HOURLY = RateLimit("void-pin-hour", 20, HOUR)
 
+# Unlocking Cashier Mode (failures), on top of the 60 second cooldown after 5
+# wrong PINs: 4 digits would not outlast a patient guesser. The account
+# password keeps working when the PIN limit is used up.
+CASHIER_PIN_HOURLY = RateLimit("cashier-pin-hour", 20, HOUR)
+CASHIER_PASSWORD = RateLimit("cashier-password", 8, 10 * MINUTE)
+
 # Event Ticket Codes and external tickets (failures)
 TICKET_CODE_USER = RateLimit("ticket-code-user", 10, 10 * MINUTE)
 TICKET_CODE_ADDRESS = RateLimit("ticket-code-address", 200, 10 * MINUTE)

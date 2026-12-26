@@ -169,9 +169,11 @@ Fetch the currently authenticated user profile from the Bearer token.
 **Response (`200 OK`):**
 ```json
 {
-  "user": { "...User" }
+  "user": { "...User" },
+  "cashier": null
 }
 ```
+`cashier` is the booth this device is locked to, or `null`; see Cashier Mode below.
 
 ### `POST /api/auth/logout`
 Invalidate the current session token.
@@ -182,6 +184,51 @@ Invalidate the current session token.
   "ok": true
 }
 ```
+
+### Cashier Mode (Phase 25, migration 021)
+A seller locks a device to their booth before handing it to a helper. The lock is a session: its token carries `cashier_mode: true`, `cashier_lock_id`, `cashier_event_id` and `cashier_brand_id`, and works only for that booth and only while the lock exists.
+
+#### `POST /api/auth/cashier-lock`
+Body: `{ "event_id": "event-uuid", "pin": "4826" }`, the PIN exactly 4 digits (`422` otherwise). The full session it was called with ends at once.
+
+```json
+{
+  "token": "eyJhbGciOiJIUzI1NiIs...",
+  "user": { "...User" },
+  "cashier": {
+    "event_id": "event-uuid",
+    "event_name": "Comifuro",
+    "brand_id": "brand-uuid",
+    "brand_name": "Kitsune Ink Studio",
+    "booth_id": "booth-uuid",
+    "booth_number": "A-01",
+    "locked_at": "2026-12-27T03:00:00Z"
+  }
+}
+```
+`403 CASHIER_BOOTH_REQUIRED` without a booth at that event, `503 CASHIER_MODE_UNAVAILABLE` until migration 021 is applied.
+
+#### `POST /api/auth/cashier-unlock`
+Body: `{ "pin": "4826" }` or `{ "password": "..." }` (the account password). Returns a normal `{ token, user }`.
+
+| Answer | Meaning |
+| --- | --- |
+| `403 CASHIER_PIN_INVALID` | Wrong PIN; `attempts_left` says how many tries remain. |
+| `429 CASHIER_PIN_COOLDOWN` | 5 wrong PINs in a row; `retry_after_seconds` counts down from 60. The password still works. |
+| `403 CASHIER_PASSWORD_INVALID` | Wrong password. |
+| `400 CASHIER_NO_PASSWORD` | The account only signs in with KYUUCON or Google. |
+| `409 CASHIER_NOT_LOCKED` | This is a normal session. |
+| `401` | The lock is gone (unlocked, expired, or the booth was removed): sign in again. |
+
+#### What a locked device can call
+Everything else that needs a session, sign-out included, answers `403 CASHIER_MODE_LOCKED`, and so does any other event or booth.
+
+- `GET /api/auth/me`: `email` and `user_qr_code` are `""`, the lifetime totals `0`, and there is no organizer role.
+- `GET /api/events` and `GET /api/events/:eventId`: only its event, brand and booth (with totals of `0`), the menu, and the 25 latest orders of the booth with their visitors.
+- `GET /api/events/:eventId/stream`, `.../participants/search` and `.../participants/lookup`.
+- `POST /api/pos/checkout`, `POST /api/orders/:orderId/revoke-claim`, and `POST /api/pos/reverse`, always with the Void PIN.
+- `GET /api/booths/:tenantEventId/supporters?scope=event`: `settings`, `total_spend_idr`, `transaction_count` and `items_count` are `null`.
+- `PATCH /api/booths/:tenantEventId/supporters/:buyerUserId/perk?scope=event`.
 
 #### User roles (Phase 2)
 
@@ -1163,6 +1210,8 @@ Over a limit the API answers `429` with `Retry-After` (seconds) and a message to
 | Verification codes sent | 1 in 60 seconds, 5 in 15 minutes and 20 in 24 hours per email address | 60 in 15 minutes |
 | Wrong ticket codes | 10 in 10 minutes | 200 in 10 minutes |
 | Wrong Void PINs | 5 in a minute, 20 in an hour | - |
+| Wrong Cashier Mode PINs | 5 in a row, then 60 seconds; 20 in an hour per locked device | - |
+| Wrong passwords when unlocking Cashier Mode | 8 in 10 minutes | - |
 | Check-ins / receipt claims | 30 in 10 minutes / 30 in 5 minutes | - |
 | Meetup posts | 10 in 10 minutes | - |
 | Fanmeet page / own standing | 120 standings in a minute | 3000 pages in a minute |

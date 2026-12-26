@@ -17,16 +17,17 @@ from .fanmeet import FanmeetGoalSetting, FanmeetSettingsOut, SupporterTierSettin
 
 class SupporterOut(BaseModel):
     """One supporter as the seller sees them. user_id only addresses the perk
-    endpoint: for anonymous visitors it is a stand-in, not their account id."""
+    endpoint: for anonymous visitors it is a stand-in, not their account id.
+    The totals are None for a device in Cashier Mode."""
 
     rank: int
     user_id: str
     display_name: str
     avatar_url: str | None = None
     is_anonymous: bool
-    total_spend_idr: int
-    transaction_count: int
-    items_count: int
+    total_spend_idr: int | None
+    transaction_count: int | None
+    items_count: int | None
     last_visit_at: IsoDatetime
     tier: str | None = None
     perk_claimed: bool = False
@@ -38,7 +39,8 @@ class SupportersResponse(BaseModel):
     event_id: str
     scope: SupporterScope
     visibility: SupporterBoardVisibility
-    settings: FanmeetSettingsOut
+    # None for a device in Cashier Mode.
+    settings: FanmeetSettingsOut | None
     supporters: list[SupporterOut]
 
 

@@ -1,3 +1,4 @@
+import { clearDemoCashierLock } from '../features/cashier/demoCashier';
 import { clearDemoFiles } from '../features/digital/demoPhotoFiles';
 import { digitalApi } from '../features/digital/digitalApi';
 import { eventsApi } from '../features/events/eventsApi';
@@ -98,6 +99,7 @@ export const apiClient = {
     saveLocalDataset(cloneSeedDataset());
     resetDemoTicketingStore();
     resetDemoEmailOtp();
+    clearDemoCashierLock();
     void clearDemoFiles();
     clearSession();
   },

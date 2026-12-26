@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Literal
+from uuid import UUID
 
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -8,8 +9,12 @@ from ..identity.display_names import normalize_display_name
 from ..identity.emails import normalize_new_email
 from ..identity.passwords import NEW_PASSWORD_MAX_LENGTH, validate_password_strength
 from ..media import normalize_image_url
-from .common import DemoPresetRole, ViewMode
+from .common import DemoPresetRole, IsoDatetime, ViewMode
 from .domain import UserOut
+
+
+# Not \d: that also matches digits of other scripts.
+CASHIER_PIN_PATTERN = r"^[0-9]{4}$"
 
 
 class LoginRequest(BaseModel):
@@ -277,8 +282,52 @@ class AuthResponse(BaseModel):
     user: UserOut
 
 
+class CashierSessionOut(BaseModel):
+    """The booth a device in Cashier Mode is locked to."""
+
+    event_id: str
+    event_name: str
+    brand_id: str
+    brand_name: str
+    booth_id: str
+    booth_number: str
+    locked_at: IsoDatetime
+
+
+class CashierLockRequest(BaseModel):
+    """POST /api/auth/cashier-lock."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    event_id: UUID
+    pin: str = Field(pattern=CASHIER_PIN_PATTERN)
+
+
+class CashierLockResponse(AuthResponse):
+    """The new session of this device. The one it had is signed out."""
+
+    cashier: CashierSessionOut
+
+
+class CashierUnlockRequest(BaseModel):
+    """POST /api/auth/cashier-unlock: the PIN or the account password."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pin: str | None = Field(default=None, pattern=CASHIER_PIN_PATTERN)
+    password: str | None = Field(default=None, min_length=1, max_length=1024)
+
+    @model_validator(mode="after")
+    def _exactly_one(self) -> "CashierUnlockRequest":
+        if (self.pin is None) == (self.password is None):
+            raise ValueError("Send either pin or password.")
+        return self
+
+
 class UserEnvelope(BaseModel):
     user: UserOut | None
+    # Set while this device is in Cashier Mode.
+    cashier: CashierSessionOut | None = None
 
 
 class OkResponse(BaseModel):

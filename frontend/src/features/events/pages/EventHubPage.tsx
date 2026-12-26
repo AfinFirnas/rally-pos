@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   Archive,
@@ -8,6 +8,7 @@ import {
   CreditCard,
   Gift,
   HeartHandshake,
+  Lock,
   MessageSquare,
   QrCode,
   Settings2,
@@ -27,20 +28,15 @@ import { isOpenEvent } from '../attendance';
 import { EventCheckInModal } from '../components/EventCheckInModal';
 import { BuyerDashboardPanel } from '../../../components/buyer/BuyerDashboardPanel';
 import { ViewBoundary } from '../../../components/ViewBoundary';
+import { WorkspaceBottomTabs, WorkspaceTopTabs, type WorkspaceTab } from '../../../components/WorkspaceTabs';
 import { isOrganizer } from '../../identity/roles';
 import { countActiveMeetups } from '../../../lib/meetupTimers';
 import { lazyView, preloadWhenIdle } from '../../../lib/lazyView';
 import { loadQrScanner } from '../../../lib/qrScanner';
 import { useDeadlineClock } from '../../../lib/useNow';
-import { useEventLiveStream } from '../../../lib/useEventLiveStream';
-import { publishLiveEvent } from '../../../lib/liveEventBus';
-import {
-  EMPTY_REFRESH_PLAN,
-  mergeRefreshPlans,
-  refreshPlanFor,
-  type LiveRefreshPlan,
-} from '../../../lib/liveEvents';
+import { useEventLiveRefresh } from '../../../lib/useEventLiveRefresh';
 import type { EventChatMessage } from '../../../types/types';
+import { LockCashierModal } from '../../cashier/components/LockCashierModal';
 import { DemoTicketPills } from '../components/DemoTicketPills';
 
 // One download per tab. My Pass is the tab most people land on, so it stays in
@@ -121,14 +117,14 @@ export const EventHubPage: React.FC = () => {
     setActiveEventId,
     joinEventWithTicketUid,
     isDemoMode,
-    refreshEventScope,
-    refreshEventMeetups,
+    lockCashierMode,
   } = useApp();
 
   const liveDataset = dataset;
   const [checkInModalOpen, setCheckInModalOpen] = useState(true);
   // Open events: checking in with a ticket is optional, so it never opens by itself.
   const [ticketModalOpen, setTicketModalOpen] = useState(false);
+  const [lockModalOpen, setLockModalOpen] = useState(false);
   // Shared with Settings and the sound engine (localStorage-backed).
   const [soundMuted, setSoundMuted] = usePosPreference('soundMuted');
 
@@ -142,56 +138,7 @@ export const EventHubPage: React.FC = () => {
 
   const updateLiveDataset = updateDataset;
 
-  // ---- Live updates (SSE): coalesce bursts of notices into one targeted refresh.
-  const [leaderboardRefreshToken, setLeaderboardRefreshToken] = useState(0);
-  const pendingLivePlan = useRef<LiveRefreshPlan>(EMPTY_REFRESH_PLAN);
-  const liveFlushTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const scheduleLiveRefresh = useCallback(
-    (plan: LiveRefreshPlan) => {
-      pendingLivePlan.current = mergeRefreshPlans(pendingLivePlan.current, plan);
-      if (liveFlushTimer.current !== null || !eventId) return;
-      liveFlushTimer.current = setTimeout(() => {
-        liveFlushTimer.current = null;
-        // Nobody is looking: keep the plan and refresh once when the page is back.
-        if (document.hidden) return;
-        const next = pendingLivePlan.current;
-        pendingLivePlan.current = EMPTY_REFRESH_PLAN;
-        // The event scope already includes the meetup feed.
-        if (next.eventData) {
-          void refreshEventScope(eventId).catch(() => undefined);
-        } else if (next.meetups) {
-          void refreshEventMeetups(eventId).catch(() => undefined);
-        }
-        if (next.leaderboard) setLeaderboardRefreshToken((n) => n + 1);
-      }, 300);
-    },
-    [eventId, refreshEventScope, refreshEventMeetups]
-  );
-
-  useEffect(() => {
-    const onVisible = () => {
-      if (!document.hidden && pendingLivePlan.current !== EMPTY_REFRESH_PLAN) {
-        scheduleLiveRefresh(EMPTY_REFRESH_PLAN);
-      }
-    };
-    document.addEventListener('visibilitychange', onVisible);
-    return () => {
-      document.removeEventListener('visibilitychange', onVisible);
-      if (liveFlushTimer.current !== null) clearTimeout(liveFlushTimer.current);
-      liveFlushTimer.current = null;
-      pendingLivePlan.current = EMPTY_REFRESH_PLAN;
-    };
-  }, [scheduleLiveRefresh]);
-
-  useEventLiveStream(eventId, Boolean(currentUser) && !isDemoMode, {
-    onEvent: (notice) => {
-      // Fan out to in-page listeners (e.g. the POS Claim Receipt modal).
-      publishLiveEvent(notice);
-      scheduleLiveRefresh(refreshPlanFor(notice.type));
-    },
-    onResync: () => scheduleLiveRefresh({ eventData: true, meetups: true, leaderboard: true }),
-  });
+  const leaderboardRefreshToken = useEventLiveRefresh(eventId, Boolean(currentUser) && !isDemoMode);
 
   const requestedTab = searchParams.get('tab');
   const [activeTab, setActiveTab] = useState<HubTab>(() => {
@@ -314,7 +261,13 @@ export const EventHubPage: React.FC = () => {
   const isEnrolled = Boolean(participant || booth || isOrganizer(currentUser));
   // Posts are for people who joined; everybody else reads the announcements.
   const meetupMessages = isEnrolled ? liveDataset.event_chat_messages : NO_MESSAGES;
-  const meetupsLabel = <MeetupsTabLabel messages={meetupMessages} eventId={event.id} />;
+  const meetupsTab: WorkspaceTab<HubTab> = {
+    id: 'chat',
+    label: <MeetupsTabLabel messages={meetupMessages} eventId={event.id} />,
+    shortLabel: 'Meetups',
+    Icon: MessageSquare,
+    badge: <MeetupsCountBadge messages={meetupMessages} eventId={event.id} />,
+  };
 
   if (!isEnrolled && event.status === 'active' && !isOpenEvent(event)) {
     return (
@@ -357,25 +310,19 @@ export const EventHubPage: React.FC = () => {
 
   const isPosView = activeTab === 'merchant_pos' && activeViewMode === 'merchant';
   const isMerchantView = isTenantView;
-  // label: desktop/tablet top tabs (md+). shortLabel: mobile bottom tab bar (<md).
-  const hubTabs: Array<{
-    id: HubTab;
-    label: React.ReactNode;
-    shortLabel: string;
-    Icon: typeof CreditCard;
-  }> = isMerchantView
+  const hubTabs: Array<WorkspaceTab<HubTab>> = isMerchantView
     ? [
         { id: 'merchant_pos', label: 'POS', shortLabel: 'POS', Icon: CreditCard },
         { id: 'merchant_analytics', label: 'Analytics', shortLabel: 'Analytics', Icon: BarChart3 },
         { id: 'merchant_supporters', label: 'Supporters', shortLabel: 'Fans', Icon: HeartHandshake },
         { id: 'merchant_setup', label: 'Booth Setup', shortLabel: 'Setup', Icon: Settings2 },
         { id: 'leaderboard', label: 'Leaderboard', shortLabel: 'Ranks', Icon: Trophy },
-        { id: 'chat', label: meetupsLabel, shortLabel: 'Meetups', Icon: MessageSquare },
+        meetupsTab,
       ]
     : [
         { id: 'buyer_dashboard', label: 'My Pass', shortLabel: 'My Pass', Icon: QrCode },
         { id: 'leaderboard', label: 'Leaderboard', shortLabel: 'Ranks', Icon: Trophy },
-        { id: 'chat', label: meetupsLabel, shortLabel: 'Meetups', Icon: MessageSquare },
+        meetupsTab,
       ];
   const hubNavLabel = isMerchantView ? 'Booth workspace sections' : 'Event hub sections';
   const showBoothBadge = Boolean(booth && isMerchantView);
@@ -433,25 +380,15 @@ export const EventHubPage: React.FC = () => {
 
           {/* Center: underline tabs (one neutral style, indigo underline when active).
               Below md these move to the fixed bottom tab bar. */}
-          <nav
+          <WorkspaceTopTabs
             className="no-scrollbar order-3 -mx-4 hidden w-[calc(100%+2rem)] items-center overflow-x-auto border-t border-line px-2 md:flex lg:order-2 lg:mx-0 lg:w-auto lg:flex-1 lg:justify-center lg:border-t-0 lg:px-0"
-            aria-label={hubNavLabel}
-          >
-            {hubTabs.map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                aria-current={activeTab === tab.id ? 'page' : undefined}
-                onClick={() => setActiveTab(tab.id)}
-                className={`tm-tab ${activeTab === tab.id ? 'tm-tab-active' : ''}`}
-              >
-                <tab.Icon className="h-3.5 w-3.5" />
-                <span>{tab.label}</span>
-              </button>
-            ))}
-          </nav>
+            tabs={hubTabs}
+            active={activeTab}
+            onSelect={setActiveTab}
+            label={hubNavLabel}
+          />
 
-          {/* Right: gamified booth signals + sound toggle */}
+          {/* Right: gamified booth signals, Cashier Mode + sound toggle */}
           <div className="order-2 flex h-12 shrink-0 items-center gap-2 lg:order-3">
             {showBoothBadge && booth?.is_cold_bounty && (
               <span className="hidden items-center gap-1 rounded-full border border-gold/40 bg-gold/10 px-2 py-0.5 text-[11px] font-semibold text-gold-ink sm:inline-flex">
@@ -464,6 +401,20 @@ export const EventHubPage: React.FC = () => {
                 <Gift className="h-3 w-3" />
                 <span className="hidden sm:inline">Hidden Bounty</span>
               </span>
+            )}
+            {showBoothBadge && (
+              <button
+                type="button"
+                onClick={() => setLockModalOpen(true)}
+                className="tm-btn-secondary min-h-[34px] whitespace-nowrap px-2.5 text-xs"
+                title="Hand this device to a booth helper"
+                aria-label="Lock Cashier Mode"
+              >
+                <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                <span className="sm:hidden">Lock</span>
+                <span className="hidden sm:inline lg:hidden xl:inline">Lock Cashier Mode</span>
+                <span className="hidden lg:inline xl:hidden">Lock</span>
+              </button>
             )}
             <button
               type="button"
@@ -584,48 +535,16 @@ export const EventHubPage: React.FC = () => {
         onSuccessEnter={() => setTicketModalOpen(false)}
       />
 
-      {/* Mobile bottom tab bar (<md). Modals (z-50+) render above it. */}
-      <nav
-        className="fixed inset-x-0 bottom-0 z-30 border-t border-line sky-chrome-low pb-[env(safe-area-inset-bottom)] md:hidden"
-        aria-label={hubNavLabel}
-      >
-        <div
-          className="mx-auto grid h-14 max-w-lg"
-          style={{ gridTemplateColumns: `repeat(${hubTabs.length}, minmax(0, 1fr))` }}
-        >
-          {hubTabs.map((tab) => {
-            const active = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                type="button"
-                aria-current={active ? 'page' : undefined}
-                onClick={() => setActiveTab(tab.id)}
-                className={`relative flex min-w-0 flex-col items-center justify-center gap-1 px-0.5 text-[11px] font-semibold transition ${
-                  active ? 'text-ink' : 'text-ink-dim hover:text-ink-muted'
-                }`}
-              >
-                {active && (
-                  <span
-                    className="absolute inset-x-4 top-0 h-0.5 rounded-full bg-brand"
-                    aria-hidden="true"
-                  />
-                )}
-                <span className="relative">
-                  <tab.Icon className={`h-5 w-5 ${active ? 'text-brand-highlight' : ''}`} />
-                  {tab.id === 'chat' && (
-                    <MeetupsCountBadge
-                      messages={meetupMessages}
-                      eventId={event.id}
-                    />
-                  )}
-                </span>
-                <span className="max-w-full truncate leading-none">{tab.shortLabel}</span>
-              </button>
-            );
-          })}
-        </div>
-      </nav>
+      <WorkspaceBottomTabs tabs={hubTabs} active={activeTab} onSelect={setActiveTab} label={hubNavLabel} />
+
+      {booth && (
+        <LockCashierModal
+          isOpen={lockModalOpen}
+          onClose={() => setLockModalOpen(false)}
+          boothName={booth.brand_name}
+          onLock={(pin) => lockCashierMode(event.id, pin)}
+        />
+      )}
     </div>
   );
 };

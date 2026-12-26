@@ -65,6 +65,13 @@ export const ScrollToTop: React.FC = () => {
   return null;
 };
 
+/** The locked workspace's address once the device is unlocked: back to the booth. */
+export const UnlockedRedirect: React.FC = () => {
+  const { activeEventId, currentUser, isLoading } = useSession();
+  if (isLoading) return <LoadingNote>Loading RallyPOS...</LoadingNote>;
+  return <Navigate to={currentUser && activeEventId ? `/event/${activeEventId}` : '/'} replace />;
+};
+
 export const RootRedirect: React.FC = () => {
   const { currentUser, isLoading } = useSession();
   if (isLoading) {

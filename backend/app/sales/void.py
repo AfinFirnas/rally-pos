@@ -22,6 +22,7 @@ from ..digital.entitlements import revoke_for_sale
 from ..events.repo import require_event
 from ..events.visibility import participant_for_booth
 from ..events.void_pin_storage import VoidPinUnreadable, decrypt_void_pin
+from ..identity.cashier import require_booth_in_scope
 from ..identity.roles import is_organizer
 from ..schemas import EventParticipantOut, PosReverseResponse, TenantEventOut, TransactionOut
 from ..services.standings_service import sync_transaction_standings
@@ -105,6 +106,7 @@ def reverse_sale(cur: Cursor[Row], *, transaction_id: str, current_user: Row, pi
     owner_user_id = str(booth_row["owner_user_id"])
     if not is_organizer(current_user) and owner_user_id != str(current_user["id"]):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NO_VOID_PERMISSION_MESSAGE)
+    require_booth_in_scope(current_user, booth_row["id"])
     pin.verify(event["admin_void_pin"])
 
     # An unclaimed walk-up sale has no visitor: only booth totals move.

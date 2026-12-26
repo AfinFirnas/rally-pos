@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
 import {
   EventHubRoute,
@@ -7,9 +7,11 @@ import {
   RequireAuth,
   RootRedirect,
   ScrollToTop,
+  UnlockedRedirect,
 } from './components/layout/RouteGuards';
 import { ViewBoundary } from './components/ViewBoundary';
 import { AppProvider, useSession } from './context/AppContext';
+import { CASHIER_PATH } from './features/cashier/cashierLock';
 import { LANDING_PATH } from './features/landing/landingRoutes';
 import { lazyView, preloadWhenIdle } from './lib/lazyView';
 
@@ -54,6 +56,10 @@ const BoothFanmeetPage = lazyView(() =>
   import('./features/fanmeet/pages/BoothFanmeetPage').then((m) => m.BoothFanmeetPage)
 );
 
+const CashierWorkspacePage = lazyView(() =>
+  import('./features/cashier/pages/CashierWorkspacePage').then((m) => m.CashierWorkspacePage)
+);
+
 const PAGE_BY_PATH: ReadonlyArray<[RegExp, { preload: () => Promise<unknown> }]> = [
   [new RegExp(`^${LANDING_PATH}/?$`), LandingPage],
   [/^\/events\/[^/]+\/booths\//, BoothFanmeetPage],
@@ -64,6 +70,7 @@ const PAGE_BY_PATH: ReadonlyArray<[RegExp, { preload: () => Promise<unknown> }]>
   [/^\/collection\/?$/, MyCollectionPage],
   [/^\/profile/, GlobalProfilePage],
   [/^\/admin/, AdminCommandPage],
+  [new RegExp(`^${CASHIER_PATH}/?$`), CashierWorkspacePage],
 ];
 
 /** Starts the first page's download while the session loads, not after it. */
@@ -74,13 +81,14 @@ export function preloadPageFor(pathname: string): void {
 
 /** Signed in: the pages one tap away are ready before the tap. */
 const PreloadNextPages: React.FC = () => {
-  const signedIn = useSession().currentUser !== null;
+  const { currentUser, cashierLock } = useSession();
+  const wantsPages = currentUser !== null && cashierLock === null;
   useEffect(
     () =>
-      signedIn
+      wantsPages
         ? preloadWhenIdle([EventsDirectoryPage.preload, EventHubPage.preload, MyCollectionPage.preload])
         : undefined,
-    [signedIn]
+    [wantsPages]
   );
   return null;
 };
@@ -89,82 +97,101 @@ const PageBoundary: React.FC<{ children: React.ReactNode }> = ({ children }) => 
   <ViewBoundary resetKey={useLocation().pathname}>{children}</ViewBoundary>
 );
 
+/**
+ * Phase 25: a device in Cashier Mode has one page. Every other address, typed,
+ * reloaded or reached with Back, leads there; the server refuses the rest anyway.
+ */
+export const CashierGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { cashierLock } = useSession();
+  const { pathname } = useLocation();
+  if (!cashierLock) return <>{children}</>;
+  if (pathname !== CASHIER_PATH) return <Navigate to={CASHIER_PATH} replace />;
+  return (
+    <PageBoundary>
+      <CashierWorkspacePage lock={cashierLock} />
+    </PageBoundary>
+  );
+};
+
 export const App: React.FC = () => (
   <AppProvider>
     <BrowserRouter>
       <ScrollToTop />
       <PreloadNextPages />
-      <AppShell>
-        <PageBoundary>
-          <Routes>
-            <Route path={LANDING_PATH} element={<LandingPage />} />
-            <Route path="/auth" element={<AuthPage />} />
-            <Route path="/auth/kyuucon/complete" element={<KyuuconCompletePage />} />
-            <Route
-              path="/profile"
-              element={
-                <RequireAuth>
-                  <GlobalProfilePage />
-                </RequireAuth>
-              }
-            />
-            <Route
-              path="/collection"
-              element={
-                <RequireAuth>
-                  <MyCollectionPage />
-                </RequireAuth>
-              }
-            />
-            <Route
-              path="/collection/packs/:albumId"
-              element={
-                <RequireAuth>
-                  <PhotoPackPage />
-                </RequireAuth>
-              }
-            />
-            <Route
-              path="/events"
-              element={
-                <RequireAuth>
-                  <EventsDirectoryPage />
-                </RequireAuth>
-              }
-            />
-            <Route
-              path="/event/:eventId"
-              element={
-                <EventHubRoute>
-                  <EventHubPage />
-                </EventHubRoute>
-              }
-            />
-            <Route
-              path="/admin"
-              element={
-                <RequireAuth requireAdmin>
-                  <AdminCommandPage />
-                </RequireAuth>
-              }
-            />
-            <Route path="/leaderboard" element={<LeaderboardShortcutRedirect />} />
-            <Route
-              path="/claim/:token"
-              element={
-                <RequireAuth>
-                  <ClaimReceiptPage />
-                </RequireAuth>
-              }
-            />
-            <Route path="/pass/:code" element={<QrPassShortcutPage />} />
-            {/* Public: a booth's table QR and the event ranking, signed in or not. */}
-            <Route path="/events/:eventId/leaderboard" element={<PublicLeaderboardPage />} />
-            <Route path="/events/:eventId/booths/:boothId/fanmeet" element={<BoothFanmeetPage />} />
-            <Route path="*" element={<RootRedirect />} />
-          </Routes>
-        </PageBoundary>
-      </AppShell>
+      <CashierGate>
+        <AppShell>
+          <PageBoundary>
+            <Routes>
+              <Route path={LANDING_PATH} element={<LandingPage />} />
+              <Route path="/auth" element={<AuthPage />} />
+              <Route path="/auth/kyuucon/complete" element={<KyuuconCompletePage />} />
+              <Route
+                path="/profile"
+                element={
+                  <RequireAuth>
+                    <GlobalProfilePage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/collection"
+                element={
+                  <RequireAuth>
+                    <MyCollectionPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/collection/packs/:albumId"
+                element={
+                  <RequireAuth>
+                    <PhotoPackPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/events"
+                element={
+                  <RequireAuth>
+                    <EventsDirectoryPage />
+                  </RequireAuth>
+                }
+              />
+              <Route
+                path="/event/:eventId"
+                element={
+                  <EventHubRoute>
+                    <EventHubPage />
+                  </EventHubRoute>
+                }
+              />
+              <Route
+                path="/admin"
+                element={
+                  <RequireAuth requireAdmin>
+                    <AdminCommandPage />
+                  </RequireAuth>
+                }
+              />
+              <Route path="/leaderboard" element={<LeaderboardShortcutRedirect />} />
+              <Route
+                path="/claim/:token"
+                element={
+                  <RequireAuth>
+                    <ClaimReceiptPage />
+                  </RequireAuth>
+                }
+              />
+              <Route path="/pass/:code" element={<QrPassShortcutPage />} />
+              {/* Public: a booth's table QR and the event ranking, signed in or not. */}
+              <Route path="/events/:eventId/leaderboard" element={<PublicLeaderboardPage />} />
+              <Route path="/events/:eventId/booths/:boothId/fanmeet" element={<BoothFanmeetPage />} />
+              <Route path={CASHIER_PATH} element={<UnlockedRedirect />} />
+              <Route path="*" element={<RootRedirect />} />
+            </Routes>
+          </PageBoundary>
+        </AppShell>
+      </CashierGate>
     </BrowserRouter>
   </AppProvider>
 );

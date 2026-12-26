@@ -7,6 +7,7 @@
 // ============================================================================
 
 import { USER_IDS } from '../../db/seed';
+import { storedCashierLock, type CashierLock } from '../cashier/cashierLock';
 import { httpUrlOrNull } from '../../lib/safeUrl';
 import {
   DISPLAY_NAME_TAKEN,
@@ -33,6 +34,7 @@ import {
   sendDemoResetCode,
   userIdOfDemoToken,
 } from './demoEmailOtp';
+import { demoPasswordMatches } from './demoPasswords';
 import {
   isVerificationRequired,
   RESEND_COOLDOWN_SECONDS,
@@ -278,13 +280,8 @@ export const identityApi = {
         () => {
           const dataset = loadLocalDataset();
           const matched = dataset.users.find((u) => u.email.toLowerCase() === normalizedEmail);
-          const passwordOk =
-            matched?.password_hash.startsWith('DEMO_HASH_') || matched?.password_hash === `DEMO_PW_${payload.password}`;
-          if (!matched || !passwordOk) {
+          if (!matched || !demoPasswordMatches(matched.password_hash, payload.password)) {
             throw new Error(LOGIN_FAILED_MESSAGE);
-          }
-          if (payload.password.length < 1) {
-            throw new Error('Please enter your password.');
           }
           return matched.email_verified_at === null
             ? demoCodeForSignIn(matched.id, matched.email)
@@ -464,17 +461,18 @@ export const identityApi = {
     return remember(res);
   },
 
-  async getSession(): Promise<{ user: User | null }> {
+  /** `cashier`: the booth this device is locked to (Phase 25); missing on older APIs. */
+  async getSession(): Promise<{ user: User | null; cashier?: CashierLock | null }> {
     const token = getAuthToken();
     const localId = getLocalSessionUserId();
     if (!token && !localId) {
       return { user: null };
     }
 
-    return requestWithFallback<{ user: User | null }>('/api/auth/me', { method: 'GET' }, () => {
+    return requestWithFallback<{ user: User | null; cashier?: CashierLock | null }>('/api/auth/me', { method: 'GET' }, () => {
       const dataset = loadLocalDataset();
       const record = localId ? dataset.users.find((u) => u.id === localId) : undefined;
-      return { user: record ? hydrateUser(dataset, record) : null };
+      return { user: record ? hydrateUser(dataset, record) : null, cashier: storedCashierLock() };
     });
   },
 

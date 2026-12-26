@@ -7,6 +7,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { cashierApi, type CashierSecret } from '../features/cashier/cashierApi';
+import { storedCashierLock, watchCashierLock, type CashierLock } from '../features/cashier/cashierLock';
 import type { EventChanges } from '../features/events/eventEdit';
 import { eventsApi } from '../features/events/eventsApi';
 import { organizerApi } from '../features/events/organizerApi';
@@ -19,7 +21,7 @@ import {
   type UpdateProfileRequest,
 } from '../features/identity/identityApi';
 import type { DemoKyuuconAccount } from '../features/identity/kyuuconSso';
-import { isMerchant } from '../features/identity/roles';
+import { isMerchant, ORGANIZER } from '../features/identity/roles';
 import { mergeStockItems } from '../features/sales/itemStock';
 import { offlineQueue, type SyncOutcome } from '../features/sales/offlineQueue';
 import { posApi } from '../features/sales/posApi';
@@ -28,8 +30,10 @@ import { buildEventBooths, findUserBooth, upsertById } from '../lib/booths';
 import { mergeEventMeetups, mergeEventScope } from '../lib/eventScope';
 import { reuseUnchanged } from '../lib/structuralShare';
 import { subscribeLocalDataset } from '../services/api/localStore';
+import { clearSession } from '../services/api/authStorage';
 import {
   API_BASE_URL,
+  ApiHttpError,
   apiClient,
   isRemoteApiConfigured,
   loadClientDataset,
@@ -102,6 +106,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const [isLoading, setIsLoading] = useState<boolean>(isRemoteApiConfigured);
   const [isFallbackMode, setIsFallbackMode] = useState<boolean>(!isRemoteApiConfigured);
+  // Read before the first paint, so a reload never shows the full app first.
+  const [cashierLock, setCashierLock] = useState<CashierLock | null>(storedCashierLock);
 
   const isDemoMode = !isRemoteApiConfigured || isFallbackMode;
   /**
@@ -111,6 +117,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
    * and rank #5 ended up with "Total Spent: Rp 0".
    */
   const holdsLiveData = useRef(isRemoteApiConfigured);
+  /** Goes up when the device is locked or unlocked: answers asked for before are for somebody else. */
+  const holder = useRef(0);
 
   /** Replace the tables, keeping every unchanged row (see structuralShare.ts). */
   const applyDataset = useCallback((merge: (prev: ClientDataset) => ClientDataset) => {
@@ -143,7 +151,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [isDemoMode, showDemoStore]);
 
   const refreshDataset = useCallback(async () => {
+    const askedBy = holder.current;
     const res = await eventsApi.getEvents();
+    if (askedBy !== holder.current) return;
     const isFallback = apiClient.isFallbackActive();
     setIsFallbackMode(isFallback);
     if (isFallback) {
@@ -155,7 +165,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [applyDataset, showDemoStore]);
 
   const refreshEventScope = useCallback(async (eventId: string) => {
+    const askedBy = holder.current;
     const res = await eventsApi.getEventScope(eventId);
+    if (askedBy !== holder.current) return;
     if (apiClient.isFallbackActive()) {
       // Demo Mode's server is the local store. A dropped connection keeps the live data.
       if (!holdsLiveData.current) showDemoStore();
@@ -177,6 +189,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const initApp = async () => {
       try {
         const sessionRes = await identityApi.getSession();
+        if (mounted) setCashierLock(sessionRes.cashier ?? storedCashierLock());
         if (mounted && sessionRes.user) {
           const user = sessionRes.user;
           setCurrentUserId(user.id);
@@ -184,8 +197,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         await refreshDataset();
         if (mounted) setIsFallbackMode(apiClient.isFallbackActive());
-      } catch {
+      } catch (err) {
         if (mounted) setIsFallbackMode(apiClient.isFallbackActive());
+        // Unlocked elsewhere or expired: only signing in again helps.
+        if (mounted && err instanceof ApiHttpError && err.status === 401 && storedCashierLock()) {
+          clearSession();
+          setCashierLock(null);
+          setCurrentUserId(null);
+        }
       } finally {
         if (mounted) setIsLoading(false);
       }
@@ -230,10 +249,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return offlineQueue.startAutoSync(syncTransactionHandler);
   }, [syncTransactionHandler]);
 
-  const currentUser = useMemo(
-    () => dataset.users.find((u) => u.id === currentUserId) ?? null,
-    [dataset.users, currentUserId]
-  );
+  const currentUser = useMemo(() => {
+    const user = dataset.users.find((u) => u.id === currentUserId) ?? null;
+    if (!user || !cashierLock) return user;
+    // Whoever holds a locked device is the seller's helper, never an organizer.
+    return { ...user, roles: user.roles.filter((r) => r !== ORGANIZER), event_roles: [], active_view_mode: 'merchant' as const };
+  }, [dataset.users, currentUserId, cashierLock]);
+
+  // Locked or unlocked in another tab: start over, so nothing loaded for the
+  // other holder stays on this page.
+  const shownLock = useRef(cashierLock);
+  shownLock.current = cashierLock;
+  useEffect(() => watchCashierLock(() => shownLock.current, () => window.location.reload()), []);
 
   const activeViewMode: ViewMode = useMemo(() => {
     if (!currentUser || !isMerchant(currentUser)) return 'buyer';
@@ -401,6 +428,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDataset(emptyDataset());
     await refreshDataset().catch(() => undefined);
   }, [persistSessionUser, refreshDataset, setActiveEventId]);
+
+  /** What was loaded for the last holder of the device leaves its memory. */
+  const forgetLiveData = useCallback((user: User) => {
+    if (holdsLiveData.current) setDataset(upsertUserInDataset(emptyDataset(), user));
+  }, []);
+
+  const lockCashierMode = useCallback(
+    async (eventId: string, pin: string): Promise<void> => {
+      const { user, cashier } = await cashierApi.lockCashierMode(eventId, pin);
+      holder.current += 1;
+      setCashierLock(cashier);
+      setActiveEventId(eventId);
+      setCurrentUserId(user.id);
+      forgetLiveData(user);
+      // Locked either way; the locked workspace offers to load again.
+      await refreshDataset().catch(() => undefined);
+    },
+    [forgetLiveData, refreshDataset, setActiveEventId]
+  );
+
+  const unlockCashierMode = useCallback(
+    async (secret: CashierSecret): Promise<void> => {
+      let user: User;
+      try {
+        ({ user } = await cashierApi.unlockCashierMode(secret));
+      } catch (err) {
+        if (err instanceof ApiHttpError && err.status === 401) {
+          setCashierLock(null);
+          persistSessionUser(null);
+        }
+        throw err;
+      }
+      holder.current += 1;
+      // The full console opens with the real figures, not the helper's zeros.
+      await refreshDataset().catch(() => forgetLiveData(user));
+      setDataset((prev) => upsertUserInDataset(prev, user));
+      setCurrentUserId(user.id);
+      setCashierLock(null);
+    },
+    [forgetLiveData, persistSessionUser, refreshDataset]
+  );
 
   const switchViewMode = useCallback(
     async (mode: ViewMode): Promise<void> => {
@@ -646,6 +714,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       activeViewMode,
       activeEventId,
       userTenants,
+      cashierLock,
     }),
     [
       isLoading,
@@ -654,6 +723,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       activeViewMode,
       activeEventId,
       userTenants,
+      cashierLock,
     ]
   );
 
@@ -689,6 +759,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       finishKyuuconOnboarding,
       demoKyuuconSignIn,
       logout,
+      lockCashierMode,
+      unlockCashierMode,
       switchViewMode,
       updateProfile,
       changePassword,
@@ -718,6 +790,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       finishKyuuconOnboarding,
       demoKyuuconSignIn,
       logout,
+      lockCashierMode,
+      unlockCashierMode,
       switchViewMode,
       updateProfile,
       changePassword,

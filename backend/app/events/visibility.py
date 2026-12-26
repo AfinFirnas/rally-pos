@@ -4,6 +4,8 @@ Every read endpoint of the Event domain runs its rows through these helpers,
 so the privacy rules live in one place:
 
     organizer          everything
+    booth helper       (Cashier Mode) one booth and its latest orders, no totals;
+                       see _cashier_bootstrap in routes/directory.py
     seller             their own brand, menu, booths and sales; of the visitors
                        at their events only what the leaderboard shows
     checked-in visitor their own rows; of the others what the leaderboard shows
@@ -19,6 +21,7 @@ from typing import Any
 from psycopg import Cursor
 
 from ..config import settings
+from ..identity.cashier import cashier_scope
 from ..identity.privacy import ANONYMOUS_HANDLE, event_person_id, is_anonymous_on_leaderboard, opaque_id
 from ..identity.roles import BUYER, is_organizer
 from .rules import is_demo_ticket_code
@@ -103,7 +106,9 @@ def sanitize_participant_for_viewer(
     the caller just presented that code (GET /participants/lookup).
     """
     copy = dict(row)
-    if _is_self(row["user_id"], viewer) or is_organizer(viewer):
+    # A booth helper holds the seller's device, but the seller's pass is not theirs.
+    own_pass = _is_self(row["user_id"], viewer) and cashier_scope(viewer) is None
+    if own_pass or is_organizer(viewer):
         return copy
     copy["actual_spent_idr"] = 0
     copy["leaderboard_idr"] = 0

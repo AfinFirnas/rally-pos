@@ -15,6 +15,7 @@ walk-up Claim Receipts, QRIS, supporter boards and the organizer's Master Ledger
     ledger_page.py    Master Ledger paging and search
     supporters.py     Top Supporters boards and thank-you perks (Phase 17a);
                       the public fanmeet page is services/fanmeet_service.py
+    cashier_view.py   the same answers without totals, for Cashier Mode (Phase 25)
     access.py         booth / brand ownership checks
     routes/           thin HTTP layer; router.py mounts them all
 """

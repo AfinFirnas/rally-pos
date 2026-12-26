@@ -1,3 +1,5 @@
+import type { CashierSecret } from '../features/cashier/cashierApi';
+import type { CashierLock } from '../features/cashier/cashierLock';
 import type { EventChanges } from '../features/events/eventEdit';
 import type { TicketingConfigInput } from '../features/events/ticketVerification';
 import type { PendingVerification } from '../features/identity/emailVerification';
@@ -88,6 +90,8 @@ export interface AppSession {
   activeViewMode: ViewMode;
   activeEventId: string | null;
   userTenants: Tenant[];
+  /** Phase 25: the one booth this device is locked to, or null. */
+  cashierLock: CashierLock | null;
 }
 
 /** The loaded tables and what follows from them: changes with every sale. */
@@ -122,6 +126,9 @@ export interface AppActions {
     | { kind: 'onboarding'; onboardingToken: string }
   >;
   logout: () => Promise<void>;
+  /** Hands this device to a booth helper: only that event's booth stays open. */
+  lockCashierMode: (eventId: string, pin: string) => Promise<void>;
+  unlockCashierMode: (secret: CashierSecret) => Promise<void>;
   switchViewMode: (mode: ViewMode) => Promise<void>;
   updateProfile: (payload: UpdateProfileRequest) => Promise<User>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;

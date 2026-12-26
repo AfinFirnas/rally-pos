@@ -25,7 +25,8 @@ from psycopg import Connection, Cursor, errors as pg_errors
 
 from ...database import get_db
 from ... import limits, rate_limit
-from ...identity.dependencies import require_booth, require_organizer
+from ...identity.cashier import require_event_in_scope
+from ...identity.dependencies import require_booth_or_cashier, require_organizer
 from ...identity.privacy import ANONYMOUS_HANDLE
 from ...identity.roles import is_organizer
 from ...schemas import (
@@ -46,6 +47,7 @@ from ...services.ticketing import verification_service
 from ...services.ticketing.crypto import SecretDecryptError, SecretStoreUnavailable
 from ...services.ticketing.service import default_config_row, recent_logs, row_to_config
 from ...sales.booths_repo import fetch_user_booth
+from ...sales.cashier_view import pass_for_viewer
 from ...sales.sales_repo import with_event_total
 from ..attendance import find_pass, is_open_event, ticket_needed, with_attendee_badge
 from ..repo import event_not_found, require_event
@@ -117,6 +119,7 @@ def _pos_username(cur: Cursor[Row], user_id: Any, viewer: Row) -> str:
 
 def _event_for_booth(cur: Cursor[Row], event_id: str, viewer: Row) -> Row:
     """The event, if the caller runs a booth there or is an organizer."""
+    require_event_in_scope(viewer, event_id)
     event = _event_or_404(cur, event_id)
     if not is_organizer(viewer) and not fetch_user_booth(
         cur, event_id=str(event["id"]), user_id=str(viewer["id"])
@@ -132,7 +135,7 @@ def _event_for_booth(cur: Cursor[Row], event_id: str, viewer: Row) -> Row:
 def search_participants_for_pos(
     event_id: str,
     q: str = Query(max_length=64, description=f"At least {MIN_QUERY_LENGTH} characters of a name, or a whole code"),
-    current_user: dict[str, Any] = Depends(require_booth),
+    current_user: dict[str, Any] = Depends(require_booth_or_cashier),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> VisitorSearchResponse:
     """The visitors a cashier may mean. A short query finds nobody, so the list
@@ -158,7 +161,8 @@ def search_participants_for_pos(
         for row in rows:
             username = row.pop("username")
             seen = participant_for_booth(cur, row, current_user, scanned=exact)
-            hits.append(VisitorSearchHit(participant=EventParticipantOut.model_validate(seen), username=username))
+            found = pass_for_viewer(EventParticipantOut.model_validate(seen), current_user)
+            hits.append(VisitorSearchHit(participant=found, username=username))
     if exact and hits:
         rate_limit.give_back(conn, misses)
     return VisitorSearchResponse(results=hits)
@@ -168,7 +172,7 @@ def search_participants_for_pos(
 def lookup_participant_for_pos(
     event_id: str,
     code: str = Query(min_length=1, max_length=64, description="User QR, EV-XXXXXX pass code or participant id"),
-    current_user: dict[str, Any] = Depends(require_booth),
+    current_user: dict[str, Any] = Depends(require_booth_or_cashier),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> ParticipantLookupResponse:
     """POS scan: resolve a User QR or Visitor Pass and, on a ticket-only event
@@ -221,7 +225,7 @@ def lookup_participant_for_pos(
         badged = with_attendee_badge(cur, with_event_total(cur, participant))
         seen = participant_for_booth(cur, badged, current_user, scanned=scanned)
     return ParticipantLookupResponse(
-        participant=EventParticipantOut.model_validate(seen),
+        participant=pass_for_viewer(EventParticipantOut.model_validate(seen), current_user),
         username=username,
         ticket_verification=verification,
     )

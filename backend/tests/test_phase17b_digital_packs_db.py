@@ -61,7 +61,12 @@ class Phase17bDbTests(unittest.TestCase):
         from app import live_events
         from app.database import get_db
         from app.digital import storage, uploads
-        from app.identity.dependencies import get_current_user, get_optional_current_user
+        from app.identity.dependencies import (
+            get_current_user,
+            get_optional_current_user,
+            get_optional_user_or_cashier,
+            get_user_or_cashier,
+        )
         from app.main import app
         from app.sales import checkout
 
@@ -92,6 +97,8 @@ class Phase17bDbTests(unittest.TestCase):
             get_db: request_db,
             get_current_user: lambda: self.load_user(self.user_id),
             get_optional_current_user: lambda: self.load_user(self.user_id) if self.user_id else None,
+            get_user_or_cashier: lambda: self.load_user(self.user_id),
+            get_optional_user_or_cashier: lambda: self.load_user(self.user_id) if self.user_id else None,
         }
         self.addCleanup(app.dependency_overrides.clear)
         self.client = TestClient(app)

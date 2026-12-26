@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
-from .routes import google, kyuucon, kyuucon_mock, password_reset, profile, session, verification
+from .routes import cashier, google, kyuucon, kyuucon_mock, password_reset, profile, session, verification
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 router.include_router(session.router)
+router.include_router(cashier.router)
 router.include_router(verification.router)
 router.include_router(password_reset.router)
 router.include_router(profile.router)

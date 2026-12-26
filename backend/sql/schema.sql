@@ -1039,6 +1039,37 @@ CREATE INDEX IF NOT EXISTS idx_deleted_photo_files_purge_after
     ON public.deleted_photo_files (purge_after);
 
 -- ----------------------------------------------------------------------------
+-- 15. CASHIER MODE LOCKS (Phase 25, migration 021)
+-- One row per device a seller handed to a helper. The device's session names
+-- its row and only works while the row exists.
+-- ----------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.cashier_mode_locks (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
+    event_id UUID NOT NULL,
+    brand_id UUID NOT NULL,
+    -- HMAC-SHA256 with a server key, over this row's id and the PIN.
+    pin_hash TEXT NOT NULL,
+    failed_attempts INTEGER NOT NULL DEFAULT 0
+        CONSTRAINT chk_cashier_mode_locks_attempts CHECK (failed_attempts >= 0),
+    -- No PIN is checked before this time (set by the 5th wrong PIN in a row).
+    locked_until TIMESTAMPTZ,
+    -- When the device's session ends by itself.
+    expires_at TIMESTAMPTZ NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    -- A lock belongs to a booth: without the booth the device is signed out.
+    CONSTRAINT fk_cashier_mode_locks_booth FOREIGN KEY (event_id, brand_id)
+        REFERENCES public.tenant_events (event_id, tenant_id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_cashier_mode_locks_user
+    ON public.cashier_mode_locks (user_id);
+CREATE INDEX IF NOT EXISTS idx_cashier_mode_locks_booth
+    ON public.cashier_mode_locks (event_id, brand_id);
+CREATE INDEX IF NOT EXISTS idx_cashier_mode_locks_expires_at
+    ON public.cashier_mode_locks (expires_at);
+
+-- ----------------------------------------------------------------------------
 -- TRANSACTION ITEMS ARE IMMUTABLE RECEIPT SNAPSHOTS
 -- Voids flip transactions.status; line items are never edited. Deletes stay
 -- allowed so ON DELETE CASCADE from transactions/events keeps working, and the

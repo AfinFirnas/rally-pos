@@ -9,7 +9,8 @@ from fastapi.responses import JSONResponse
 from psycopg import Connection
 
 from ...database import get_db
-from ...identity.dependencies import require_booth
+from ...identity.cashier import require_booth_in_scope, require_event_in_scope
+from ...identity.dependencies import require_booth_or_cashier
 from ...idempotency import (
     IDEMPOTENCY_HEADER,
     KeyClaim,
@@ -21,6 +22,7 @@ from ...idempotency import (
 )
 from ...live_events import commit_and_publish
 from ...schemas import PosCheckoutRequest, PosCheckoutResponse, PosReverseRequest, PosReverseResponse
+from ..cashier_view import sale_body_for_viewer, sale_for_viewer
 from ..checkout import Notices, process_checkout, sale_notice, verify_checkout_visitor
 from ..void import PinCheck, reverse_sale
 
@@ -30,7 +32,7 @@ router = APIRouter(prefix="/api/pos", tags=["pos"])
 @router.post("/checkout", response_model=PosCheckoutResponse)
 def pos_checkout(
     payload: PosCheckoutRequest,
-    current_user: dict[str, Any] = Depends(require_booth),
+    current_user: dict[str, Any] = Depends(require_booth_or_cashier),
     conn: Connection[dict[str, Any]] = Depends(get_db),
     idempotency_key: Annotated[str | None, Header(alias=IDEMPOTENCY_HEADER)] = None,
 ) -> Any:
@@ -42,6 +44,8 @@ def pos_checkout(
     the same key with a different body is 409. Failed requests store nothing,
     so they can be retried with the same key.
     """
+    require_event_in_scope(current_user, payload.event_id)
+    require_booth_in_scope(current_user, payload.tenant_event_id)
     key = normalize_idempotency_key(idempotency_key)
     user_id = str(current_user["id"])
     request_hash = request_fingerprint(payload) if key else ""
@@ -70,20 +74,20 @@ def pos_checkout(
     if claim.replay is not None:
         return JSONResponse(
             status_code=claim.replay.status_code,
-            content=claim.replay.body,
+            content=sale_body_for_viewer(claim.replay.body, current_user),
             headers={"Idempotent-Replayed": "true"},
         )
 
     commit_and_publish(conn, payload.event_id, notices)
     if claim.tracked:
         maybe_purge_expired_keys(conn)
-    return response
+    return sale_for_viewer(response, current_user)
 
 
 @router.post("/reverse", response_model=PosReverseResponse)
 def pos_reverse(
     payload: PosReverseRequest,
-    current_user: dict[str, Any] = Depends(require_booth),
+    current_user: dict[str, Any] = Depends(require_booth_or_cashier),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> PosReverseResponse:
     pin = PinCheck.for_request(payload.admin_void_pin, current_user)
@@ -96,4 +100,4 @@ def pos_reverse(
         tx["event_id"],
         [("order.voided", sale_notice(tx["id"], tx["tenant_event_id"]))],
     )
-    return response
+    return sale_for_viewer(response, current_user)

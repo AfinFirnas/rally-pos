@@ -1,4 +1,5 @@
 /** Top Supporters of a booth. Each call has a Demo Mode fallback (demoSupporters.ts). */
+import { demoCashierLock } from '../cashier/demoCashier';
 import { resolveCurrentLocalUserId } from '../../services/api/authStorage';
 import { requestWithFallback } from '../../services/api/http';
 import { loadLocalDataset, mutateLocalDataset } from '../../services/api/localStore';
@@ -15,6 +16,21 @@ import type {
   UpdateSupporterPerkRequest,
 } from './supporterContracts';
 
+/** Twin of supporters_for_viewer() in backend/app/sales/cashier_view.py. */
+function forDemoViewer(board: BoothSupportersResponse): BoothSupportersResponse {
+  if (!demoCashierLock()) return board;
+  return {
+    ...board,
+    settings: null,
+    supporters: board.supporters.map((s) => ({
+      ...s,
+      total_spend_idr: null,
+      transaction_count: null,
+      items_count: null,
+    })),
+  };
+}
+
 const supportersPath = (boothId: string) => `/api/booths/${encodeURIComponent(boothId)}/supporters`;
 
 export const supportersApi = {
@@ -25,7 +41,7 @@ export const supportersApi = {
     userId?: string
   ): Promise<BoothSupportersResponse> {
     return requestWithFallback(`${supportersPath(boothId)}?scope=${scope}`, { method: 'GET' }, () =>
-      demoBoothSupporters(loadLocalDataset(), boothId, scope, resolveCurrentLocalUserId(userId))
+      forDemoViewer(demoBoothSupporters(loadLocalDataset(), boothId, scope, resolveCurrentLocalUserId(userId)))
     );
   },
 

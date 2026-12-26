@@ -364,24 +364,29 @@ def _uses_require_booth(fn: ast.FunctionDef) -> bool:
             isinstance(default, ast.Call)
             and getattr(default.func, "id", None) == "Depends"
             and default.args
-            and getattr(default.args[0], "id", None) == "require_booth"
+            and getattr(default.args[0], "id", None) in ("require_booth", "require_booth_or_cashier")
         ):
             return True
     return False
 
 
-def _checks_ownership(module: _Module, fn: ast.FunctionDef, seen: set[tuple[Path, str]]) -> bool:
+def _checks_ownership(
+    module: _Module,
+    fn: ast.FunctionDef,
+    seen: set[tuple[Path, str]],
+    markers: tuple[str, ...] = OWNERSHIP_MARKERS,
+) -> bool:
     """True when fn, or a function it calls (followed across app modules), checks ownership."""
     key = (module.path, fn.name)
     if key in seen:
         return False
     seen.add(key)
-    if any(marker in ast.unparse(fn) for marker in OWNERSHIP_MARKERS):
+    if any(marker in ast.unparse(fn) for marker in markers):
         return True
     for node in ast.walk(fn):
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
             found = module.resolve(node.func.id)
-            if found and _checks_ownership(*found, seen):
+            if found and _checks_ownership(*found, seen, markers):
                 return True
     return False
 
@@ -403,8 +408,25 @@ class RequireBoothContractTests(unittest.TestCase):
                     )
         self.assertGreater(checked, 5)
 
+    def test_every_route_open_to_cashiers_keeps_them_to_their_booth(self) -> None:
+        """Phase 25: owning the booth is not enough, a locked device belongs to one of them."""
+        checked = 0
+        for path in ROUTE_FILES:
+            module = _Module.load(path)
+            for fn in module.funcs.values():
+                if "require_booth_or_cashier" not in ast.unparse(fn.args):
+                    continue
+                checked += 1
+                with self.subTest(route=f"{path.relative_to(APP_DIR)}:{fn.name}"):
+                    self.assertTrue(
+                        _checks_ownership(module, fn, set(), ("require_booth_in_scope", "require_event_in_scope")),
+                        "This route lets a device in Cashier Mode in without checking which booth it is locked to.",
+                    )
+        self.assertEqual(checked, 7)
+
     def test_require_booth_docstring_states_contract(self) -> None:
-        self.assertIn("NOT an authorization check", inspect.getdoc(dependencies.require_booth) or "")
+        for guard in (dependencies.require_booth, dependencies.require_booth_or_cashier):
+            self.assertIn("NOT an authorization check", inspect.getdoc(guard) or "")
 
 
 if __name__ == "__main__":

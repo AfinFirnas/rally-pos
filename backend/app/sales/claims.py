@@ -23,6 +23,7 @@ from ..events.attendance import enroll_visitor, is_open_event, with_attendee_bad
 from ..events.repo import fetch_event
 from ..events.ticket_verification import verify_participant_pass
 from ..events.visibility import participant_for_booth
+from ..identity.cashier import require_booth_in_scope
 from ..identity.roles import is_organizer
 from ..schemas import (
     ClaimOrderResponse,
@@ -341,6 +342,7 @@ def revoke_walk_up_claim(cur: Cursor[Row], *, order_id: str, current_user: Row) 
         raise _not_found(ORDER_NOT_FOUND_MESSAGE)
     if not is_organizer(current_user) and str(booth_row["owner_user_id"]) != str(current_user["id"]):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=NO_ORDER_PERMISSION_MESSAGE)
+    require_booth_in_scope(current_user, booth_row["id"])
     if "claim_token" not in tx:
         raise migration_006_missing()
     if tx["claim_token"] is None:

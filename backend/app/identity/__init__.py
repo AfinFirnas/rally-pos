@@ -9,9 +9,10 @@ account (display name, password, photo, leaderboard privacy).
     privacy.py        leaderboard anonymity (used by the leaderboards)
     tokens.py         session JWTs: issue, verify, sign out, end other sessions
     dependencies.py   FastAPI guards: get_current_user, require_booth, ...
+    cashier.py        Cashier Mode: a device locked to one booth (Phase 25)
     users_repo.py     every SQL statement on public.users for this domain
     router.py         the /api/auth router, assembled from routes/
-    routes/           session, profile, KYUUCON SSO and its dev-only mock screen
+    routes/           session, Cashier Mode, profile, KYUUCON SSO and its dev-only mock screen
     kyuucon/          "Continue with KYUUCON" OAuth/OIDC client (+ dev mock)
 
 Other domains import guards from `dependencies` and role checks from `roles`;

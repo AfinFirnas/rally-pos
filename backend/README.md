@@ -265,6 +265,19 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\020_phase23_pa
 
 It prints `Migration 020 verified: ...`.
 
+#### Cashier Mode locks (migration 021)
+
+Phase 25 lets a seller lock a phone or tablet to their booth before handing it to a helper. The migration adds the table `cashier_mode_locks`, one row per locked device; no account, booth, sale or total changes.
+
+It works in either order with the API update. Until it has run, everything works as before and *Lock Cashier Mode* answers `503`. It needs migration 020, runs in one transaction and can run again at any time. Back up first, then:
+
+```powershell
+pg_dump -U postgres -d rallypos -Fc -f rallypos_before_021.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\021_phase25_cashier_mode.sql
+```
+
+It prints `Migration 021 verified: ...`.
+
 #### Encrypted Void PINs (one-time script)
 
 Void PINs are stored encrypted, with a key derived from `TICKETING_MASTER_KEY`, so a copy of the database does not give them away. Organizers still see a PIN in the Organizer Console, and booths type the same PIN as before. There is no schema change: `events.admin_void_pin` holds `enc:v1:...` instead of the digits.
@@ -375,7 +388,7 @@ powershell -ExecutionPolicy Bypass -File backend\scripts\setup-production-db.ps1
 
   `--forwarded-allow-ips` is the address of **your proxy**, never `*`: with `*` anybody can invent an address and slip past the limits.
 - [ ] The database user owns only this database (no superuser), and PostgreSQL is not reachable from the internet.
-- [ ] Migrations up to 020 applied and `scripts\encrypt_void_pins.py --apply` run (a database made with the script above needs neither).
+- [ ] Migrations up to 021 applied and `scripts\encrypt_void_pins.py --apply` run (a database made with the script above needs neither).
 - [ ] `EMAIL_DELIVERY_MODE=smtp` with the `SMTP_*` settings, tried with a real sign-up. Without them nobody new can sign up. The sender's daily limit covers the visitors you expect.
 - [ ] `ENABLE_GOOGLE_SSO` unset or `false`.
 - [ ] `ENABLE_BOUNTIES` unset or `false`, the same as `VITE_ENABLE_BOUNTIES` in the frontend build. Off means the bounty endpoints answer `404` and no booth shows or pays one. The stored bounty columns are kept.
@@ -481,6 +494,7 @@ python -m unittest discover -s tests -v
 - **Ticketless Events (Phase 19):** at an `open` event the first confirmed sale or claimed receipt creates the visitor's pass in its own transaction. Visitors can never report spend themselves: only a booth's sale or a single-use Claim QR (locked with `FOR UPDATE`) counts. The User QR is returned to its owner only.
 - **Standings (Phase 19):** `services/standings_service.py` recomputes the rows of the one affected visitor from their completed sales inside every sale, claim, revoke and void. Nothing is added or subtracted, so totals cannot drift. Fanmeet pages are public, use fixed column lists, and return no counts, totals or names while a booth keeps its board private.
 - **Photo Packs (Phase 17b):** `/api/collection/*` needs an active entitlement for that album (or owning its booth); unpaid, revoked and unknown packs all answer the same `403`. Entitlements are written in the sale's or claim's own transaction and revoked by a void. Album titles, photo counts and previews never appear on public or visitor endpoints, and organizers see storage sizes only.
+- **Cashier Mode (Phase 25):** a locked device holds a session for one booth at one event, which works only while its lock exists. Every signed-in endpoint refuses it (`403 CASHIER_MODE_LOCKED`) unless it opts in with `get_user_or_cashier` / `require_booth_or_cashier` and checks the booth, so a new endpoint is closed to helpers by default. The answers a helper does get leave out booth totals, supporter totals, Fanmeet Settings, the account's email and User QR, and any organizer role. The PIN is stored as an HMAC: 5 wrong tries in a row wait 60 seconds, 20 an hour is the limit. The account password always unlocks.
 - **Role-Based Access (Phase 2):** Every guard reads `user_role_assignments`: organizer endpoints need the global `organizer` role, booth endpoints `merchant` or `organizer`. A deferred constraint trigger keeps `active_view_mode = 'merchant'` limited to users holding the global `merchant` role.
 - **Single-Claim Tickets:** `POST /api/events/{event_id}/check-in` locks ticket codes (`TKT-DEMO-BYR`, `TKT-DEMO-SLR`, and organizer-generated batches) with `FOR UPDATE` and mints unique `EV-XXXXXX` Event Pass IDs. Wrong codes are limited per account and per address.
 - **Email Codes (Phase 21):** a new account has no session until its 6-digit code is entered. Codes are stored as an HMAC, last 10 minutes, work once and lock after 5 wrong tries; a new one ends the earlier ones. 60 seconds between codes, 5 in 15 minutes per address. A KYUUCON sign-in skips the code only if KYUUCON verified the address. Google sign-in is off (`404`).

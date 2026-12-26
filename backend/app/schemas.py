@@ -8,6 +8,10 @@ from __future__ import annotations
 
 from .schema_modules.auth import (
     AuthResponse,
+    CashierLockRequest,
+    CashierLockResponse,
+    CashierSessionOut,
+    CashierUnlockRequest,
     ChangePasswordRequest,
     ChangePasswordResponse,
     DemoAuthRequest,
@@ -207,6 +211,10 @@ __all__ = [
     "BoothEnvelope",
     "BoothItemEnvelope",
     "BrandStorageOut",
+    "CashierLockRequest",
+    "CashierLockResponse",
+    "CashierSessionOut",
+    "CashierUnlockRequest",
     "ChangePasswordRequest",
     "ChangePasswordResponse",
     "ChatMessageType",

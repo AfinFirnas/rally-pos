@@ -9,9 +9,10 @@ from psycopg import Connection
 
 from ... import limits, rate_limit
 from ...database import get_db
-from ...identity.dependencies import get_current_user, require_booth
+from ...identity.dependencies import get_current_user, require_booth_or_cashier
 from ...live_events import commit_and_publish
 from ...schemas import ClaimOrderRequest, ClaimOrderResponse, RevokeClaimResponse
+from ..cashier_view import sale_for_viewer
 from ..claims import claim_walk_up_sale, parse_order_id, revoke_walk_up_claim, verify_claimant_ticket
 
 router = APIRouter(prefix="/api/orders", tags=["orders"])
@@ -53,7 +54,7 @@ def claim_order(
 @router.post("/{order_id}/revoke-claim", response_model=RevokeClaimResponse)
 def revoke_claim(
     order_id: str,
-    current_user: dict[str, Any] = Depends(require_booth),
+    current_user: dict[str, Any] = Depends(require_booth_or_cashier),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> RevokeClaimResponse:
     """Undo a walk-up claim (e.g. a bystander scanned the QR) and re-issue it.
@@ -76,4 +77,4 @@ def revoke_claim(
         "booth_id": str(tx["tenant_event_id"]),
     }
     commit_and_publish(conn, tx["event_id"], [("order.claim_revoked", notice)])
-    return response
+    return sale_for_viewer(response, current_user)

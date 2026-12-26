@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, Query
 from psycopg import Connection, Cursor
 
 from ...database import get_db
-from ...identity.dependencies import get_optional_current_user
+from ...identity.cashier import CashierScope, cashier_scope, require_event_in_scope
+from ...identity.dependencies import get_optional_user_or_cashier
 from ...identity.roles import attach_roles, is_organizer
 from ...repositories.standings_repository import event_standings_present, event_totals
 from ...schemas import (
@@ -30,6 +31,7 @@ from ...schemas import (
     UserOut,
 )
 from ...sales.booths_repo import attach_total_buyers, attach_total_buyers_one, fetch_brand, fetch_user_booth
+from ...sales.cashier_view import booth_for_viewer, pass_for_viewer
 from ...sales.line_items import attach_transaction_items
 from ...sales.rules import compute_leaderboard_standing
 from ..attendance import verified_attendee_ids, with_attendee_badge
@@ -54,6 +56,9 @@ from ..visibility import (
 router = APIRouter(prefix="/api/events", tags=["events"])
 
 Row = dict[str, Any]
+
+# A helper checks recent payments; the whole list would add up to the booth's sales.
+CASHIER_ORDER_LIMIT = 25
 
 
 def _parse_scope(event_id: str | None) -> str | None:
@@ -172,9 +177,98 @@ def _signed_out_bootstrap(conn: Connection[Row], scope_id: str | None) -> Events
     )
 
 
+def _cashier_booth(cur: Cursor[Row], viewer: Row, scope: CashierScope) -> tuple[Row, Row, TenantEventOut]:
+    """The event, brand and booth a device in Cashier Mode works for."""
+    [event] = _with_visitor_counts(cur, [require_event(cur, scope.event_id)])
+    brand = fetch_brand(cur, scope.brand_id)
+    cur.execute("SELECT * FROM public.tenant_events WHERE id = %s", (scope.booth_id,))
+    booth = cur.fetchone()
+    if brand is None or booth is None:
+        raise event_not_found()
+    return (
+        sanitize_event_for_viewer(event, viewer),
+        sanitize_brand_for_viewer(brand, viewer),
+        booth_for_viewer(TenantEventOut.model_validate(booth), viewer),
+    )
+
+
+def _cashier_menu(cur: Cursor[Row], scope: CashierScope) -> list[TenantItemOut]:
+    return [TenantItemOut.model_validate(i) for i in _fetch_menu_items(cur, [scope.brand_id]) if i["is_active"]]
+
+
+def _cashier_bootstrap(conn: Connection[Row], viewer: Row, scope: CashierScope) -> EventsBootstrapResponse:
+    """Cashier Mode: what one booth needs to sell and nothing else. Its latest
+    orders with the visitors on them, and no sales, buyer or visitor totals."""
+    with conn.cursor() as cur:
+        event, brand, booth = _cashier_booth(cur, viewer, scope)
+        items = _cashier_menu(cur, scope)
+        cur.execute(
+            "SELECT * FROM public.transactions WHERE tenant_event_id = %s ORDER BY created_at DESC LIMIT %s",
+            (scope.booth_id, CASHIER_ORDER_LIMIT),
+        )
+        orders = attach_transaction_items(cur, cur.fetchall())
+        pass_ids = sorted({str(tx["participant_id"]) for tx in orders if tx["participant_id"] is not None})
+        cur.execute("SELECT * FROM public.event_participants WHERE id = ANY(%s::UUID[])", (pass_ids,))
+        passes = cur.fetchall()
+        cur.execute(
+            """
+            SELECT * FROM public.stamps
+            WHERE tenant_event_id = %s AND participant_id = ANY(%s::UUID[])
+            ORDER BY unlocked_at ASC
+            """,
+            (scope.booth_id, pass_ids),
+        )
+        stamps = cur.fetchall()
+        cur.execute(
+            "SELECT * FROM public.users WHERE id = ANY(%s::UUID[]) AND id <> %s ORDER BY created_at ASC",
+            (sorted({str(p["user_id"]) for p in passes}), viewer["id"]),
+        )
+        buyers = attach_roles(cur, cur.fetchall())
+
+    anonymous = anonymous_user_ids([viewer, *buyers])
+    seen_in = {str(p["user_id"]): {scope.event_id} for p in passes}
+    return EventsBootstrapResponse(
+        events=[EventOut.model_validate(attach_ticketing_badge(event, ticketing_badges(conn)))],
+        participants=[
+            pass_for_viewer(
+                EventParticipantOut.model_validate(
+                    sanitize_participant_for_viewer(p, viewer, anonymous=str(p["user_id"]) in anonymous)
+                ),
+                viewer,
+            )
+            for p in passes
+        ],
+        tenants=[TenantOut.model_validate(brand)],
+        tenant_events=[booth],
+        tenant_items=items,
+        stamps=[StampOut.model_validate(s) for s in stamps],
+        transactions=[TransactionOut.model_validate(tx) for tx in orders],
+        ticket_uids=[],
+        meetups=[],
+        users=[UserOut.model_validate(u) for u in users_for_viewer([viewer, *buyers], seen_in, viewer)],
+    )
+
+
+def _cashier_event_detail(conn: Connection[Row], viewer: Row, scope: CashierScope) -> EventDetailResponse:
+    with conn.cursor() as cur:
+        event, brand, booth = _cashier_booth(cur, viewer, scope)
+        items = _cashier_menu(cur, scope)
+    tenant = TenantOut.model_validate(brand)
+    return EventDetailResponse(
+        event=EventOut.model_validate(event),
+        tenants=[tenant],
+        tenant_events=[booth],
+        tenant_items=items,
+        participants_count=event["participants_count"],
+        my_participant=None,
+        my_tenant=tenant,
+        my_tenant_event=booth,
+    )
+
+
 @router.get("", response_model=EventsBootstrapResponse)
 def list_events_bootstrap(
-    viewer: dict[str, Any] | None = Depends(get_optional_current_user),
+    viewer: dict[str, Any] | None = Depends(get_optional_user_or_cashier),
     conn: Connection[dict[str, Any]] = Depends(get_db),
     event_id: Annotated[
         str | None,
@@ -189,6 +283,11 @@ def list_events_bootstrap(
     scope_id = _parse_scope(event_id)
     if viewer is None:
         return _signed_out_bootstrap(conn, scope_id)
+    cashier = cashier_scope(viewer)
+    if cashier is not None:
+        if scope_id is not None:
+            require_event_in_scope(viewer, scope_id)
+        return _cashier_bootstrap(conn, viewer, cashier)
     organizer = is_organizer(viewer)
     viewer_id = str(viewer["id"])
 
@@ -304,10 +403,14 @@ def list_events_bootstrap(
 @router.get("/{event_id}", response_model=EventDetailResponse)
 def get_event_detail(
     event_id: str,
-    viewer: dict[str, Any] | None = Depends(get_optional_current_user),
+    viewer: dict[str, Any] | None = Depends(get_optional_user_or_cashier),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> EventDetailResponse:
     scope_id = _parse_scope(event_id)
+    cashier = cashier_scope(viewer)
+    if cashier is not None:
+        require_event_in_scope(viewer, scope_id)
+        return _cashier_event_detail(conn, viewer, cashier)
     with conn.cursor() as cur:
         event = require_event(cur, scope_id, detail=SELECTED_EVENT_NOT_FOUND)
         hidden = event["status"] != "active" if viewer is None else event["status"] == "draft"

@@ -7,7 +7,8 @@ from typing import Any
 from fastapi import HTTPException, status
 from psycopg import errors as pg_errors
 
-from ...schemas import AuthResponse, UserEnvelope, UserOut
+from ...schemas import AuthResponse, CashierSessionOut, UserEnvelope, UserOut
+from ..cashier import CashierScope, cashier_scope
 from ..display_names import DISPLAY_NAME_TAKEN
 from ..tokens import create_access_token
 
@@ -19,8 +20,21 @@ def session_response(user: dict[str, Any]) -> AuthResponse:
     return AuthResponse(token=create_access_token(user), user=UserOut.model_validate(user))
 
 
+def cashier_out(scope: CashierScope) -> CashierSessionOut:
+    return CashierSessionOut(
+        event_id=scope.event_id,
+        event_name=scope.event_name,
+        brand_id=scope.brand_id,
+        brand_name=scope.brand_name,
+        booth_id=scope.booth_id,
+        booth_number=scope.booth_number,
+        locked_at=scope.locked_at,
+    )
+
+
 def user_envelope(user: dict[str, Any]) -> UserEnvelope:
-    return UserEnvelope(user=UserOut.model_validate(user))
+    scope = cashier_scope(user)
+    return UserEnvelope(user=UserOut.model_validate(user), cashier=cashier_out(scope) if scope else None)
 
 
 def conflict(detail: str) -> HTTPException:

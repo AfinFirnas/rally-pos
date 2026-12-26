@@ -103,6 +103,12 @@ interface MerchantPosTerminalProps {
   booth: EventBooth;
   dataset: ClientDataset;
   onDatasetChange: (updater: (prev: ClientDataset) => ClientDataset) => void;
+  /**
+   * Phase 25: Cashier Mode shows the terminal and the orders as two tabs. Both
+   * stay this one component, so the cart survives a look at the orders.
+   * Missing: the seller's console with everything on one page.
+   */
+  cashierView?: 'pos' | 'orders';
 }
 
 /** Idempotency fingerprint "participant" for a sale with no visitor. */
@@ -147,12 +153,13 @@ function formatSecondsMmSs(totalSeconds: number): string {
 /**
  * On lg+ screens, returns the height that makes `ref` end at the bottom of the
  * viewport (measured from its position in the document, so scrolling never
- * changes it). Re-measured only on resize, never while the cashier works.
+ * changes it). Re-measured only on resize or when it is shown again, never
+ * while the cashier works.
  */
-function useViewportFillHeight(ref: React.RefObject<HTMLElement>, minPx: number): number | null {
+function useViewportFillHeight(ref: React.RefObject<HTMLElement>, minPx: number, shown: boolean): number | null {
   const [height, setHeight] = useState<number | null>(null);
   useLayoutEffect(() => {
-    if (typeof window === 'undefined' || !window.matchMedia) return;
+    if (!shown || typeof window === 'undefined' || !window.matchMedia) return;
     const mq = window.matchMedia('(min-width: 1024px)');
     const measure = () => {
       const el = ref.current;
@@ -170,7 +177,7 @@ function useViewportFillHeight(ref: React.RefObject<HTMLElement>, minPx: number)
       window.removeEventListener('resize', measure);
       mq.removeEventListener('change', measure);
     };
-  }, [ref, minPx]);
+  }, [ref, minPx, shown]);
   return height;
 }
 
@@ -179,7 +186,10 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   booth,
   dataset,
   onDatasetChange,
+  cashierView,
 }) => {
+  const showsTerminal = cashierView !== 'orders';
+  const showsOrders = cashierView !== 'pos';
   const { currentUser, isDemoMode } = useSession();
   const syncAfterSale = useJoinSync();
 
@@ -308,7 +318,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   walkUpClaimRef.current = walkUpClaim;
 
   const terminalRef = useRef<HTMLDivElement>(null);
-  const terminalHeight = useViewportFillHeight(terminalRef, MIN_TERMINAL_HEIGHT_PX);
+  const terminalHeight = useViewportFillHeight(terminalRef, MIN_TERMINAL_HEIGHT_PX, showsTerminal);
 
   // Mobile sticky cart bar (<lg): shown while the Cart Receipt is scrolled out of view.
   const cartReceiptRef = useRef<HTMLDivElement>(null);
@@ -750,11 +760,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     }
   };
 
+  // Nobody scans while the terminal is off screen.
   useEffect(() => {
+    if (!showsTerminal) return undefined;
     return () => {
       void stopCameraScanner();
     };
-  }, [stopCameraScanner]);
+  }, [showsTerminal, stopCameraScanner]);
 
   /**
    * Walk-up sale: no visitor selected. The server prices it and issues a
@@ -1293,6 +1305,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
   // Physical keyboard: digits / Backspace / Esc edit the keypad draft only.
   // Enter adds a pending draft to the cart, otherwise it starts the charge.
   useEffect(() => {
+    if (!showsTerminal) return undefined;
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -1311,6 +1324,8 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         return;
       }
       if (voidTargetTx || hiddenBountyAlert || claimModalOpen) return;
+      // A dialog of the page around the terminal, e.g. the Cashier Mode PIN pad.
+      if (document.querySelector('[role="dialog"]')) return;
 
       if (SHOW_POS_KEYPAD && /^[0-9]$/.test(e.key)) {
         e.preventDefault();
@@ -1347,6 +1362,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
     hiddenBountyAlert,
     claimModalOpen,
     confirmStep,
+    showsTerminal,
   ]);
 
   // Organizer-PIN-Protected Transaction Void
@@ -1487,7 +1503,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
       <div
         ref={terminalRef}
         style={terminalHeight ? { height: terminalHeight } : undefined}
-        className="grid gap-4 lg:grid-cols-12 lg:gap-3"
+        className={`gap-4 lg:grid-cols-12 lg:gap-3 ${showsTerminal ? 'grid' : 'hidden'}`}
       >
         {/* LEFT: Catalog | Keypad workspace */}
         <section className="flex min-h-0 flex-col rounded-2xl border border-line bg-surface p-3 lg:col-span-7">
@@ -1536,7 +1552,13 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
                   <p>No active menu items yet.</p>
                   {SHOW_POS_KEYPAD ? (
                     <p className="mt-1">
-                      Add items in <strong>Booth Setup</strong>, or switch to{' '}
+                      {cashierView ? (
+                        'The booth owner can add them after unlocking. Or switch to '
+                      ) : (
+                        <>
+                          Add items in <strong>Booth Setup</strong>, or switch to{' '}
+                        </>
+                      )}
                       <button
                         type="button"
                         onClick={() => setWorkspaceTab('keypad')}
@@ -2038,12 +2060,19 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
         </section>
       </div>
 
-      {/* Live Booth Order Feed (with PIN-Protected Voids) - below the terminal */}
-      <div className="mt-6 rounded-2xl border border-line bg-surface p-4 sm:p-5">
+      {/* Live Booth Order Feed (with PIN-Protected Voids) - below the terminal, or a tab in Cashier Mode */}
+      {showsOrders && (
+      <div className={`rounded-2xl border border-line bg-surface p-4 sm:p-5 ${cashierView ? '' : 'mt-6'}`}>
         <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:justify-between sm:gap-2">
           <h3 className="text-sm font-semibold uppercase tracking-wider text-ink-muted tabular-nums">
-            Booth Live Order Feed ({boothTransactions.length - boothVoidedCount} orders
-            {boothVoidedCount > 0 ? ` · ${boothVoidedCount} voided` : ''})
+            {cashierView ? (
+              'Recent Orders'
+            ) : (
+              <>
+                Booth Live Order Feed ({boothTransactions.length - boothVoidedCount} orders
+                {boothVoidedCount > 0 ? ` · ${boothVoidedCount} voided` : ''})
+              </>
+            )}
           </h3>
           <span className="inline-flex items-center gap-1 text-[11px] text-ink-dim">
             <Lock className="h-3 w-3" />
@@ -2051,7 +2080,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           </span>
         </div>
 
-        <div className="mt-3 max-h-80 space-y-2 overflow-y-auto pr-1">
+        <div className={`mt-3 space-y-2 ${cashierView ? '' : 'max-h-80 overflow-y-auto pr-1'}`}>
           {boothTransactions.length === 0 ? (
             <p className="py-6 text-center text-xs text-ink-dim">
               No orders recorded at this booth yet.
@@ -2206,10 +2235,11 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
           )}
         </div>
       </div>
+      )}
 
       {/* Mobile sticky cart summary (<lg): pinned above the Event Hub bottom tab bar
           (<md) and near the bottom edge on tablets, while the receipt is off screen. */}
-      {cartItemCount > 0 && (
+      {showsTerminal && cartItemCount > 0 && (
         <>
           <div className="h-16 lg:hidden" aria-hidden="true" />
           {!cartReceiptInView && (

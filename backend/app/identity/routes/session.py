@@ -22,10 +22,11 @@ from ...schemas import (
     VerificationRequiredResponse,
 )
 from .. import users_repo
-from ..dependencies import bearer_scheme, get_current_user
+from ..cashier import cashier_locked, is_cashier_session
+from ..dependencies import bearer_scheme, get_user_or_cashier
 from ..display_names import DISPLAY_NAME_TAKEN
 from ..passwords import hash_password, needs_rehash, verify_login_password
-from ..tokens import revoke_token
+from ..tokens import decode_access_token, revoke_token
 from .common import EMAIL_TAKEN, conflict, conflict_from_unique_violation, session_response, user_envelope
 from .verification import (
     OutgoingCode,
@@ -186,7 +187,8 @@ def _demo_user(cur: Cursor[dict[str, Any]], preset: str) -> dict[str, Any]:
 
 
 @router.get("/me", response_model=UserEnvelope)
-def get_me(current_user: dict[str, Any] = Depends(get_current_user)) -> UserEnvelope:
+def get_me(current_user: dict[str, Any] = Depends(get_user_or_cashier)) -> UserEnvelope:
+    """Who is signed in and, in Cashier Mode, the booth this device is locked to."""
     return user_envelope(current_user)
 
 
@@ -196,5 +198,14 @@ def logout(
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> OkResponse:
     if credentials and credentials.credentials:
+        if _is_cashier_token(credentials.credentials):
+            raise cashier_locked()
         revoke_token(conn, credentials.credentials)
     return OkResponse(ok=True)
+
+
+def _is_cashier_token(token: str) -> bool:
+    try:
+        return is_cashier_session(decode_access_token(token))
+    except HTTPException:
+        return False  # nothing to sign out either way

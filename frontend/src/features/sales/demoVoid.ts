@@ -14,6 +14,7 @@ import {
   voidPinMatches,
 } from './voidPinGuard';
 import { demoRevokeForSale } from '../digital/demoEntitlements';
+import { demoCashierLock } from '../cashier/demoCashier';
 import { isOrganizer } from '../identity/roles';
 import { ApiHttpError } from '../../services/api/http';
 import { hydrateUser, withoutClaimToken } from '../../services/api/localStore';
@@ -126,7 +127,8 @@ function checkVoidPin(
   const currentUser = currentUserId ? prev.users.find((u) => u.id === currentUserId) : null;
   const providedPin = adminVoidPin?.trim() ?? '';
   const actorIsOrganizer = currentUser ? isOrganizer(hydrateUser(prev, currentUser)) : false;
-  if (providedPin === '' && actorIsOrganizer) return;
+  // A booth helper in Cashier Mode always needs the PIN, whoever locked the device.
+  if (providedPin === '' && actorIsOrganizer && !demoCashierLock()) return;
 
   const limiterKey = currentUserId ?? 'anonymous';
   const retryAfter = demoVoidPinLimiter.retryAfterSeconds(limiterKey);

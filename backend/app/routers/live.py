@@ -21,6 +21,7 @@ from fastapi.security import HTTPAuthorizationCredentials
 
 from ..database import pool
 from ..events.repo import event_not_found, require_event
+from ..identity.cashier import cashier_scope, require_event_in_scope
 from ..identity.dependencies import bearer_scheme
 from ..identity.roles import is_organizer
 from ..identity.tokens import authenticate_token
@@ -70,7 +71,8 @@ def _authorize_stream(token: str, event_id: str) -> StreamViewer:
                 detail="Database connection unavailable.",
             ) from exc
 
-        user = authenticate_token(conn, token)
+        user = authenticate_token(conn, token, allow_cashier=True)
+        require_event_in_scope(user, event_id)
         with conn.cursor() as cur:
             event = require_event(cur, event_id)
             cur.execute(
@@ -84,10 +86,11 @@ def _authorize_stream(token: str, event_id: str) -> StreamViewer:
             booths = cur.fetchall()
         if event["status"] == "draft" and not is_organizer(user) and not booths:
             raise event_not_found()
+        cashier = cashier_scope(user)
         return StreamViewer(
             user_id=str(user["id"]),
             organizer=is_organizer(user),
-            booth_ids=frozenset(str(b["id"]) for b in booths),
+            booth_ids=frozenset([cashier.booth_id] if cashier else [str(b["id"]) for b in booths]),
         )
 
 
