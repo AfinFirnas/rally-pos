@@ -13,6 +13,9 @@ from collections.abc import Callable
 from ..rate_limit import wait_text
 
 INVALID_VOID_PIN_MESSAGE = "INVALID_VOID_PIN: Invalid Organizer Admin PIN."
+VOID_PIN_UNREADABLE_MESSAGE = (
+    "This event's Void PIN can't be checked right now. Ask the organizer to set a new one in Edit Event."
+)
 
 
 def void_pin_locked_message(retry_after_seconds: int) -> str:

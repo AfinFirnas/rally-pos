@@ -174,7 +174,7 @@ SELECT concat_ws(' ',
     # --------------------------------------------------------------------- .env
     $lines = @(
         '# Written by scripts\setup-production-db.ps1. Keep it secret and back it up:',
-        '# without TICKETING_MASTER_KEY saved ticketing API keys cannot be read again.',
+        '# without TICKETING_MASTER_KEY saved Void PINs and ticketing API keys cannot be read again.',
         'APP_ENV=production',
         "DATABASE_URL=postgresql://${AppUser}:$appPassword@${DbHost}:$Port/$Database",
         "JWT_SECRET=$(New-Secret 48)",

@@ -137,6 +137,8 @@ CREATE TABLE IF NOT EXISTS public.events (
         CHECK (status IN ('draft', 'active', 'archived')),
     min_stamp_spend_idr BIGINT NOT NULL DEFAULT 20000
         CHECK (min_stamp_spend_idr >= 0),
+    -- Encrypted by the API ('enc:v1:...', app/events/void_pin_storage.py). It also
+    -- reads plain text, as in seed.sql; scripts/encrypt_void_pins.py encrypts that.
     admin_void_pin TEXT NOT NULL
         CHECK (char_length(admin_void_pin) >= 4),
     -- Migration 017: 'open' = visitors join with their first purchase;

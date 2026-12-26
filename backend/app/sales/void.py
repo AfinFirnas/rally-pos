@@ -17,9 +17,11 @@ from fastapi import HTTPException, status
 from psycopg import Connection, Cursor
 
 from .. import limits, rate_limit
+from ..api_error import ApiError
 from ..digital.entitlements import revoke_for_sale
 from ..events.repo import require_event
 from ..events.visibility import participant_for_booth
+from ..events.void_pin_storage import VoidPinUnreadable, decrypt_void_pin
 from ..identity.roles import is_organizer
 from ..schemas import EventParticipantOut, PosReverseResponse, TenantEventOut, TransactionOut
 from ..services.standings_service import sync_transaction_standings
@@ -29,7 +31,12 @@ from .checkout import stock_out
 from .line_items import attach_transaction_items_one
 from .rules import evaluate_void_reversal, stamp_keep_minimum
 from .stock import restore_stock
-from .void_pin import INVALID_VOID_PIN_MESSAGE, void_pin_locked_message, void_pin_matches
+from .void_pin import (
+    INVALID_VOID_PIN_MESSAGE,
+    VOID_PIN_UNREADABLE_MESSAGE,
+    void_pin_locked_message,
+    void_pin_matches,
+)
 
 Row = dict[str, Any]
 
@@ -72,9 +79,15 @@ class PinCheck:
             message=void_pin_locked_message,
         )
 
-    def verify(self, expected_pin: str | None) -> None:
+    def verify(self, stored_pin: str) -> None:
         if not self.required:
             return
+        try:
+            expected_pin = decrypt_void_pin(stored_pin)
+        except VoidPinUnreadable as exc:
+            raise ApiError(
+                status.HTTP_503_SERVICE_UNAVAILABLE, "VOID_PIN_UNREADABLE", VOID_PIN_UNREADABLE_MESSAGE
+            ) from exc
         if not void_pin_matches(self.provided_pin, expected_pin):
             raise InvalidVoidPin()
 

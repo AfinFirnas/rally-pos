@@ -9,10 +9,12 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from psycopg import Connection, Cursor, errors as pg_errors
 
+from ...api_error import ApiError
 from ...database import get_db
 from ...identity.dependencies import require_organizer
 from ...sales.rules import format_idr
 from ...services.standings_service import MIGRATION_017_MISSING
+from ...services.ticketing.crypto import SecretStoreUnavailable
 from ..codes import generate_ticket_code
 from ...schemas import (
     CreateEventRequest,
@@ -29,6 +31,8 @@ from ...schemas import (
 )
 from ..repo import event_exists, event_not_found, has_admin_announcement, insert_admin_announcement, require_event
 from ..ticketing_config import insert_new_event_config, prepare_new_event_config, with_ticketing_badge
+from ..visibility import sanitize_event_for_viewer
+from ..void_pin_storage import encrypt_void_pin
 
 router = APIRouter(prefix="/api/organizer", tags=["organizer"])
 
@@ -54,6 +58,17 @@ def _event_column_missing(exc: pg_errors.UndefinedColumn) -> HTTPException:
     return HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=detail)
 
 
+def _stored_void_pin(pin: str) -> str:
+    try:
+        return encrypt_void_pin(pin)
+    except SecretStoreUnavailable as exc:
+        raise ApiError(status.HTTP_503_SERVICE_UNAVAILABLE, "VOID_PIN_KEY_MISSING", str(exc)) from exc
+
+
+def _event_out(row: Row, organizer: Row) -> EventOut:
+    return EventOut.model_validate(sanitize_event_for_viewer(row, organizer))
+
+
 # ----------------------------------------------------------------------------
 # Create / edit
 # ----------------------------------------------------------------------------
@@ -64,7 +79,7 @@ def _new_event_row(payload: CreateEventRequest, *, event_id: str, created_by: An
         "description": payload.description.strip(),
         "status": "draft",
         "min_stamp_spend_idr": payload.min_stamp_spend_idr,
-        "admin_void_pin": payload.admin_void_pin.strip(),
+        "admin_void_pin": _stored_void_pin(payload.admin_void_pin.strip()),
         "cold_bounty_multiplier": payload.cold_bounty_multiplier,
         "hidden_bounty_bonus_idr": payload.hidden_bounty_bonus_idr,
         "venue_zones": payload.venue_zones or DEFAULT_VENUE_ZONES,
@@ -125,7 +140,7 @@ def create_event(
     except pg_errors.UndefinedColumn as exc:
         raise _event_column_missing(exc) from exc
 
-    return EventEnvelope(event=EventOut.model_validate(event))
+    return EventEnvelope(event=_event_out(event, current_user))
 
 
 def _event_changes(payload: UpdateEventRequest) -> Row:
@@ -134,6 +149,8 @@ def _event_changes(payload: UpdateEventRequest) -> Row:
         value = getattr(payload, col)
         if value is not None:
             changes[col] = value
+    if "admin_void_pin" in changes:
+        changes["admin_void_pin"] = _stored_void_pin(changes["admin_void_pin"])
     for col in SCHEDULE_COLUMNS:
         if col in payload.model_fields_set:
             changes[col] = getattr(payload, col)
@@ -172,7 +189,7 @@ def _update_event_row(cur: Cursor[Row], event_id: str, changes: Row, now: dateti
 def update_event(
     event_id: str,
     payload: UpdateEventRequest,
-    _: dict[str, Any] = Depends(require_organizer),
+    current_user: dict[str, Any] = Depends(require_organizer),
     conn: Connection[dict[str, Any]] = Depends(get_db),
 ) -> EventEnvelope:
     now = datetime.now(timezone.utc)
@@ -182,13 +199,13 @@ def update_event(
             with conn.cursor() as cur:
                 existing = require_event(cur, event_id, for_update=True)
                 if not changes:
-                    return EventEnvelope(event=EventOut.model_validate(existing))
+                    return EventEnvelope(event=_event_out(existing, current_user))
                 _check_schedule(changes, existing)
                 updated_event = _update_event_row(cur, event_id, changes, now)
     except pg_errors.UndefinedColumn as exc:
         raise _event_column_missing(exc) from exc
 
-    return EventEnvelope(event=EventOut.model_validate(updated_event))
+    return EventEnvelope(event=_event_out(updated_event, current_user))
 
 
 # ----------------------------------------------------------------------------
@@ -238,7 +255,7 @@ def update_event_status(
                 )
 
     return UpdateEventStatusResponse(
-        event=EventOut.model_validate(updated_event),
+        event=_event_out(updated_event, current_user),
         welcome_announcement=(
             EventChatMessageOut.model_validate(welcome_announcement) if welcome_announcement else None
         ),

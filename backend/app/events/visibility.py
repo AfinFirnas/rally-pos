@@ -22,6 +22,7 @@ from ..config import settings
 from ..identity.privacy import ANONYMOUS_HANDLE, event_person_id, is_anonymous_on_leaderboard, opaque_id
 from ..identity.roles import BUYER, is_organizer
 from .rules import is_demo_ticket_code
+from .void_pin_storage import void_pin_for_organizer
 
 Row = dict[str, Any]
 Viewer = dict[str, Any] | None
@@ -166,7 +167,9 @@ def users_for_viewer(user_rows: Iterable[Row], seen_in: dict[str, set[str]], vie
 
 def sanitize_event_for_viewer(row: Row, viewer: Viewer) -> Row:
     copy = dict(row)
-    if not is_organizer(viewer):
+    if is_organizer(viewer):
+        copy["admin_void_pin"] = void_pin_for_organizer(row["admin_void_pin"])
+    else:
         copy["admin_void_pin"] = ""
         copy["created_by"] = None
     return copy

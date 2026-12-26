@@ -894,7 +894,7 @@ Rules:
 
   A value outside these rules answers `422` and changes nothing.
 - A new `min_stamp_spend_idr` counts **from then on**. Stamps and sales are never touched. When a sale is voided or its claim is taken back, a stamp earned under an older, lower minimum is judged by the amount that earned it.
-- `Event.has_void_pin` tells an organizer whether a PIN is set. Only organizers get `admin_void_pin` itself; for everybody else it is blank and `has_void_pin` is `false`.
+- `Event.has_void_pin` tells an organizer whether a PIN is set. Only organizers get `admin_void_pin` itself; for everybody else it is blank and `has_void_pin` is `false`. PINs are encrypted in the database; the API sends and accepts the plain digits. A PIN saved with a master key the server no longer has reads as not set, and a void with a PIN then answers `503` `VOID_PIN_UNREADABLE` until a new one is set. Without a master key, creating an event or changing its PIN answers `503` `VOID_PIN_KEY_MISSING`.
 - `meetup_locations`, when provided: each entry is trimmed; blank entries are rejected; case-insensitive duplicates are removed (first occurrence wins, order preserved); at least one location is required. Violations return `422` with a human-readable `error`.
 
 **Response (`200 OK`):**

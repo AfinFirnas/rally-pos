@@ -46,25 +46,32 @@ class SecretDecryptError(RuntimeError):
     """A stored secret could not be decrypted (wrong or rotated-out key)."""
 
 
-def _to_fernet(raw: str) -> Fernet:
-    raw = raw.strip()
-    try:
-        return Fernet(raw.encode("ascii"))
-    except (ValueError, UnicodeEncodeError):
-        pass
+def master_keys() -> list[str]:
+    """The configured keys, newest first; empty when there is none."""
+    return [part for part in (p.strip() for p in os.getenv(MASTER_KEY_ENV, "").split(",")) if part]
+
+
+def derive_fernet(raw: str, salt: bytes) -> Fernet:
+    """Stretch a master key into a cipher. Each salt gives an unrelated one."""
     if len(raw) < _MIN_PASSPHRASE:
         raise SecretStoreUnavailable(
             f"{MASTER_KEY_ENV} must be a Fernet key or a passphrase of at least {_MIN_PASSPHRASE} characters."
         )
-    derived = HKDF(algorithm=hashes.SHA256(), length=32, salt=_HKDF_SALT, info=b"fernet").derive(
+    derived = HKDF(algorithm=hashes.SHA256(), length=32, salt=salt, info=b"fernet").derive(
         raw.encode("utf-8")
     )
     return Fernet(base64.urlsafe_b64encode(derived))
 
 
+def _to_fernet(raw: str) -> Fernet:
+    try:
+        return Fernet(raw.encode("ascii"))
+    except (ValueError, UnicodeEncodeError):
+        return derive_fernet(raw, _HKDF_SALT)
+
+
 def _cipher() -> MultiFernet:
-    raw = os.getenv(MASTER_KEY_ENV, "")
-    keys = [part for part in (p.strip() for p in raw.split(",")) if part]
+    keys = master_keys()
     if not keys:
         raise SecretStoreUnavailable(
             f"Saving ticketing API keys requires {MASTER_KEY_ENV} on the server "

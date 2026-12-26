@@ -265,6 +265,22 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\020_phase23_pa
 
 It prints `Migration 020 verified: ...`.
 
+#### Encrypted Void PINs (one-time script)
+
+Void PINs are stored encrypted, with a key derived from `TICKETING_MASTER_KEY`, so a copy of the database does not give them away. Organizers still see a PIN in the Organizer Console, and booths type the same PIN as before. There is no schema change: `events.admin_void_pin` holds `enc:v1:...` instead of the digits.
+
+New and changed PINs are encrypted by the API. PINs from before keep working as plain text until this script encrypts them. Update and restart the API **first**: an older version can't read encrypted PINs. Back up, then from `backend/`:
+
+```powershell
+python scripts\encrypt_void_pins.py
+python scripts\encrypt_void_pins.py --apply
+```
+
+It uses `backend/.env`, like the API. The first command only shows the database and how many PINs it would encrypt; the second saves all of them or none. It never prints a PIN, names the events that still have the old default one, and can run again at any time.
+
+- Backups from before still hold the plain PINs. Keep them private, or set new PINs in Edit Event.
+- To change `TICKETING_MASTER_KEY`, put the new key first and keep the old one after a comma. Without the old key a PIN reads as *not set*: set a new one in Edit Event. The same goes for an event copied from a server with another key.
+
 > **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
 
 #### Send the codes with Gmail
@@ -348,7 +364,7 @@ powershell -ExecutionPolicy Bypass -File backend\scripts\setup-production-db.ps1
 
 **API**
 
-- [ ] `APP_ENV=production`, a random `JWT_SECRET` of 32+ characters, `TICKETING_MASTER_KEY` set, `ALLOW_DEMO_LOGIN` unset. Demo accounts and demo ticket codes from `seed.sql` do not belong in a production database.
+- [ ] `APP_ENV=production`, a random `JWT_SECRET` of 32+ characters, `TICKETING_MASTER_KEY` set and backed up apart from the database (without it no event can be created and no Void PIN read), `ALLOW_DEMO_LOGIN` unset. Demo accounts and demo ticket codes from `seed.sql` do not belong in a production database.
 - [ ] `CORS_ORIGINS=https://pos.example.com` (the app, exactly) and `ALLOWED_HOSTS=api.example.com` (the API; include the name your health checks use).
 - [ ] TLS in front of the API. It sends `Strict-Transport-Security` in production, so browsers then insist on https.
 - [ ] Behind a reverse proxy, start uvicorn so that it sees real visitor addresses. Otherwise all visitors share one sign-in limit:
@@ -359,16 +375,11 @@ powershell -ExecutionPolicy Bypass -File backend\scripts\setup-production-db.ps1
 
   `--forwarded-allow-ips` is the address of **your proxy**, never `*`: with `*` anybody can invent an address and slip past the limits.
 - [ ] The database user owns only this database (no superuser), and PostgreSQL is not reachable from the internet.
-- [ ] Migrations up to 020 applied (a database made with the script above already has them).
+- [ ] Migrations up to 020 applied and `scripts\encrypt_void_pins.py --apply` run (a database made with the script above needs neither).
 - [ ] `EMAIL_DELIVERY_MODE=smtp` with the `SMTP_*` settings, tried with a real sign-up. Without them nobody new can sign up. The sender's daily limit covers the visitors you expect.
 - [ ] `ENABLE_GOOGLE_SSO` unset or `false`.
 - [ ] `ENABLE_BOUNTIES` unset or `false`, the same as `VITE_ENABLE_BOUNTIES` in the frontend build. Off means the bounty endpoints answer `404` and no booth shows or pays one. The stored bounty columns are kept.
-- [ ] No event still has the old default Void PIN, which every booth could read on its own void screen. New events get a random one. For older events, set a new one in Organizer Console → Events → Edit Event, or find them all with:
-
-  ```sql
-  SELECT id, name, status FROM public.events WHERE admin_void_pin = '123456';
-  UPDATE public.events SET admin_void_pin = 'a new PIN' WHERE id = '...';
-  ```
+- [ ] No event still has the old default Void PIN, which every booth could read on its own void screen. New events get a random one. `python scripts\encrypt_void_pins.py` lists the events that still have it; set a new one in Organizer Console → Events → Edit Event.
 
 **App (the files in `frontend/dist`)**
 
@@ -466,7 +477,7 @@ python -m unittest discover -s tests -v
 - **Atomic Checkout & Idempotency:** `POST /api/pos/checkout` runs inside a PostgreSQL transaction (`FOR UPDATE` row locks). An optional `Idempotency-Key` header is claimed and its response stored in that same transaction (replay = identical response, different body = `409`), and `client_tx_id` (`transaction_uuid` alias supported) still de-duplicates offline queue replays, so retries never double-charge or double-award stamps. A 10-second duplicate-scan cooldown per visitor + booth still applies.
 - **Server-Side Pricing:** catalog lines are priced from `tenant_items`; client unit prices and totals are never trusted.
 - **One Stamp per Visitor per Booth:** enforced by a unique index; concurrent inserts use `ON CONFLICT DO NOTHING`.
-- **PIN-Verified Reversals:** `POST /api/pos/reverse` verifies the event `admin_void_pin` in constant time (`hmac.compare_digest`), allows 5 wrong PINs per user per 60 seconds and 20 per hour before answering `429`, counted for all API workers together, restores `actual_spent_idr` and `leaderboard_idr`, and revokes stamps if remaining booth spend drops below `min_spend_for_stamp`.
+- **PIN-Verified Reversals:** `POST /api/pos/reverse` decrypts the event `admin_void_pin` (stored encrypted) and compares it in constant time (`hmac.compare_digest`), allows 5 wrong PINs per user per 60 seconds and 20 per hour before answering `429`, counted for all API workers together, restores `actual_spent_idr` and `leaderboard_idr`, and revokes stamps if remaining booth spend drops below `min_spend_for_stamp`.
 - **Ticketless Events (Phase 19):** at an `open` event the first confirmed sale or claimed receipt creates the visitor's pass in its own transaction. Visitors can never report spend themselves: only a booth's sale or a single-use Claim QR (locked with `FOR UPDATE`) counts. The User QR is returned to its owner only.
 - **Standings (Phase 19):** `services/standings_service.py` recomputes the rows of the one affected visitor from their completed sales inside every sale, claim, revoke and void. Nothing is added or subtracted, so totals cannot drift. Fanmeet pages are public, use fixed column lists, and return no counts, totals or names while a booth keeps its board private.
 - **Photo Packs (Phase 17b):** `/api/collection/*` needs an active entitlement for that album (or owning its booth); unpaid, revoked and unknown packs all answer the same `403`. Entitlements are written in the sale's or claim's own transaction and revoked by a void. Album titles, photo counts and previews never appear on public or visitor endpoints, and organizers see storage sizes only.
