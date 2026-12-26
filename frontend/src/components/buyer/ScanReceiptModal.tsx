@@ -14,7 +14,7 @@ interface ScanReceiptModalProps {
   onClose: () => void;
 }
 
-const DEFAULT_HINT_MESSAGE = 'Claim QRs expire 3 minutes after the sale.';
+const DEFAULT_HINT_MESSAGE = 'Claim QRs expire 15 minutes after the sale.';
 const EMPTY_INPUT_MESSAGE = 'Paste the claim link or code first.';
 const CAMERA_FALLBACK_TEXT = 'Paste the claim link below instead.';
 

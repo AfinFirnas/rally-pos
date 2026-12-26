@@ -2,6 +2,7 @@ import React, { useEffect } from 'react';
 import { BrowserRouter, Route, Routes, useLocation } from 'react-router-dom';
 import { AppShell } from './components/layout/AppShell';
 import {
+  EventHubRoute,
   LeaderboardShortcutRedirect,
   RequireAuth,
   RootRedirect,
@@ -46,6 +47,9 @@ const ClaimReceiptPage = lazyView(() =>
 const QrPassShortcutPage = lazyView(() =>
   import('./pages/QrPassShortcutPage').then((m) => m.QrPassShortcutPage)
 );
+const PublicLeaderboardPage = lazyView(() =>
+  import('./features/events/pages/PublicLeaderboardPage').then((m) => m.PublicLeaderboardPage)
+);
 const BoothFanmeetPage = lazyView(() =>
   import('./features/fanmeet/pages/BoothFanmeetPage').then((m) => m.BoothFanmeetPage)
 );
@@ -53,6 +57,7 @@ const BoothFanmeetPage = lazyView(() =>
 const PAGE_BY_PATH: ReadonlyArray<[RegExp, { preload: () => Promise<unknown> }]> = [
   [new RegExp(`^${LANDING_PATH}/?$`), LandingPage],
   [/^\/events\/[^/]+\/booths\//, BoothFanmeetPage],
+  [/^\/events\/[^/]+\/leaderboard/, PublicLeaderboardPage],
   [/^\/event\/|^\/leaderboard/, EventHubPage],
   [/^\/events\/?$/, EventsDirectoryPage],
   [/^\/auth\/?$/, AuthPage],
@@ -130,9 +135,9 @@ export const App: React.FC = () => (
             <Route
               path="/event/:eventId"
               element={
-                <RequireAuth>
+                <EventHubRoute>
                   <EventHubPage />
-                </RequireAuth>
+                </EventHubRoute>
               }
             />
             <Route
@@ -143,14 +148,7 @@ export const App: React.FC = () => (
                 </RequireAuth>
               }
             />
-            <Route
-              path="/leaderboard"
-              element={
-                <RequireAuth>
-                  <LeaderboardShortcutRedirect />
-                </RequireAuth>
-              }
-            />
+            <Route path="/leaderboard" element={<LeaderboardShortcutRedirect />} />
             <Route
               path="/claim/:token"
               element={
@@ -160,7 +158,8 @@ export const App: React.FC = () => (
               }
             />
             <Route path="/pass/:code" element={<QrPassShortcutPage />} />
-            {/* Public: opened from a booth's table QR, signed in or not. */}
+            {/* Public: a booth's table QR and the event ranking, signed in or not. */}
+            <Route path="/events/:eventId/leaderboard" element={<PublicLeaderboardPage />} />
             <Route path="/events/:eventId/booths/:boothId/fanmeet" element={<BoothFanmeetPage />} />
             <Route path="*" element={<RootRedirect />} />
           </Routes>

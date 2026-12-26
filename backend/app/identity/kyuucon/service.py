@@ -94,8 +94,6 @@ ONBOARDING_AUDIENCE = "rallypos:kyuucon-onboarding"
 LOGIN_TICKET_AUDIENCE = "rallypos:kyuucon-login"
 # Accounts created through KYUUCON have no local password.
 KYUUCON_PASSWORD_SENTINEL = "OAUTH_KYUUCON"
-# Address stored when KYUUCON gives no usable (verified, unused) email.
-SYNTHETIC_EMAIL_DOMAIN = "sso.kyuucon.invalid"
 
 _SUB_RE = re.compile(r"^[A-Za-z0-9_.:\-]{1,255}$")
 
@@ -519,11 +517,6 @@ class Resolution:
     linked_existing: bool = False
 
 
-def synthetic_email(sub: str) -> str:
-    local = re.sub(r"[^a-z0-9._-]", "-", sub.lower())[:60] or "user"
-    return f"{local}@{SYNTHETIC_EMAIL_DOMAIN}"
-
-
 def resolve_account(conn: Connection[dict[str, Any]], identity: KyuuconIdentity, *, browser: str) -> Resolution:
     """1. kyuucon_sub known -> that account (even if its email changed since).
     2. New sub + VERIFIED email of an account not yet linked -> link and sign in.
@@ -536,12 +529,20 @@ def resolve_account(conn: Connection[dict[str, Any]], identity: KyuuconIdentity,
             with conn.cursor() as cur:
                 user = users_repo.find_by_kyuucon_sub(cur, identity.sub)
                 if user:
+                    if (
+                        not users_repo.is_email_verified(user)
+                        and identity.email_verified
+                        and identity.email == str(user["email"]).lower()
+                    ):
+                        user = users_repo.mark_email_verified(cur, user["id"])
                     return Resolution(kind="session", user=user)
                 if identity.email and identity.email_verified:
                     linked = users_repo.link_kyuucon_sub_to_email(
                         cur, identity.sub, identity.email, password_hash=KYUUCON_PASSWORD_SENTINEL
                     )
                     if linked:
+                        if not users_repo.is_email_verified(linked):
+                            linked = users_repo.mark_email_verified(cur, linked["id"])
                         end_other_sessions(conn, linked["id"], now=datetime.now(timezone.utc))
                         logger.info("Linked KYUUCON account to existing RallyPOS user %s", linked["id"])
                         return Resolution(kind="session", user=linked, linked_existing=True)
@@ -558,12 +559,10 @@ def resolve_account(conn: Connection[dict[str, Any]], identity: KyuuconIdentity,
     return Resolution(kind="onboarding", onboarding_token=issue_onboarding_token(identity, browser=browser))
 
 
-def email_for_new_account(cur: Any, claims: dict[str, Any]) -> str:
-    """The KYUUCON email only when verified and not used by another account.
-    An unverified address is never stored: a later verified sign-in could
-    otherwise link to an account somebody else controls."""
+def verified_email(claims: dict[str, Any]) -> str | None:
+    """The address KYUUCON itself verified, if any. Every other one has to be
+    confirmed with a RallyPOS code before the account can be used."""
     email = claims.get("email")
     if isinstance(email, str) and email and claims.get("email_verified") is True:
-        if not users_repo.email_taken(cur, email):
-            return email.lower()
-    return synthetic_email(str(claims["sub"]))
+        return email.lower()
+    return None

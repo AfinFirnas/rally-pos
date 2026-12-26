@@ -37,7 +37,9 @@ router = APIRouter(tags=["meetups"])
 MEETUP_CLEANUP_INTERVAL_SECONDS = 60.0
 _MEETUP_ENDED_DETAIL = "This meetup has ended."
 _MEETUP_NOT_FOUND_DETAIL = "Meetup post not found."
-CHECK_IN_FOR_MEETUPS_MESSAGE = "Check in to this event to join its meetups."
+JOIN_FOR_MEETUPS_MESSAGE = (
+    "Meetups open once you have joined this event: with your first purchase at a booth, or with a ticket."
+)
 
 _INSERT_COLUMNS = (
     "id",
@@ -73,7 +75,7 @@ def _meetup_not_found() -> HTTPException:
 
 def _require_joined(cur: Any, event_id: Any, current_user: dict[str, Any]) -> None:
     if not has_joined_event(cur, event_id, current_user):
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=CHECK_IN_FOR_MEETUPS_MESSAGE)
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=JOIN_FOR_MEETUPS_MESSAGE)
 
 
 def _messages_out(cur: Any, rows: list[dict[str, Any]], viewer: dict[str, Any]) -> list[EventChatMessageOut]:

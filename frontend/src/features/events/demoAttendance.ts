@@ -25,7 +25,8 @@ export function findPassByCode(
 ): { pass: EventParticipant | null; user: UserRecord | null } {
   const code = rawCode.trim().toUpperCase();
   if (isUserQr(code)) {
-    const user = ds.users.find((u) => (u.user_qr_code || demoUserQrCode(u.id)) === code) ?? null;
+    const user =
+      ds.users.find((u) => (u.user_qr_code || demoUserQrCode(u.id)) === code && u.email_verified_at !== null) ?? null;
     return { pass: user && findPass(ds, eventId, user.id), user };
   }
   const pass = ds.event_participants.find(

@@ -97,6 +97,9 @@ def authenticate_token(conn: Connection[dict[str, Any]], token: str) -> dict[str
         raise unauthorized("Authenticated user no longer exists.")
     if _issued_before_cutoff(payload, user):
         raise unauthorized(SESSION_REVOKED_MESSAGE)
+    # Never issued to one, so this is a second lock on the same door.
+    if not users_repo.is_email_verified(user):
+        raise unauthorized("Verify your email first. Please sign in again.")
     return user
 
 

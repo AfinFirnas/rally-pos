@@ -234,7 +234,7 @@ class ClaimOrderResponse(BaseModel):
 
 
 class RevokeClaimResponse(BaseModel):
-    """Order returned to walk-up state with a fresh 3-minute claim token."""
+    """Order returned to walk-up state with a fresh 15-minute claim token."""
 
     transaction: TransactionOut
     tenant_event: TenantEventOut

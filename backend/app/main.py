@@ -13,6 +13,7 @@ from fastapi.responses import JSONResponse
 from psycopg import DataError
 
 from . import rate_limit
+from .api_error import ApiError
 from .config import is_development, settings
 from .database import check_database_health, close_pool, init_pool, pool
 from .digital.router import router as digital_router
@@ -121,13 +122,10 @@ app.add_middleware(
 @app.exception_handler(HTTPException)
 async def http_exception_handler(_: Request, exc: HTTPException) -> JSONResponse:
     stock = getattr(exc, "stock", None)
-    return _error_response(
-        exc.status_code,
-        str(exc.detail),
-        exc.detail,
-        headers=exc.headers,
-        extra={"stock": stock} if stock is not None else None,
-    )
+    extra = {"stock": stock} if stock is not None else {}
+    if isinstance(exc, ApiError):
+        extra = {"code": exc.code, **exc.extra}
+    return _error_response(exc.status_code, str(exc.detail), exc.detail, headers=exc.headers, extra=extra)
 
 
 @app.exception_handler(RequestValidationError)

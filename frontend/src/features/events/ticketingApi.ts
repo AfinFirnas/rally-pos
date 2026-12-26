@@ -105,9 +105,7 @@ export const ticketingApi = {
         const saved = savedOrDefaultConfig(eventId);
         const next = demoConfigFromInput(eventId, input, saved);
         saveDemoTicketingConfig(eventId, next);
-        // Phase 15: keep the event card's provider badge in step. Switching
-        // verification on also makes the event ticket-only, like the backend.
-        const closes = next.enabled && !saved.enabled;
+        // Phase 15: keep the event card's provider badge in step.
         mutateLocalDataset((prev) => ({
           next: {
             ...prev,
@@ -117,7 +115,6 @@ export const ticketingApi = {
                     ...e,
                     ticketing_provider_type: next.provider_type,
                     ticketing_enabled: next.enabled,
-                    ...(closes ? { check_in_mode: 'ticket_required' as const } : {}),
                   }
                 : e
             ),

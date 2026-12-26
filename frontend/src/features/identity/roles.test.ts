@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { DEMO_SEED_DATA, EVENT_IDS, USER_IDS, verifySeedIntegrity } from '../../db/seed';
+import { registerVerified } from '../../testing/registerVerified';
 import { apiClient, loadLocalDataset, toClientDataset } from '../../services/apiClient';
 import {
   isPrePhase2DemoDataset,
@@ -189,7 +190,7 @@ test('Demo Mode auth and check-in grant roles like the backend', async () => {
   const organizer = await apiClient.loginDemo('admin');
   assert.deepEqual(organizer.user.roles, ['buyer', 'merchant', 'organizer']);
 
-  const buyer = await apiClient.register({
+  const buyer = await registerVerified({
     email: 'phase2.buyer@demo.id',
     username: 'PhaseTwoBuyer',
     password: 'secret1',

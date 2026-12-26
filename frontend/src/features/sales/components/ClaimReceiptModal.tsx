@@ -22,7 +22,7 @@ interface ClaimReceiptModalProps {
   busy: boolean;
   error: string | null;
   onDone: () => void;
-  /** Undo a sniped claim (or re-issue an expired QR): fresh 3-minute token. */
+  /** Undo a sniped claim (or re-issue an expired QR): fresh 15-minute token. */
   onRevoke: () => void;
 }
 

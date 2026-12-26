@@ -21,7 +21,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from helpers import fake_request  # noqa: E402
+from helpers import fake_request, register_verified  # noqa: E402
 
 TEST_DB_URL = os.getenv("RALLYPOS_TEST_DATABASE_URL", "").strip()
 
@@ -94,21 +94,15 @@ class Phase2RolesDbTests(unittest.TestCase):
     def test_register_grants_buyer_only(self) -> None:
         from fastapi import HTTPException
 
-        from app.identity.routes.session import register
-        from app.schemas import RegisterRequest
         from app.identity.dependencies import require_booth, require_organizer
+        from app.schemas import UserOut
 
-        with self.request_conn() as conn:
-            res = register(
-                RegisterRequest(email="new.buyer@test.id", username="NewBuyerT", password="pw123456"),
-                fake_request(),
-                conn,
-            )
-        self.assertEqual(res.user.roles, ["buyer"])
-        self.assertFalse(res.user.is_merchant)
-        self.assertFalse(res.user.is_admin)
+        user = self._register("new.buyer@test.id", "NewBuyerT")
+        shown = UserOut.model_validate(user)
+        self.assertEqual(shown.roles, ["buyer"])
+        self.assertFalse(shown.is_merchant)
+        self.assertFalse(shown.is_admin)
 
-        user = self.load_user(res.user.id)
         with self.assertRaises(HTTPException):
             require_booth(user)
         with self.assertRaises(HTTPException):
@@ -135,12 +129,7 @@ class Phase2RolesDbTests(unittest.TestCase):
 
     # ------------------------------------------------------------- check-in
     def _register(self, email: str, username: str) -> dict[str, Any]:
-        from app.identity.routes.session import register
-        from app.schemas import RegisterRequest
-
-        with self.request_conn() as conn:
-            res = register(RegisterRequest(email=email, username=username, password="pw123456"), fake_request(), conn)
-        return self.load_user(res.user.id)
+        return self.load_user(register_verified(self.request_conn, email, username))
 
     def _insert_ticket(self, code: str, role: str, event_id: str = ACTIVE_EVENT) -> None:
         with self.request_conn() as conn:

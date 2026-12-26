@@ -22,6 +22,15 @@ CHANGE_PASSWORD = RateLimit("change-password", 8, 10 * MINUTE)
 REGISTER_ADDRESS = RateLimit("register-address", 120, 10 * MINUTE)
 SSO_START_ADDRESS = RateLimit("sso-start-address", 300, 5 * MINUTE)
 
+# Verification codes by email (every request that would send one). The mailbox
+# behind them has a daily quota of its own, about 500 emails for free Gmail.
+OTP_COOLDOWN = RateLimit("email-otp-cooldown", 1, MINUTE)
+OTP_SEND_EMAIL = RateLimit("email-otp-send", 5, 15 * MINUTE)
+OTP_SEND_EMAIL_DAILY = RateLimit("email-otp-send-day", 20, 24 * HOUR)
+OTP_SEND_ADDRESS = RateLimit("email-otp-address", 60, 15 * MINUTE)
+# Wrong codes (failures). Each code also dies on its 5th wrong guess.
+OTP_VERIFY_ADDRESS = RateLimit("email-otp-verify", 200, 15 * MINUTE)
+
 # Void PIN (failures). The PIN is short, so a slow guesser is stopped as well.
 VOID_PIN = RateLimit("void-pin", 5, MINUTE)
 VOID_PIN_HOURLY = RateLimit("void-pin-hour", 20, HOUR)

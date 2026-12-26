@@ -121,8 +121,9 @@ class Phase17aDbTests(unittest.TestCase):
     def new_visitor(self, name: str, *, anonymous: bool = False, avatar: str | None = None) -> dict[str, str]:
         ids = {"user_id": str(uuid.uuid4()), "id": str(uuid.uuid4()), "qr": f"EV-{uuid.uuid4().hex[:6].upper()}"}
         self.run_sql(
-            """INSERT INTO public.users (id, email, username, password_hash, anonymous_leaderboard, avatar_url)
-               VALUES (%s, %s, %s, 'DEMO_HASH_test', %s, %s)""",
+            """INSERT INTO public.users (id, email, username, password_hash, anonymous_leaderboard, avatar_url,
+                                         email_verified_at)
+               VALUES (%s, %s, %s, 'DEMO_HASH_test', %s, %s, NOW())""",
             (ids["user_id"], f"{name.lower()}@test.local", name, anonymous, avatar),
         )
         self.run_sql(
@@ -387,7 +388,7 @@ class Phase17aDbTests(unittest.TestCase):
         self.set_visibility("top10")
         outsider = str(uuid.uuid4())
         self.run_sql(
-            "INSERT INTO public.users (id, email, username, password_hash) VALUES (%s, 'o@test.local', 'Outsider', 'x')",
+            "INSERT INTO public.users (id, email, username, password_hash, email_verified_at) VALUES (%s, 'o@test.local', 'Outsider', 'x', NOW())",
             (outsider,),
         )
         self.assertEqual(self.public_board(outsider).supporters, self.public_board(NADIA).supporters)

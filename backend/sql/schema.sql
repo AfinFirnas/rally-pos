@@ -5,7 +5,7 @@
 -- FRESH INSTALLS ONLY. This file describes the current schema for an empty
 -- database. Databases created from the pre-Phase-1 schema must be upgraded with
 -- sql/migrations/001_phase1_tenant_events_and_tx_items.sql and then
--- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 018, instead
+-- sql/migrations/002_phase2_user_types_and_roles.sql, then 003 through 019, instead
 -- (re-running this file does NOT reshape existing tables).
 --
 -- Role model (Phase 2):
@@ -62,6 +62,9 @@ CREATE TABLE IF NOT EXISTS public.users (
     user_qr_code TEXT NOT NULL
         DEFAULT ('RP-' || upper(substr(replace(gen_random_uuid()::TEXT, '-', ''), 1, 12)))
         CONSTRAINT chk_users_user_qr_code CHECK (user_qr_code ~ '^RP-[0-9A-F]{12}$'),
+    -- Phase 21 (migration 019): when the owner entered a code sent to `email`.
+    -- NULL = not verified: the account cannot sign in.
+    email_verified_at TIMESTAMPTZ NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -77,6 +80,30 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_users_kyuucon_sub
     WHERE kyuucon_sub IS NOT NULL;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_users_user_qr_code
     ON public.users (user_qr_code);
+
+-- Phase 21 (migration 019): one row per emailed code. Only a keyed hash of the
+-- code is stored, never the code itself.
+CREATE TABLE IF NOT EXISTS public.email_otp_codes (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    user_id UUID NOT NULL REFERENCES public.users (id) ON DELETE CASCADE,
+    email TEXT NOT NULL
+        CONSTRAINT chk_email_otp_codes_email CHECK (email = LOWER(BTRIM(email))),
+    purpose TEXT NOT NULL
+        CONSTRAINT chk_email_otp_codes_purpose CHECK (purpose IN ('verify_email')),
+    code_hash TEXT NOT NULL,
+    attempts INT NOT NULL DEFAULT 0
+        CONSTRAINT chk_email_otp_codes_attempts CHECK (attempts >= 0),
+    max_attempts INT NOT NULL DEFAULT 5
+        CONSTRAINT chk_email_otp_codes_max_attempts CHECK (max_attempts > 0),
+    expires_at TIMESTAMPTZ NOT NULL,
+    consumed_at TIMESTAMPTZ NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_otp_codes_email_purpose_created
+    ON public.email_otp_codes (email, purpose, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_email_otp_codes_user_consumed
+    ON public.email_otp_codes (user_id, consumed_at);
 
 -- ----------------------------------------------------------------------------
 -- 1b. USER TYPES (Role Catalog)

@@ -61,7 +61,7 @@ def revoke_claim(
     Reverses exactly what the claim credited: the visitor's Dual-IDR balances
     and lifetime spend, and the booth stamp unless another completed sale of
     theirs at this booth still meets the stamp minimum. The order becomes an
-    unclaimed walk-up sale again with a fresh 3-minute token. Also re-issues an
+    unclaimed walk-up sale again with a fresh 15-minute token. Also re-issues an
     expired, never-claimed token. Booth owner or organizer only.
     """
     order_uuid = parse_order_id(order_id)

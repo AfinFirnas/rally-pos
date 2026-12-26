@@ -5,6 +5,7 @@ import { organizerApi } from '../features/events/organizerApi';
 import { resetDemoTicketingStore } from '../features/events/ticketVerification';
 import { ticketingApi } from '../features/events/ticketingApi';
 import { fanmeetApi } from '../features/fanmeet/fanmeetApi';
+import { resetDemoEmailOtp } from '../features/identity/demoEmailOtp';
 import { identityApi } from '../features/identity/identityApi';
 import { claimsApi } from '../features/sales/claimsApi';
 import { ledgerApi } from '../features/sales/ledgerApi';
@@ -53,6 +54,7 @@ export {
   type ChangePasswordRequest,
   type DemoKyuuconSignInResult,
   type DemoPresetRole,
+  type SignInOutcome,
   type UpdateProfileRequest,
 } from '../features/identity/identityApi';
 export {
@@ -95,6 +97,7 @@ export const apiClient = {
   resetLocalState(): void {
     saveLocalDataset(cloneSeedDataset());
     resetDemoTicketingStore();
+    resetDemoEmailOtp();
     void clearDemoFiles();
     clearSession();
   },

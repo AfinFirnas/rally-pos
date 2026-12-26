@@ -42,6 +42,69 @@ class RegisterRequest(BaseModel):
         return normalize_display_name(v)
 
 
+class VerificationRequiredResponse(BaseModel):
+    """The account waits for the code sent to `email`: there is no session yet."""
+
+    verification_required: Literal[True] = True
+    email: str
+    # Names this sign-up; it signs nobody in. Send it with the code.
+    verification_token: str
+    # False: the email could not be sent, or a limit is used up. Ask for a new code.
+    code_sent: bool
+    expires_in_seconds: int
+    resend_available_in_seconds: int
+
+
+class VerifyEmailOtpRequest(BaseModel):
+    """POST /api/auth/verify-email-otp."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=320)
+    otp: str = Field(pattern=r"^[0-9]{6}$")
+    verification_token: str | None = Field(default=None, max_length=2048)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class ResendEmailOtpRequest(BaseModel):
+    """POST /api/auth/resend-email-otp. `new_email` corrects a mistyped address."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    email: str = Field(min_length=3, max_length=320)
+    verification_token: str | None = Field(default=None, max_length=2048)
+    new_email: str | None = Field(default=None, min_length=3, max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, v: str) -> str:
+        return v.strip().lower()
+
+    @field_validator("new_email")
+    @classmethod
+    def _clean_new_email(cls, v: str | None) -> str | None:
+        return None if v is None else normalize_new_email(v)
+
+    @model_validator(mode="after")
+    def _token_for_a_change(self) -> "ResendEmailOtpRequest":
+        if self.new_email is not None and self.verification_token is None:
+            raise ValueError("Changing the address needs the verification_token of the sign-up.")
+        return self
+
+
+class ResendEmailOtpResponse(BaseModel):
+    """The same answer whether or not an account waits for this address."""
+
+    ok: Literal[True] = True
+    email: str
+    expires_in_seconds: int
+    resend_available_in_seconds: int
+
+
 class DisplayNameAvailabilityResponse(BaseModel):
     """GET /api/auth/display-name-available. Never reveals who holds the name."""
 
@@ -85,6 +148,13 @@ class KyuuconCompleteRequest(BaseModel):
     onboarding_token: str = Field(min_length=20, max_length=4096)
     browser_secret: str = _BROWSER_SECRET
     display_name: str = Field(min_length=1, max_length=200)
+    # Only used when KYUUCON did not verify an address: it gets a code first.
+    email: str | None = Field(default=None, min_length=3, max_length=320)
+
+    @field_validator("email")
+    @classmethod
+    def _clean_email(cls, v: str | None) -> str | None:
+        return None if v is None else normalize_new_email(v)
 
     @field_validator("display_name")
     @classmethod

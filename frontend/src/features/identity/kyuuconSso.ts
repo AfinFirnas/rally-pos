@@ -148,7 +148,7 @@ export const DEMO_KYUUCON_ACCOUNTS: readonly DemoKyuuconAccount[] = [
     name: 'Nadia (unverified email)',
     email: 'nadia.putri@demo.id',
     email_verified: false,
-    hint: 'Unverified email is never linked to an existing account.',
+    hint: 'Unverified email: never linked, and confirmed with a code.',
   },
 ];
 
@@ -182,15 +182,22 @@ export function encodeDemoOnboardingToken(account: DemoKyuuconAccount, nowMs: nu
   return `demo.${base64UrlEncode(JSON.stringify(payload))}`;
 }
 
-/** Email for a new KYUUCON account: only a verified, unused address. */
+/**
+ * Email of a new KYUUCON account and whether KYUUCON vouches for it. Any other
+ * address (typed, or known to KYUUCON but unverified) needs a code. null = ask.
+ */
 export function emailForNewKyuuconAccount(
   users: readonly UserRecord[],
-  claims: Pick<KyuuconOnboardingClaims, 'sub' | 'email' | 'email_verified'>
-): string {
-  const email = claims.email?.trim().toLowerCase();
-  if (email && claims.email_verified && !users.some((u) => u.email.toLowerCase() === email)) {
-    return email;
-  }
-  const local = claims.sub.toLowerCase().replace(/[^a-z0-9._-]/g, '-').slice(0, 60) || 'user';
-  return `${local}@${KYUUCON_SYNTHETIC_EMAIL_DOMAIN}`;
+  claims: Pick<KyuuconOnboardingClaims, 'email' | 'email_verified'>,
+  typedEmail?: string
+): { email: string; verified: boolean } | null {
+  const claimed = claims.email?.trim().toLowerCase();
+  if (claimed && claims.email_verified && !isEmailTaken(users, claimed)) return { email: claimed, verified: true };
+  const email = typedEmail?.trim().toLowerCase() || claimed;
+  return email ? { email, verified: false } : null;
+}
+
+/** An address belongs to whoever verified it, not to an unfinished sign-up. */
+export function isEmailTaken(users: readonly UserRecord[], email: string): boolean {
+  return users.some((u) => u.email.toLowerCase() === email && u.email_verified_at !== null);
 }

@@ -104,7 +104,7 @@ test('App routes / to the landing page and keeps /auth + KYUUCON completion', ()
   const auth = read('features/identity/pages/AuthPage.tsx');
   assert.match(auth, /authModeFromSearch\(searchParams\)/);
   assert.match(auth, /Back to Home/);
-  assert.match(auth, /KyuuconButton/, 'Continue with KYUUCON stays on /auth');
+  assert.match(auth, /AlternativeSignIns/, 'Continue with KYUUCON stays on /auth');
   assert.match(auth, /useDisplayNameAvailability/, 'Phase 14 display-name check stays on /auth');
 });
 
@@ -289,7 +289,7 @@ test('/auth is the focused card only: no duplicate marketing hero', () => {
   }
   assert.match(auth, /max-w-md/);
   assert.match(auth, /Try Interactive Demo/);
-  assert.match(auth, /Continue with Google/);
+  assert.doesNotMatch(auth, /Continue with Google/);
 });
 
 test('route changes scroll to top (except #hash links)', () => {

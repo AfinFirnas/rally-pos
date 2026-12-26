@@ -23,7 +23,9 @@ from fastapi import HTTPException, status
 
 from ..identity.privacy import ANONYMOUS_HANDLE
 
-CLAIM_TTL = timedelta(minutes=3)
+# Long enough to sign up and find the emailed code (10 minutes) while standing
+# at the booth. The first claim wins; the booth can revoke a wrong one.
+CLAIM_TTL = timedelta(minutes=15)
 CLAIM_TOKEN_BYTES = 24
 
 WALK_UP_LABEL = "Walk-Up"

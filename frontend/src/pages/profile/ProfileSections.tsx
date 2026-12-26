@@ -339,7 +339,7 @@ const EventAlbumCard: React.FC<{ album: EventAlbumEntry }> = ({ album }) => {
                 ? 'border-brand/50 bg-brand/15 text-ink'
                 : 'border-line bg-recess text-ink-dim'
             }`}
-            title="Stamp #1: Event Check-In"
+            title="Stamp #1: Joined event"
           >
             <CheckCircle2 className="h-4 w-4" />
             <span>#1</span>

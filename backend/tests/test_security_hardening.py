@@ -124,7 +124,7 @@ class ConfigTests(unittest.TestCase):
     def load(self, **env: str) -> config.Settings:
         """load_settings() with exactly these security variables set."""
         with mock.patch.dict(os.environ):  # restores everything on exit
-            for key in ("APP_ENV", "JWT_SECRET", "ALLOW_DEMO_LOGIN"):
+            for key in ("APP_ENV", "JWT_SECRET", "ALLOW_DEMO_LOGIN", "EMAIL_DELIVERY_MODE"):
                 os.environ.pop(key, None)
             os.environ.update(env)
             return config.load_settings()

@@ -103,7 +103,7 @@ class Phase11ReusableTenantDbTests(unittest.TestCase):
         user_id = str(uuid.uuid4())
         suffix = uuid.uuid4().hex[:8]
         self.run_sql(
-            "INSERT INTO public.users (id, email, username, password_hash) VALUES (%s, %s, %s, 'DEMO_HASH_test')",
+            "INSERT INTO public.users (id, email, username, password_hash, email_verified_at) VALUES (%s, %s, %s, 'DEMO_HASH_test', NOW())",
             (user_id, f"tenant-{suffix}@test.local", f"Tenant{suffix}"),
         )
         self.run_sql(

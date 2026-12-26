@@ -38,6 +38,11 @@ export function publicEventDestination(eventId: string, signedIn: boolean): stri
   return signedIn ? hub : authPathFor(hub);
 }
 
+/** The event ranking anybody may open. */
+export function publicLeaderboardPath(eventId: string): string {
+  return `/events/${encodeURIComponent(eventId)}/leaderboard`;
+}
+
 /** In-page sections of the landing homepage (navbar anchors). */
 export const LANDING_SECTIONS = [
   { id: 'how-it-works', label: 'How It Works' },

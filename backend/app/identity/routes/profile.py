@@ -98,6 +98,8 @@ def update_me(
                     cur, changes["username"], current_user["id"]
                 ):
                     raise conflict(DISPLAY_NAME_TAKEN)
+                if "username" in changes:
+                    users_repo.free_abandoned_display_name(cur, changes["username"])
                 updated = users_repo.update_user(cur, current_user["id"], changes)
     except pg_errors.UniqueViolation as exc:
         # Lost a race with another rename between the check and the UPDATE.

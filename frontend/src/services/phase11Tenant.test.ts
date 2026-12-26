@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EVENT_IDS } from '../db/seed';
 import { isMerchant } from '../features/identity/roles';
+import { registerVerified } from '../testing/registerVerified';
 import { apiClient, ApiHttpError } from './apiClient';
 
 const DEMO_QRIS =
@@ -47,7 +48,7 @@ async function setUpTwoLiveEvents() {
 }
 
 async function freshUser(tag: string) {
-  const auth = await apiClient.register({
+  const auth = await registerVerified({
     email: `${tag}-${Date.now()}@demo.local`,
     username: `${tag}${Math.floor(Math.random() * 1e6)}`,
     password: 'demo-pass-123',

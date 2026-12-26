@@ -197,6 +197,9 @@ test('demo: external ticket check-in, POS scan badge, and rejected codes', async
   await apiClient.loginDemo('admin');
   await apiClient.saveTicketingConfig(eventId, MOCK_INPUT);
   assert.equal((await apiClient.getEventTicketing(eventId)).enabled, true);
+  // Verification alone leaves an open event open.
+  assert.equal(loadClientDataset().events.find((e) => e.id === eventId)?.check_in_mode, 'open');
+  await apiClient.updateEventCheckInMode(eventId, 'ticket_required');
 
   const { user } = await apiClient.loginDemo('fresh_buyer');
   await assert.rejects(

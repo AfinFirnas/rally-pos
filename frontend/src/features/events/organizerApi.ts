@@ -197,7 +197,7 @@ export const organizerApi = {
             name: payload.name,
             description: payload.description,
             status: 'draft',
-            check_in_mode: payload.check_in_mode ?? (ticketingView?.enabled ? 'ticket_required' : 'open'),
+            check_in_mode: payload.check_in_mode ?? 'open',
             min_stamp_spend_idr: payload.min_stamp_spend_idr,
             admin_void_pin: payload.admin_void_pin,
             cold_bounty_multiplier: payload.cold_bounty_multiplier ?? DEFAULT_COLD_BOUNTY_MULTIPLIER,

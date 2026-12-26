@@ -17,6 +17,11 @@ import pytest
 
 os.environ["APP_ENV"] = "test"
 os.environ.pop("ALLOW_DEMO_LOGIN", None)
+# Set, not removed: backend/.env fills in what is missing. No test sends an email.
+os.environ["EMAIL_DELIVERY_MODE"] = "console"
+for _name in ("SMTP_HOST", "SMTP_PORT", "SMTP_SECURITY", "SMTP_USERNAME", "SMTP_APP_PASSWORD", "SMTP_FROM_EMAIL"):
+    os.environ[_name] = "465" if _name == "SMTP_PORT" else ""
+os.environ["ENABLE_GOOGLE_SSO"] = "false"
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:

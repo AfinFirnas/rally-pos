@@ -19,7 +19,13 @@ import {
 import { CheckInModeField } from '../features/events/components/CheckInModeField';
 import { buildLeaderboardEntries, computeLeaderboardStanding } from '../features/sales/eventStandings';
 import { parseClaimTokenFromScan } from '../features/sales/walkUp';
+import {
+  buildCreateEventTicketingInput,
+  chooseCreateEventProvider,
+  EMPTY_CREATE_EVENT_TICKETING,
+} from '../lib/createEventTicketing';
 import { eventTicketCta } from '../lib/externalTicketingUi';
+import { registerVerified } from '../testing/registerVerified';
 import type { CheckInMode, User } from '../types/types';
 import { ApiHttpError, apiClient, loadLocalDataset, saveLocalDataset } from './apiClient';
 import { cloneSeedDataset } from './api/localStore';
@@ -42,7 +48,7 @@ const httpError = (status: number, message?: RegExp) => (err: unknown) =>
 let seq = 0;
 async function newcomer(): Promise<User & { qr: string }> {
   seq += 1;
-  const { user } = await apiClient.register({
+  const { user } = await registerVerified({
     email: `ots-${seq}-${Date.now()}@demo.local`,
     username: `Wristband${seq}`,
     password: 'demo-pass-123',
@@ -178,7 +184,7 @@ test('visitor codes: pass codes and User QRs, also inside a longer scan', () => 
   assert.ok(codes.every(isUserQr));
 });
 
-test('organizers choose the mode; verified ticketing defaults to ticket_required', async () => {
+test('new events are open, also with a ticketing API, until the organizer says otherwise', async () => {
   saveLocalDataset(cloneSeedDataset());
   const { user: admin } = await apiClient.loginDemo('admin');
   const create = async (extra: object = {}) =>
@@ -189,6 +195,9 @@ test('organizers choose the mode; verified ticketing defaults to ticket_required
       )
     ).event;
   assert.equal((await create()).check_in_mode, 'open');
+  const ticketing = buildCreateEventTicketingInput(chooseCreateEventProvider(EMPTY_CREATE_EVENT_TICKETING, 'mock'));
+  assert.ok(ticketing?.enabled);
+  assert.equal((await create({ ticketing })).check_in_mode, 'open');
   assert.equal((await create({ check_in_mode: 'ticket_required' })).check_in_mode, 'ticket_required');
 
   const { event } = await apiClient.updateEventCheckInMode(EVENT, 'ticket_required');

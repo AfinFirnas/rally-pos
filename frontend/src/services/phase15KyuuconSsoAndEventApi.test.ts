@@ -7,7 +7,6 @@ import {
   DEMO_KYUUCON_ACCOUNTS,
   emailForNewKyuuconAccount,
   encodeDemoOnboardingToken,
-  isSyntheticKyuuconEmail,
   KYUUCON_BRAND,
   parseKyuuconFragment,
   readOnboardingClaims,
@@ -98,10 +97,15 @@ test('Demo resolution: sub first, verified email links, unverified never links',
 
 test('new KYUUCON accounts only keep a verified, unused email', () => {
   const users = [{ email: 'taken@demo.id' }] as unknown as UserRecord[];
-  assert.equal(emailForNewKyuuconAccount(users, { sub: 'ks_a', email: 'A@K.example', email_verified: true }), 'a@k.example');
-  const synthetic = emailForNewKyuuconAccount(users, { sub: 'ks_a', email: 'a@k.example', email_verified: false });
-  assert.ok(isSyntheticKyuuconEmail(synthetic), synthetic);
-  assert.ok(isSyntheticKyuuconEmail(emailForNewKyuuconAccount(users, { sub: 'ks_b', email: 'taken@demo.id', email_verified: true })));
+  const pick = (email: string | null, email_verified: boolean, typed?: string) =>
+    emailForNewKyuuconAccount(users, { email, email_verified }, typed);
+  assert.deepEqual(pick('A@K.example', true), { email: 'a@k.example', verified: true });
+  assert.deepEqual(pick('A@K.example', true, 'other@k.example'), { email: 'a@k.example', verified: true });
+  assert.deepEqual(pick('a@k.example', false), { email: 'a@k.example', verified: false });
+  assert.deepEqual(pick('a@k.example', false, ' Mine@K.example '), { email: 'mine@k.example', verified: false });
+  // Somebody else's address is never adopted as verified.
+  assert.deepEqual(pick('taken@demo.id', true), { email: 'taken@demo.id', verified: false });
+  assert.equal(pick(null, false), null);
 });
 
 test('KYUUCON brand colors meet WCAG AA in every theme (fixed colors)', () => {
@@ -154,7 +158,10 @@ test('Demo: new KYUUCON account -> unique display name -> returning sign-in skip
   await expectHttp(409, () => apiClient.completeKyuuconSignIn(start.onboardingToken, '  rizkypratama '));
   await assert.rejects(() => apiClient.completeKyuuconSignIn(start.onboardingToken, 'A'), /2-32/);
 
-  const done = await apiClient.completeKyuuconSignIn(start.onboardingToken, '  Akira   Kazama ');
+  const outcome = await apiClient.completeKyuuconSignIn(start.onboardingToken, '  Akira   Kazama ');
+  assert.equal(outcome.kind, 'session', 'KYUUCON verified this address: no code');
+  if (outcome.kind !== 'session') return;
+  const done = outcome.auth;
   assert.equal(done.user.username, 'Akira Kazama');
   assert.equal(done.user.email, 'akira.kazama@kyuucon.example');
   assert.equal(done.user.has_password, false);
@@ -173,9 +180,17 @@ test('Demo: unverified email never takes over the matching account', async () =>
   const nadia = loadLocalDataset().users.find((u) => u.email === 'nadia.putri@demo.id');
   assert.ok(nadia && !nadia.kyuucon_sub);
   if (start.kind !== 'onboarding') return;
-  const created = await apiClient.completeKyuuconSignIn(start.onboardingToken, 'NadiaKyuucon');
-  assert.notEqual(created.user.id, nadia?.id);
-  assert.ok(isSyntheticKyuuconEmail(created.user.email));
+  await expectHttp(409, () => apiClient.completeKyuuconSignIn(start.onboardingToken, 'NadiaKyuucon'), /already/);
+
+  // Her own address works, once she enters the code sent to it.
+  const outcome = await apiClient.completeKyuuconSignIn(start.onboardingToken, 'NadiaKyuucon', 'nadia.k@kyuucon.example');
+  assert.equal(outcome.kind, 'verify');
+  if (outcome.kind !== 'verify') return;
+  assert.equal(apiClient.demoKyuuconSignIn(account('Nadia')).kind, 'verify', 'KYUUCON does not skip the code');
+  const { user } = await apiClient.verifyEmailOtp(outcome.pending, outcome.pending.demoCode!);
+  assert.deepEqual([user.email, user.kyuucon_linked], ['nadia.k@kyuucon.example', true]);
+  assert.notEqual(user.id, nadia.id);
+  assert.equal(apiClient.demoKyuuconSignIn(account('Nadia')).kind, 'session');
 });
 
 test('Demo: an expired onboarding token is refused', async () => {

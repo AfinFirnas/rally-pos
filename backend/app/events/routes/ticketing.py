@@ -44,7 +44,7 @@ from ...services.ticketing.crypto import SecretDecryptError, SecretStoreUnavaila
 from ...services.ticketing.service import default_config_row, recent_logs, row_to_config
 from ...sales.booths_repo import fetch_user_booth
 from ...sales.sales_repo import with_event_total
-from ..attendance import find_pass, is_open_event, require_tickets, ticket_needed, with_attendee_badge
+from ..attendance import find_pass, is_open_event, ticket_needed, with_attendee_badge
 from ..repo import event_not_found, require_event
 from ..ticket_verification import verify_participant_pass
 from ..visibility import fetch_anonymous_ids, participant_for_booth
@@ -228,10 +228,6 @@ def put_ticketing_config(
     with conn.transaction():
         with conn.cursor() as cur:
             saved = upsert_config_row(cur, event_uuid, columns)
-            if saved["enabled"] and not row.get("enabled"):
-                # Switching verification on means it should decide who gets in.
-                # The organizer can still open the event again.
-                require_tickets(cur, event_uuid)
     conn.commit()
     return config_out(saved)
 

@@ -64,6 +64,29 @@ export const QrPassShortcutPage: React.FC = () => {
     return { participant, event, username, stampsCount, totalSpendIdr };
   }, [dataset, known, lookedUp]);
 
+  if (!match && currentUser?.user_qr_code && currentUser.user_qr_code.toUpperCase() === normalizedCode) {
+    return (
+      <div className="mx-auto max-w-md px-4 py-10">
+        <div className="rounded-3xl border border-accent-500/35 bg-surface p-6 text-center shadow-md">
+          <h1 className="text-xl font-extrabold text-ink">{currentUser.username}</h1>
+          <div className="mx-auto my-5 inline-block rounded-2xl bg-white p-4">
+            <QrImage value={normalizedCode} size={200} level="M" />
+          </div>
+          <p className="text-[11px] font-medium text-ink-muted">Your User QR</p>
+          <p className="mt-0.5 font-mono text-xl font-extrabold tracking-wide text-brand-highlight">
+            {normalizedCode}
+          </p>
+          <p className="mt-3 text-xs text-ink-muted">
+            Show it when you buy at a booth. Your first purchase adds you to the event, no check-in needed.
+          </p>
+          <Link to="/events" className="tm-btn-primary mt-5 min-h-[44px] w-full px-4 text-xs">
+            Browse Events
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   if (!match) {
     return (
       <div className="mx-auto max-w-md px-4 py-14 text-center">

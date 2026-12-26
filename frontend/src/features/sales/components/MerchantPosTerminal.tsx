@@ -764,7 +764,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
 
   /**
    * Walk-up sale: no visitor selected. The server prices it and issues a
-   * single-use Claim Receipt token (3 min); the stamp and Dual-IDR credit wait
+   * single-use Claim Receipt token (15 min); the stamp and Dual-IDR credit wait
    * for a visitor to claim it. Online only: an offline sale can't get a token.
    */
   const handleWalkUpCheckout = useCallback(async () => {
@@ -896,7 +896,7 @@ export const MerchantPosTerminal: React.FC<MerchantPosTerminalProps> = ({
 
   /**
    * Undo a claim (wrong person scanned) or re-issue an expired QR: the order
-   * becomes an unclaimed walk-up again with a fresh 3-minute token.
+   * becomes an unclaimed walk-up again with a fresh 15-minute token.
    */
   const handleRevokeClaim = useCallback(
     async (transactionId: string) => {

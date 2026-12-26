@@ -221,7 +221,7 @@ function receiptFor(event: Event, booth: TenantEvent, brand: Tenant | undefined)
 // ----------------------------------------------------------------------------
 /**
  * Undo a (sniped) walk-up claim: reverse the visitor's credit and booth stamp
- * and issue a fresh 3-minute claim token. Also re-issues an expired,
+ * and issue a fresh 15-minute claim token. Also re-issues an expired,
  * never-claimed Claim QR.
  */
 export function demoRevokeClaim(

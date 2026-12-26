@@ -34,7 +34,7 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from app import config, http_security, limits
-from app.database import get_db
+from app.database import get_db, get_db_scope, get_db_scope
 from app.identity import tokens
 from app.main import app
 from app.services.ticketing import http as ticketing_http
@@ -63,6 +63,8 @@ PUBLIC_ROUTES = {
     "GET /health",
     "POST /api/auth/login",
     "POST /api/auth/register",
+    "POST /api/auth/verify-email-otp",
+    "POST /api/auth/resend-email-otp",
     "POST /api/auth/demo",  # 404 unless demo login is on
     "GET /api/auth/display-name-available",
     "GET /api/auth/kyuucon/config",
@@ -486,6 +488,7 @@ class WhiteboxDbTests(unittest.TestCase):
                 yield conn
 
         app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_db_scope] = lambda: self.request_conn
         self.addCleanup(app.dependency_overrides.clear)
         self.client = TestClient(app, follow_redirects=False)
 
@@ -535,8 +538,8 @@ class WhiteboxDbTests(unittest.TestCase):
         )
         person.email = f"{person.name.lower()}@fans.test"
         self.sql(
-            """INSERT INTO public.users (id, email, username, password_hash, anonymous_leaderboard)
-               VALUES (%s, %s, %s, 'OAUTH_KYUUCON', %s)""",
+            """INSERT INTO public.users (id, email, username, password_hash, anonymous_leaderboard, email_verified_at)
+               VALUES (%s, %s, %s, 'OAUTH_KYUUCON', %s, NOW())""",
             (person.id, person.email, person.name, anonymous),
         )
         self.sql("INSERT INTO public.user_role_assignments (user_id, user_type_code) VALUES (%s, 'buyer')", (person.id,))
@@ -899,6 +902,7 @@ class WhiteboxDbTests(unittest.TestCase):
         email, password = f"{uuid.uuid4().hex[:8]}@fans.test", "correct horse battery"
         self.call("POST", "/api/auth/register", None, 201,
                   json={"email": email, "username": f"U{uuid.uuid4().hex[:8]}", "password": password})
+        self.sql("UPDATE public.users SET email_verified_at = NOW() WHERE email = %s", (email,))
 
         def login(address: str, value: str) -> httpx.Response:
             return self.send("POST", "/api/auth/login", None, json={"email": address, "password": value})
@@ -1020,8 +1024,11 @@ class WhiteboxDbTests(unittest.TestCase):
 
     def test_linking_kyuucon_locks_out_whoever_registered_the_email_first(self) -> None:
         email, password = f"{uuid.uuid4().hex[:10]}@victim.test", "attacker's password"
-        attacker = self.call("POST", "/api/auth/register", None, 201, json={
+        self.call("POST", "/api/auth/register", None, 201, json={
             "email": email, "username": f"V{uuid.uuid4().hex[:8]}", "password": password})
+        # An account from before migration 019: nobody ever checked its address.
+        self.sql("UPDATE public.users SET email_verified_at = NOW() WHERE email = %s", (email,))
+        attacker = self.call("POST", "/api/auth/login", None, json={"email": email, "password": password})
         stolen = {"Authorization": f"Bearer {attacker['token']}"}
         self.assertEqual(self.client.get("/api/auth/me", headers=stolen).status_code, 200)
 

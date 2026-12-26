@@ -154,15 +154,15 @@ class Phase19DbTests(LiveDbCase):
         self.assertEqual(create(), "open")
         self.assertEqual(create(check_in_mode="ticket_required"), "ticket_required")
         ticketing = {"enabled": True, "provider_type": "mock"}
-        self.assertEqual(create(ticketing_verification=ticketing), "ticket_required")
-        self.assertEqual(create(ticketing_verification=ticketing, check_in_mode="open"), "open")
+        self.assertEqual(create(ticketing_verification=ticketing), "open")
+        self.assertEqual(create(ticketing_verification=ticketing, check_in_mode="ticket_required"), "ticket_required")
         self.call("PATCH", f"/api/organizer/events/{ACTIVE_EVENT}", ORGANIZER, 422, json={"check_in_mode": "anyone"})
         self.call("PATCH", f"/api/organizer/events/{ACTIVE_EVENT}", KITSUNE, 403, json={"check_in_mode": "open"})
-        # Turning ticket verification on closes an open event.
+        # Ticket verification adds a badge. Only the organizer's own choice closes an event.
         self.call("PUT", f"/api/admin/events/{ACTIVE_EVENT}/ticketing-config", ORGANIZER, json=ticketing)
         self.assertEqual(
             self.sql("SELECT check_in_mode FROM public.events WHERE id = %s", (ACTIVE_EVENT,))[0]["check_in_mode"],
-            "ticket_required")
+            "open")
 
     # ------------------------------------------------------------------ 2. rollups
     def test_rollups_follow_every_kind_of_change(self) -> None:

@@ -19,6 +19,7 @@ from fastapi import HTTPException, status
 from psycopg import Cursor
 
 from ..identity.roles import BUYER, grant_role
+from ..identity.users_repo import is_email_verified
 from ..repositories.standings_repository import standings_present
 from ..sales.sales_repo import fetch_participant_by_qr, fetch_participant_for_user
 from .check_in import ensure_pass_and_checkin_stamp, joined_events_count
@@ -36,12 +37,6 @@ def is_open_event(event: Row) -> bool:
     return event.get("check_in_mode", TICKET_REQUIRED) == OPEN
 
 
-def require_tickets(cur: Cursor[Row], event_id: Any) -> None:
-    """Make an event ticket-only. Before migration 017 every event is."""
-    if standings_present(cur):
-        cur.execute("UPDATE public.events SET check_in_mode = %s WHERE id = %s", (TICKET_REQUIRED, event_id))
-
-
 def is_user_qr(code: str) -> bool:
     return _USER_QR.fullmatch(code) is not None
 
@@ -57,12 +52,14 @@ def ticket_needed(event: Row) -> HTTPException:
 
 
 def find_user_by_qr(cur: Cursor[Row], code: str) -> Row | None:
-    """The account behind a User QR. `code` must be normalized (upper case)."""
+    """The account behind a User QR. `code` must be normalized (upper case).
+    An account without a verified email cannot take part anywhere yet."""
     # The column comes with the standings tables (migration 017).
     if not is_user_qr(code) or not standings_present(cur):
         return None
     cur.execute("SELECT * FROM public.users WHERE user_qr_code = %s", (code,))
-    return cur.fetchone()
+    user = cur.fetchone()
+    return user if user and is_email_verified(user) else None
 
 
 def find_pass(

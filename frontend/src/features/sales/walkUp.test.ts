@@ -20,9 +20,9 @@ test('claim URL is origin + /claim/<token>, token URL-encoded', () => {
   assert.equal(claimUrl('a/b', 'http://localhost:5173'), 'http://localhost:5173/claim/a%2Fb');
 });
 
-test('countdown starts at 3:00 and never goes negative', () => {
-  assert.equal(CLAIM_TTL_SECONDS, 180);
-  assert.equal(formatCountdown(CLAIM_TTL_SECONDS), '3:00');
+test('countdown starts at 15:00 and never goes negative', () => {
+  assert.equal(CLAIM_TTL_SECONDS, 900);
+  assert.equal(formatCountdown(CLAIM_TTL_SECONDS), '15:00');
   assert.equal(formatCountdown(9), '0:09');
   assert.equal(formatCountdown(-4), '0:00');
   const now = Date.parse('2026-12-03T10:00:00Z');

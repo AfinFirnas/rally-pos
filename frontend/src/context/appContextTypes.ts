@@ -1,4 +1,5 @@
 import type { TicketingConfigInput } from '../features/events/ticketVerification';
+import type { PendingVerification } from '../features/identity/emailVerification';
 import type { DemoPresetRole, UpdateProfileRequest } from '../features/identity/identityApi';
 import type { DemoKyuuconAccount } from '../features/identity/kyuuconSso';
 import type {
@@ -35,7 +36,7 @@ export interface CreateEventPayload {
   hidden_bounty_bonus_idr?: number;
   venue_zones?: string[];
   meetup_locations: string[];
-  /** Omitted: ticket_required when ticket verification is on, else open. */
+  /** Omitted: open. */
   check_in_mode?: CheckInMode;
   start_date?: string;
   end_date?: string;
@@ -98,19 +99,26 @@ export interface AppData {
   getBoothForEvent: (eventId: string) => EventBooth | null;
 }
 
+/** Signed in, or the account first needs the code sent to its email. */
+export type SignInResult = { kind: 'session'; user: User } | { kind: 'verify'; pending: PendingVerification };
+
 /** Everything the app can do. The object and its functions never change. */
 export interface AppActions {
-  registerWithEmail: (payload: RegisterPayload) => Promise<User>;
-  loginWithEmail: (payload: LoginPayload) => Promise<User>;
+  registerWithEmail: (payload: RegisterPayload) => Promise<SignInResult>;
+  loginWithEmail: (payload: LoginPayload) => Promise<SignInResult>;
+  verifyEmailOtp: (pending: PendingVerification, code: string) => Promise<User>;
+  resendEmailOtp: (pending: PendingVerification, newEmail?: string) => Promise<PendingVerification>;
   loginWithGoogle: () => Promise<void>;
   loginWithDemoAccount: (preset?: DemoPresetRole) => Promise<User>;
   beginKyuuconSignIn: (redirectPath: string) => Promise<void>;
-  completeKyuuconLoginTicket: (loginTicket: string) => Promise<User>;
-  finishKyuuconOnboarding: (onboardingToken: string, displayName: string) => Promise<User>;
+  completeKyuuconLoginTicket: (loginTicket: string) => Promise<SignInResult>;
+  finishKyuuconOnboarding: (onboardingToken: string, displayName: string, email?: string) => Promise<SignInResult>;
   demoKyuuconSignIn: (
     account: DemoKyuuconAccount
   ) => Promise<
-    { kind: 'session'; user: User; linked: boolean } | { kind: 'onboarding'; onboardingToken: string }
+    | { kind: 'session'; user: User; linked: boolean }
+    | { kind: 'verify'; pending: PendingVerification }
+    | { kind: 'onboarding'; onboardingToken: string }
   >;
   logout: () => Promise<void>;
   switchViewMode: (mode: ViewMode) => Promise<void>;

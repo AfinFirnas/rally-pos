@@ -20,9 +20,13 @@ from .schema_modules.auth import (
     LoginRequest,
     OkResponse,
     RegisterRequest,
+    ResendEmailOtpRequest,
+    ResendEmailOtpResponse,
     SwitchViewModeRequest,
     UpdateProfileRequest,
     UserEnvelope,
+    VerificationRequiredResponse,
+    VerifyEmailOtpRequest,
 )
 from .schema_modules.common import (
     ApiBaseModel,

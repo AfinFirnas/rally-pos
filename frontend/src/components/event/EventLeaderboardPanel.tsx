@@ -35,10 +35,13 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
   const [privacyMask, setPrivacyMask] = useState(false);
   const [tvMode, setTvMode] = useState(false);
   const [remoteEntries, setRemoteEntries] = useState<LeaderboardEntry[] | null>(null);
+  /** The server has answered, or could not: until then nothing is missing yet. */
+  const [asked, setAsked] = useState(false);
   const containerRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setRemoteEntries(null);
+    setAsked(false);
   }, [event.id]);
 
   useEffect(() => {
@@ -52,6 +55,9 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
       })
       .catch(() => {
         // Fallback seamlessly to local dataset standings
+      })
+      .finally(() => {
+        if (active) setAsked(true);
       });
     return () => {
       active = false;
@@ -78,7 +84,10 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
   );
 
   const totalBoothSlots = useMemo(
-    () => dataset.tenant_events.filter((te) => te.event_id === event.id).length + 1,
+    () => {
+      const booths = dataset.tenant_events.filter((te) => te.event_id === event.id).length;
+      return booths > 0 ? booths + 1 : 0;
+    },
     [dataset.tenant_events, event.id]
   );
 
@@ -95,7 +104,7 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
       : null;
   }, [dataset.event_participants, dataset.stamps, dataset.transactions, event.id, isDemoMode, userMap]);
 
-  const entries = remoteEntries && remoteEntries.length > 0 ? remoteEntries : localEntries;
+  const entries = remoteEntries && remoteEntries.length > 0 ? remoteEntries : localEntries ?? remoteEntries;
   const standing = useMemo(
     () => computeLeaderboardStanding(entries ?? [], currentParticipantId ?? undefined),
     [entries, currentParticipantId]
@@ -204,8 +213,10 @@ export const EventLeaderboardPanel: React.FC<EventLeaderboardPanelProps> = ({
       </div>
 
       {entries === null ? (
-        <p className="rounded-2xl border border-line bg-surface p-8 text-center text-sm text-ink-muted">
-          The leaderboard isn&rsquo;t available right now. Please try again in a moment.
+        <p role="status" className="rounded-2xl border border-line bg-surface p-8 text-center text-sm text-ink-muted">
+          {asked
+            ? 'The leaderboard isn\u2019t available right now. Please try again in a moment.'
+            : 'Loading leaderboard...'}
         </p>
       ) : (
         <>

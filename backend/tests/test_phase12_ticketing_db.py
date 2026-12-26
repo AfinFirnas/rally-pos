@@ -159,6 +159,8 @@ class Phase12TicketingDbTests(unittest.TestCase):
         self.addCleanup(publish.stop)
         self.upstream.force = None
         self.save_config()
+        # Verification alone no longer closes an open event.
+        self.run_sql("UPDATE public.events SET check_in_mode = 'ticket_required' WHERE id = %s", (ACTIVE_EVENT,))
 
     # ------------------------------------------------------------------ helpers
     @contextmanager
@@ -226,7 +228,7 @@ class Phase12TicketingDbTests(unittest.TestCase):
         user_id = str(uuid.uuid4())
         suffix = uuid.uuid4().hex[:8]
         self.run_sql(
-            "INSERT INTO public.users (id, email, username, password_hash) VALUES (%s, %s, %s, 'DEMO_HASH_test')",
+            "INSERT INTO public.users (id, email, username, password_hash, email_verified_at) VALUES (%s, %s, %s, 'DEMO_HASH_test', NOW())",
             (user_id, f"p12-{suffix}@test.local", f"Ticket{suffix}"),
         )
         self.run_sql(

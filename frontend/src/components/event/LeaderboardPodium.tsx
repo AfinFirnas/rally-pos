@@ -5,7 +5,11 @@ import type { LeaderboardEntry } from '../../types/types';
 import { UserAvatar } from '../UserAvatar';
 import { formatMaskedDisplayName, getPodiumStyles } from './leaderboardUtils';
 
+/** "4/9", or "4" while the number of booths is unknown. */
+const stampsOf = (count: number, slots: number) => (slots > 0 ? `${count}/${slots}` : String(count));
+
 interface LeaderboardListProps {
+  /** 0 = unknown: signed-out visitors do not get the booth list. */
   totalBoothSlots: number;
   currentParticipantId?: string | null;
   privacyMask: boolean;
@@ -89,7 +93,7 @@ const PodiumCard: React.FC<LeaderboardRowProps> = memo(
           <div className="flex items-center justify-center gap-1 text-[10px] text-ink-muted tabular-nums sm:text-xs">
             <Award className="h-3 w-3 shrink-0 text-ink-dim" aria-hidden="true" />
             <span>
-              {stampsCount}/{totalBoothSlots}
+              {stampsOf(stampsCount, totalBoothSlots)}
               <span className="sr-only"> stamps</span>
             </span>
           </div>
@@ -142,7 +146,7 @@ const RankedRow: React.FC<LeaderboardRowProps> = memo(
             )}
           </div>
           <p className="text-[11px] text-ink-dim tabular-nums">
-            {stampsCount}/{totalBoothSlots} stamps
+            {stampsOf(stampsCount, totalBoothSlots)} stamps
           </p>
         </div>
       </div>
@@ -189,7 +193,7 @@ export const LeaderboardRankedList: React.FC<
           <Sparkles className="h-4 w-4 text-brand-highlight" />
           <span>
             Your Rank: <strong>#{targetEntry.rank_position}</strong> &middot;{' '}
-            {targetEntry.stamps_count}/{list.totalBoothSlots} stamps
+            {stampsOf(targetEntry.stamps_count, list.totalBoothSlots)} stamps
           </span>
         </div>
         <span className="font-semibold text-ink">{formatIdr(targetEntry.total_spend_idr)}</span>

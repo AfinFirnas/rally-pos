@@ -47,6 +47,13 @@ DEFAULT_MAX_PHOTOS_PER_ALBUM = 60
 DEFAULT_MAX_STORAGE_BYTES = 9_500_000_000
 DEFAULT_SIGNED_URL_TTL_SECONDS = 300
 
+# Phase 21: verification codes by email.
+EMAIL_DELIVERY_MODES = ("smtp", "console", "disabled")
+SMTP_SECURITY_MODES = ("ssl", "starttls")
+DEFAULT_SMTP_HOST = "smtp.gmail.com"
+SMTP_SSL_PORT = 465
+DEFAULT_SMTP_FROM_NAME = "RallyPOS"
+
 
 class InsecureConfigError(RuntimeError):
     """Raised at startup when a deployment would run with unsafe settings."""
@@ -215,6 +222,68 @@ def _load_storage() -> StorageSettings:
 
 
 @dataclass(frozen=True)
+class EmailSettings:
+    """Phase 21: how verification codes leave the server.
+
+    A missing SMTP setting is not checked at startup: it must never stop the
+    POS from selling. Sign-up reports it (app.services.email_service).
+    """
+
+    mode: str  # "smtp" | "console" | "disabled"
+    smtp_host: str
+    smtp_port: int
+    smtp_security: str  # "ssl" | "starttls": never clear text
+    smtp_username: str = field(repr=False)
+    smtp_app_password: str = field(repr=False)
+    from_name: str
+    from_email: str = field(repr=False)
+
+    @property
+    def missing(self) -> tuple[str, ...]:
+        """Names (never values) of the settings SMTP still needs."""
+        if self.mode != "smtp":
+            return ()
+        needed = {
+            "SMTP_HOST": self.smtp_host,
+            "SMTP_USERNAME": self.smtp_username,
+            "SMTP_APP_PASSWORD": self.smtp_app_password,
+            "SMTP_FROM_EMAIL": self.from_email,
+        }
+        return tuple(name for name, value in needed.items() if not value)
+
+    @property
+    def can_send(self) -> bool:
+        return self.mode == "console" or (self.mode == "smtp" and not self.missing)
+
+
+def _load_email(app_env: str) -> EmailSettings:
+    mode = _env_str("EMAIL_DELIVERY_MODE").lower() or ("console" if app_env in _DEV_ENVS else "smtp")
+    if mode not in EMAIL_DELIVERY_MODES:
+        raise InsecureConfigError(f"EMAIL_DELIVERY_MODE must be one of: {', '.join(EMAIL_DELIVERY_MODES)}.")
+    if mode == "console" and app_env not in _DEV_ENVS:
+        raise InsecureConfigError(
+            "EMAIL_DELIVERY_MODE=console writes verification codes to the server log. "
+            "It only works with APP_ENV=development; use smtp here."
+        )
+    port = _parse_int_env("SMTP_PORT", SMTP_SSL_PORT, minimum=1)
+    security = _env_str("SMTP_SECURITY").lower() or ("ssl" if port == SMTP_SSL_PORT else "starttls")
+    if security not in SMTP_SECURITY_MODES:
+        raise InsecureConfigError(f"SMTP_SECURITY must be one of: {', '.join(SMTP_SECURITY_MODES)}.")
+    username = _env_str("SMTP_USERNAME")
+    return EmailSettings(
+        mode=mode,
+        smtp_host=_env_str("SMTP_HOST") or DEFAULT_SMTP_HOST,
+        smtp_port=port,
+        smtp_security=security,
+        smtp_username=username,
+        # Google shows the App Password in four groups; the spaces are not part of it.
+        smtp_app_password="".join(_env_str("SMTP_APP_PASSWORD").split()),
+        from_name=_env_str("SMTP_FROM_NAME") or DEFAULT_SMTP_FROM_NAME,
+        from_email=_env_str("SMTP_FROM_EMAIL") or username,
+    )
+
+
+@dataclass(frozen=True)
 class Settings:
     app_env: str
     database_url: str
@@ -226,6 +295,9 @@ class Settings:
     allowed_hosts: list[str]
     pos_cooldown_seconds: int
     demo_login_enabled: bool
+    # Off: Google sign-in would skip the emailed verification code.
+    google_sso_enabled: bool
+    email: EmailSettings
     kyuucon_sso: KyuuconSsoSettings
     storage: StorageSettings
 
@@ -250,6 +322,8 @@ def load_settings() -> Settings:
         allowed_hosts=_parse_allowed_hosts(_env_str("ALLOWED_HOSTS")),
         pos_cooldown_seconds=_parse_int_env("POS_COOLDOWN_SECONDS", 10, minimum=0),
         demo_login_enabled=app_env in _DEV_ENVS and _env_flag("ALLOW_DEMO_LOGIN"),
+        google_sso_enabled=_env_flag("ENABLE_GOOGLE_SSO"),
+        email=_load_email(app_env),
         kyuucon_sso=_load_kyuucon_sso(app_env, cors_origins),
         storage=_load_storage(),
     )

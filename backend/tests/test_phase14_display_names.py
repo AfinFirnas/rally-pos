@@ -7,11 +7,13 @@ recreates the public schema).
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Iterator
 
 import pytest
@@ -29,7 +31,7 @@ from pydantic import ValidationError  # noqa: E402
 from app.identity.display_names import DISPLAY_NAME_TAKEN  # noqa: E402
 from app.identity.routes import profile as profile_routes  # noqa: E402
 from app.identity.routes import session as session_routes  # noqa: E402
-from helpers import fake_request  # noqa: E402
+from helpers import fake_request, register_verified  # noqa: E402
 from app.schemas import RegisterRequest  # noqa: E402
 from test_phase5_account_settings import FakeConn, no_db  # noqa: E402
 
@@ -69,7 +71,7 @@ def test_availability_rejects_bad_format_without_touching_the_db(name: str) -> N
 def test_availability_reports_only_available_and_reason() -> None:
     def taken(sql: str, params: tuple[Any, ...]) -> Any:
         assert "LOWER(TRIM(username)) = LOWER(TRIM(%s))" in sql
-        return [{"?column?": 1}]
+        return [{"id": BUYER_ID}]
 
     res = profile_routes.display_name_available(fake_request(), "rizkypratama", FakeConn(taken))  # type: ignore[arg-type]
     assert res.model_dump() == {"available": False, "reason": DISPLAY_NAME_TAKEN}
@@ -91,17 +93,19 @@ def test_availability_is_rate_limited_per_client() -> None:
 
 def test_register_rejects_taken_display_name_with_409() -> None:
     def handler(sql: str, params: tuple[Any, ...]) -> Any:
-        if sql.startswith("SELECT id FROM public.users WHERE LOWER(email)"):
+        if sql.startswith("SELECT * FROM public.users WHERE LOWER(email)"):
             return []
-        if sql.startswith("SELECT 1 FROM public.users"):
-            return [{"?column?": 1}]
+        if sql.startswith("SELECT * FROM public.users WHERE LOWER(TRIM(username))"):
+            return [{"id": BUYER_ID}]
         return no_db(sql, params)
 
     with pytest.raises(HTTPException) as ctx:
-        session_routes.register(
-            RegisterRequest(email="new@x.id", username="rizkypratama", password="pw123456"),
-            fake_request(),
-            FakeConn(handler),  # type: ignore[arg-type]
+        asyncio.run(
+            session_routes.register(
+                RegisterRequest(email="new@x.id", username="rizkypratama", password="pw123456"),
+                fake_request(),
+                lambda: nullcontext(FakeConn(handler)),  # type: ignore[arg-type,return-value]
+            )
         )
     assert ctx.value.status_code == 409 and ctx.value.detail == DISPLAY_NAME_TAKEN
 
@@ -172,10 +176,8 @@ class Phase14DisplayNameDbTests(unittest.TestCase):
             return profile_routes.display_name_available(fake_request(), name, conn)
 
     def register(self, email: str, username: str) -> Any:
-        with self.request_conn() as conn:
-            return session_routes.register(
-                RegisterRequest(email=email, username=username, password="pw123456"), fake_request(), conn
-            )
+        user_id = register_verified(self.request_conn, email, username)
+        return SimpleNamespace(user=SimpleNamespace(username=self.load_user(user_id)["username"]))
 
     def assert_409(self, fn: Any, *args: Any) -> None:
         with self.assertRaises(HTTPException) as ctx:

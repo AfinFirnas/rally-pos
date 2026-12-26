@@ -14,7 +14,7 @@ export const StampCollection: React.FC<{ albums: readonly EventAlbumEntry[] }> =
         <Stamp className="mx-auto h-8 w-8 text-ink-dim" aria-hidden="true" />
         <p className="mt-3 text-sm font-semibold text-ink">No stamps yet</p>
         <p className="mx-auto mt-1 max-w-sm text-xs text-ink-muted">
-          Check in to an event for your first stamp, then collect one at every booth you buy from.
+          Your first purchase at an event brings your first stamp. Collect one more at every booth you buy from.
         </p>
         <Link to="/events" className="tm-btn-primary mt-5 min-h-[44px] px-5 text-sm">
           Browse events
@@ -44,7 +44,7 @@ export const StampCollection: React.FC<{ albums: readonly EventAlbumEntry[] }> =
             <ul className="mt-4 grid grid-cols-3 gap-3 sm:grid-cols-5 lg:grid-cols-7">
               {ordered.map((stamp) => {
                 const booth = stamp.tenant_event_id ? boothById.get(stamp.tenant_event_id) : undefined;
-                const name = booth?.brand_name ?? (stamp.stamp_type === 'checkin' ? 'Event Check-In' : 'Booth stamp');
+                const name = booth?.brand_name ?? (stamp.stamp_type === 'checkin' ? 'Joined event' : 'Booth stamp');
                 return (
                   <li key={stamp.id} className="min-w-0 text-center">
                     <div className="aspect-square overflow-hidden rounded-2xl border border-line-strong bg-recess">

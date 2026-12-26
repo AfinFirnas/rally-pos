@@ -46,7 +46,7 @@ export const CREATE_EVENT_PROVIDER_OPTIONS: ReadonlyArray<{
   title: string;
   detail: string;
 }> = [
-  { id: 'none', title: 'None (RallyPOS Codes Only)', detail: 'Visitors check in with RallyPOS ticket codes.' },
+  { id: 'none', title: 'None (RallyPOS Codes Only)', detail: 'No outside ticketing. RallyPOS codes only.' },
   { id: 'kyuucon_2026', title: 'KYUUCON 2026', detail: 'Built-in External Ticket Lookup API.' },
   { id: 'custom_rest', title: 'Custom REST API', detail: 'Any HTTPS ticketing API, dot-path mapping.' },
   { id: 'mock', title: 'Mock / Demo (Built-in)', detail: 'KYUUCON look-alike. No network, no key.' },

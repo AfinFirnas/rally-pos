@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator
-from contextlib import ExitStack
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, ExitStack, contextmanager
 from typing import Any
 
 from fastapi import HTTPException, status
@@ -54,6 +54,15 @@ def get_db() -> Iterator[Connection[dict[str, Any]]]:
                 detail=DATABASE_UNAVAILABLE_MESSAGE,
             ) from exc
         yield conn
+
+
+DbScope = Callable[[], AbstractContextManager[Connection[dict[str, Any]]]]
+
+
+def get_db_scope() -> DbScope:
+    """`with db() as conn:` for a route that also waits for something slow (an
+    email server) and must not hold one of the few connections meanwhile."""
+    return contextmanager(get_db)
 
 
 def check_database_health() -> bool:

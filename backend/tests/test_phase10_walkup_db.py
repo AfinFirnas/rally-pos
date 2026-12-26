@@ -122,7 +122,7 @@ class Phase10WalkUpDbTests(unittest.TestCase):
         user_id = str(uuid.uuid4())
         suffix = uuid.uuid4().hex[:8]
         self.run_sql(
-            "INSERT INTO public.users (id, email, username, password_hash) VALUES (%s, %s, %s, 'DEMO_HASH_test')",
+            "INSERT INTO public.users (id, email, username, password_hash, email_verified_at) VALUES (%s, %s, %s, 'DEMO_HASH_test', NOW())",
             (user_id, f"walkup-{suffix}@test.local", f"Walker{suffix}"),
         )
         self.run_sql(
@@ -238,7 +238,7 @@ class Phase10WalkUpDbTests(unittest.TestCase):
         self.assertEqual(row["claim_token"], res.claim_token)
         self.assertIsNone(row["claimed_at"])
         ttl = (row["claim_expires_at"] - row["created_at"]).total_seconds()
-        self.assertAlmostEqual(ttl, 180, delta=1)
+        self.assertAlmostEqual(ttl, 15 * 60, delta=1)
         # Server-side pricing still applies; booth books the revenue now.
         self.assertEqual(row["actual_amount_idr"], 75_000)
         self.assertEqual(row["leaderboard_amount_idr"], 75_000)

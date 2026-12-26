@@ -9,7 +9,7 @@ export const CHECK_IN_MODE_LABELS: Record<CheckInMode, string> = {
 const OPTIONS: ReadonlyArray<{ mode: CheckInMode; detail: string }> = [
   {
     mode: 'open',
-    detail: 'Wristband or free entry. Visitors join with their first purchase; a ticket only adds a badge.',
+    detail: 'Recommended. Buyers join and rank with their first purchase, no check-in. A ticket only adds a badge.',
   },
   {
     mode: 'ticket_required',

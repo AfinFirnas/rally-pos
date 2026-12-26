@@ -175,7 +175,7 @@ def test_claim_tokens_are_high_entropy_and_url_safe() -> None:
     for token in tokens:
         assert len(token) == 32
         assert all(c.isalnum() or c in "-_" for c in token)
-    assert CLAIM_TTL.total_seconds() == 180
+    assert CLAIM_TTL.total_seconds() == 15 * 60
 
 
 def test_sse_types_and_public_handle() -> None:

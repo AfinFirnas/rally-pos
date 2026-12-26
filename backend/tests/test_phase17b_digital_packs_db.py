@@ -191,7 +191,7 @@ class Phase17bDbTests(unittest.TestCase):
     def visitor(self, name: str = "PackFan") -> dict[str, str]:
         ids = {"user": str(uuid.uuid4()), "qr": f"EV-{uuid.uuid4().hex[:6].upper()}"}
         self.sql(
-            "INSERT INTO public.users (id, email, username, password_hash) VALUES (%s, %s, %s, 'DEMO_HASH_test')",
+            "INSERT INTO public.users (id, email, username, password_hash, email_verified_at) VALUES (%s, %s, %s, 'DEMO_HASH_test', NOW())",
             (ids["user"], f"{name.lower()}@test.local", name),
         )
         self.sql(

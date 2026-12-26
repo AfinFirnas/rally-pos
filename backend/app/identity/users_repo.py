@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from psycopg import Connection, Cursor, errors as pg_errors
@@ -21,6 +21,10 @@ Row = dict[str, Any]
 # Columns update_user() may set. Never built from user input: this list is the
 # only source of column names in the dynamic SET clause.
 _UPDATABLE_COLUMNS = frozenset({"username", "anonymous_leaderboard", "avatar_url", "active_view_mode"})
+
+
+# How long a sign-up without a confirmed email keeps its display name.
+UNVERIFIED_NAME_HOLD = timedelta(hours=24)
 
 
 # ----------------------------------------------------------------------------
@@ -54,28 +58,39 @@ def find_by_email(cur: Cursor[Row], email: str) -> Row | None:
     return attach_roles_one(cur, cur.fetchone())
 
 
+def is_email_verified(user: Row) -> bool:
+    """Everybody is until migration 019 adds the column."""
+    return "email_verified_at" not in user or user["email_verified_at"] is not None
+
+
 def email_taken(cur: Cursor[Row], email: str) -> bool:
-    cur.execute("SELECT id FROM public.users WHERE LOWER(email) = %s LIMIT 1", (email.lower(),))
-    return cur.fetchone() is not None
+    """Somebody proved this address is theirs. A sign-up that never entered
+    its code does not count: see drop_unverified_sign_ups()."""
+    cur.execute("SELECT * FROM public.users WHERE LOWER(email) = %s", (email.lower(),))
+    return any(is_email_verified(row) for row in cur.fetchall())
 
 
-def display_name_taken(cur: Cursor[Row], name: str, exclude_user_id: Any = None) -> bool:
-    """Case-insensitive, whitespace-insensitive (idx_users_display_name_lower)."""
-    if exclude_user_id is None:
-        cur.execute(
-            "SELECT 1 FROM public.users WHERE LOWER(TRIM(username)) = LOWER(TRIM(%s)) LIMIT 1",
-            (name,),
-        )
-    else:
-        cur.execute(
-            """
-            SELECT 1 FROM public.users
-            WHERE LOWER(TRIM(username)) = LOWER(TRIM(%s)) AND id <> %s
-            LIMIT 1
-            """,
-            (name, exclude_user_id),
-        )
-    return cur.fetchone() is not None
+def display_name_taken(
+    cur: Cursor[Row], name: str, exclude_user_id: Any = None, *, except_unverified_email: str | None = None
+) -> bool:
+    """Case-insensitive, whitespace-insensitive (idx_users_display_name_lower).
+
+    Not taken by an abandoned sign-up, nor by an unconfirmed one with
+    `except_unverified_email`: signing up again replaces it.
+    """
+    cur.execute("SELECT * FROM public.users WHERE LOWER(TRIM(username)) = LOWER(TRIM(%s))", (name,))
+    for row in cur.fetchall():
+        if str(row["id"]) == str(exclude_user_id) or _abandoned(row):
+            continue
+        if except_unverified_email and not is_email_verified(row) and row["email"].lower() == except_unverified_email:
+            continue
+        return True
+    return False
+
+
+def _abandoned(user: Row) -> bool:
+    """A sign-up nobody confirmed: it no longer keeps its display name."""
+    return not is_email_verified(user) and user["created_at"] < datetime.now(timezone.utc) - UNVERIFIED_NAME_HOLD
 
 
 def find_by_kyuucon_sub(cur: Cursor[Row], sub: str) -> Row | None:
@@ -95,19 +110,21 @@ def insert_visitor(
     email: str,
     username: str,
     password_hash: str,
+    email_verified: bool,
     kyuucon_sub: str | None = None,
 ) -> Row:
     """Create a Visitor account (view mode 'buyer', buyer role) and return it with roles.
 
+    Without `email_verified` it cannot sign in until its emailed code is entered.
     `kyuucon_sub` is only written when given, so databases without migration
     013 can still register password accounts.
     """
-    columns = ["id", "email", "username", "password_hash"]
-    values: list[Any] = [str(uuid.uuid4()), email, username, password_hash]
+    now = datetime.now(timezone.utc)
+    columns = ["id", "email", "username", "password_hash", "email_verified_at"]
+    values: list[Any] = [str(uuid.uuid4()), email, username, password_hash, now if email_verified else None]
     if kyuucon_sub is not None:
         columns.append("kyuucon_sub")
         values.append(kyuucon_sub)
-    now = datetime.now(timezone.utc)
     placeholders = ", ".join(["%s"] * len(columns))
     cur.execute(
         f"""
@@ -124,6 +141,48 @@ def insert_visitor(
     created = cur.fetchone()
     grant_role(cur, user_id=created["id"], role=BUYER)
     return attach_roles_one(cur, created)
+
+
+# An unverified account never had a session, so nothing belongs to it.
+
+
+def drop_unverified_sign_ups(cur: Cursor[Row], email: str, *, except_user_id: Any = None) -> None:
+    """Make room for a new sign-up with this address."""
+    cur.execute(
+        """
+        DELETE FROM public.users
+        WHERE LOWER(email) = %s AND email_verified_at IS NULL AND id IS DISTINCT FROM %s::UUID
+        """,
+        (email.lower(), except_user_id),
+    )
+
+
+def free_abandoned_display_name(cur: Cursor[Row], name: str) -> None:
+    cur.execute("SELECT * FROM public.users WHERE LOWER(TRIM(username)) = LOWER(TRIM(%s))", (name,))
+    for row in cur.fetchall():
+        if _abandoned(row):
+            cur.execute("DELETE FROM public.users WHERE id = %s AND email_verified_at IS NULL", (row["id"],))
+
+
+def set_unverified_email(cur: Cursor[Row], user_id: Any, email: str) -> Row | None:
+    """Correct a mistyped address before it was confirmed."""
+    cur.execute(
+        """
+        UPDATE public.users SET email = %s
+        WHERE id = %s AND email_verified_at IS NULL
+        RETURNING *
+        """,
+        (email.lower(), user_id),
+    )
+    return cur.fetchone()
+
+
+def mark_email_verified(cur: Cursor[Row], user_id: Any) -> Row | None:
+    cur.execute(
+        "UPDATE public.users SET email_verified_at = COALESCE(email_verified_at, NOW()) WHERE id = %s RETURNING *",
+        (user_id,),
+    )
+    return cur.fetchone()
 
 
 def update_user(cur: Cursor[Row], user_id: Any, changes: Mapping[str, Any]) -> Row | None:

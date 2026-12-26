@@ -10,9 +10,11 @@ import React, {
 import { eventsApi } from '../features/events/eventsApi';
 import { organizerApi } from '../features/events/organizerApi';
 import { NEW_PASSWORD_MIN_LENGTH, normalizeDisplayName } from '../features/identity/accountSettings';
+import type { PendingVerification } from '../features/identity/emailVerification';
 import {
   identityApi,
   type DemoPresetRole,
+  type SignInOutcome,
   type UpdateProfileRequest,
 } from '../features/identity/identityApi';
 import type { DemoKyuuconAccount } from '../features/identity/kyuuconSso';
@@ -63,6 +65,7 @@ import type {
   JoinEventResult,
   LoginPayload,
   RegisterPayload,
+  SignInResult,
 } from './appContextTypes';
 
 export type { DemoPresetRole } from '../features/identity/identityApi';
@@ -289,8 +292,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [persistSessionUser, refreshDataset]
   );
 
+  /** Opens the session, or hands on that the account needs its emailed code. */
+  const adoptSignIn = useCallback(
+    async (outcome: SignInOutcome): Promise<SignInResult> => {
+      if (outcome.kind === 'session') {
+        return { kind: 'session', user: await adoptSignedInUser(outcome.auth.user) };
+      }
+      setIsFallbackMode(apiClient.isFallbackActive());
+      return outcome;
+    },
+    [adoptSignedInUser]
+  );
+
   const registerWithEmail = useCallback(
-    async ({ email, username, password }: RegisterPayload): Promise<User> => {
+    async ({ email, username, password }: RegisterPayload): Promise<SignInResult> => {
       const normalizedEmail = email.trim().toLowerCase();
       if (!normalizedEmail || !normalizedEmail.includes('@')) {
         throw new Error('Please enter a valid email address.');
@@ -299,18 +314,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (password.length < NEW_PASSWORD_MIN_LENGTH) {
         throw new Error(`Password must be at least ${NEW_PASSWORD_MIN_LENGTH} characters.`);
       }
-      const { user } = await identityApi.register({
-        email: normalizedEmail,
-        username: cleanUsername,
-        password,
-      });
-      return adoptSignedInUser(user);
+      return adoptSignIn(
+        await identityApi.register({ email: normalizedEmail, username: cleanUsername, password })
+      );
     },
-    [adoptSignedInUser]
+    [adoptSignIn]
   );
 
   const loginWithEmail = useCallback(
-    async ({ email, password }: LoginPayload): Promise<User> => {
+    async ({ email, password }: LoginPayload): Promise<SignInResult> => {
       const normalizedEmail = email.trim().toLowerCase();
       if (!normalizedEmail || !normalizedEmail.includes('@')) {
         throw new Error('Please enter a valid email address.');
@@ -318,7 +330,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (password.length < 1) {
         throw new Error('Please enter your password.');
       }
-      const { user } = await identityApi.login({ email: normalizedEmail, password });
+      return adoptSignIn(await identityApi.login({ email: normalizedEmail, password }));
+    },
+    [adoptSignIn]
+  );
+
+  const verifyEmailOtp = useCallback(
+    async (pending: PendingVerification, code: string): Promise<User> => {
+      const { user } = await identityApi.verifyEmailOtp(pending, code);
       return adoptSignedInUser(user);
     },
     [adoptSignedInUser]
@@ -350,25 +369,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const completeKyuuconLoginTicket = useCallback(
-    async (loginTicket: string): Promise<User> => {
-      const { user } = await identityApi.redeemKyuuconLoginTicket(loginTicket);
-      return adoptSignedInUser(user);
-    },
-    [adoptSignedInUser]
+    async (loginTicket: string): Promise<SignInResult> =>
+      adoptSignIn(await identityApi.redeemKyuuconLoginTicket(loginTicket)),
+    [adoptSignIn]
   );
 
   const finishKyuuconOnboarding = useCallback(
-    async (onboardingToken: string, displayName: string): Promise<User> => {
-      const { user } = await identityApi.completeKyuuconSignIn(onboardingToken, displayName);
-      return adoptSignedInUser(user);
-    },
-    [adoptSignedInUser]
+    async (onboardingToken: string, displayName: string, email?: string): Promise<SignInResult> =>
+      adoptSignIn(await identityApi.completeKyuuconSignIn(onboardingToken, displayName, email)),
+    [adoptSignIn]
   );
 
   const demoKyuuconSignIn = useCallback(
     async (account: DemoKyuuconAccount) => {
       const outcome = identityApi.demoKyuuconSignIn(account);
-      if (outcome.kind === 'onboarding') return outcome;
+      if (outcome.kind !== 'session') return outcome;
       const user = await adoptSignedInUser(outcome.auth.user);
       return { kind: 'session' as const, user, linked: outcome.linked };
     },
@@ -651,6 +666,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     () => ({
       registerWithEmail,
       loginWithEmail,
+      verifyEmailOtp,
+      resendEmailOtp: identityApi.resendEmailOtp,
       loginWithGoogle,
       loginWithDemoAccount,
       beginKyuuconSignIn,
@@ -678,6 +695,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [
       registerWithEmail,
       loginWithEmail,
+      verifyEmailOtp,
       loginWithGoogle,
       loginWithDemoAccount,
       beginKyuuconSignIn,

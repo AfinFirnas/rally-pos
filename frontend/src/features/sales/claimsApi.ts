@@ -31,7 +31,7 @@ export const claimsApi = {
 
   /**
    * Booth owner / organizer: undo a (sniped) walk-up claim, reverse the
-   * visitor's credit and booth stamp, and get a fresh 3-minute claim token.
+   * visitor's credit and booth stamp, and get a fresh 15-minute claim token.
    * Also re-issues an expired, never-claimed Claim QR.
    */
   async revokeOrderClaim(orderId: string, actorUserId?: string): Promise<RevokeClaimResponse> {

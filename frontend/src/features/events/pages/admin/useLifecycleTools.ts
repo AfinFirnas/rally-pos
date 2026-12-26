@@ -50,10 +50,8 @@ export function useLifecycleTools({
   const [newEventVenue, setNewEventVenue] = useState('');
   // Phase 15: optional 3rd-party ticketing API, saved with the new event.
   const [newEventTicketing, setNewEventTicketing] = useState<CreateEventTicketingDraft>(EMPTY_CREATE_EVENT_TICKETING);
-  // Follows the ticketing choice until the organizer picks a mode.
-  const [chosenCheckInMode, setNewEventCheckInMode] = useState<CheckInMode | null>(null);
-  const newEventCheckInMode: CheckInMode =
-    chosenCheckInMode ?? (newEventTicketing.provider === 'none' ? 'open' : 'ticket_required');
+  // Tickets are the organizer's own choice, whatever the ticketing API.
+  const [newEventCheckInMode, setNewEventCheckInMode] = useState<CheckInMode>('open');
   const [newMeetupLocations, setNewMeetupLocations] = useState<string[]>([
     ...DEFAULT_MEETUP_LOCATIONS,
   ]);
@@ -151,7 +149,7 @@ export function useLifecycleTools({
       setNewMeetupLocations([...DEFAULT_MEETUP_LOCATIONS]);
       setNewMeetupLocationInput('');
       setNewEventTicketing(EMPTY_CREATE_EVENT_TICKETING);
-      setNewEventCheckInMode(null);
+      setNewEventCheckInMode('open');
       await soundFeedback.playSuccessChime(false);
       showToast(
         newEvent.ticketing_provider_type

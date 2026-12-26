@@ -187,7 +187,7 @@ const BoothStampCard: React.FC<BoothStampCardProps> = memo(
 );
 BoothStampCard.displayName = 'BoothStampCard';
 
-/** Stamp #1 before the visitor joined an open event. */
+/** Stamp #1 before the visitor joined an open event: the first purchase brings it. */
 const FirstPurchaseCard: React.FC = () => (
   <div className="flex flex-col items-center justify-between rounded-2xl border border-line bg-recess/70 p-3 text-center">
     <div className="flex w-full items-center justify-between text-[11px] font-semibold">
@@ -198,7 +198,7 @@ const FirstPurchaseCard: React.FC = () => (
       <Lock className="h-6 w-6" aria-hidden="true" />
     </div>
     <div className="w-full">
-      <p className="truncate text-xs font-bold text-ink sm:text-sm">Event Check-In</p>
+      <p className="truncate text-xs font-bold text-ink sm:text-sm">Joined Event</p>
       <p className="mt-0.5 truncate text-[11px] text-ink-muted">First purchase</p>
     </div>
   </div>
@@ -210,19 +210,19 @@ const CheckInStampCard: React.FC<{ checkInStamp: EventStamp | null }> = ({ check
       <span className="font-mono text-brand-highlight">#01</span>
       <span className="inline-flex items-center gap-0.5 text-success-300">
         <CheckCircle2 className="h-3 w-3" />
-        Checked In
+        Joined
       </span>
     </div>
     <div className="my-2.5 flex aspect-square w-full max-w-[96px] items-center justify-center rounded-2xl border-2 border-dashed border-accent-400/60 bg-accent-500/20 text-accent-200">
       <div className="text-center">
         <CheckCircle2 className="mx-auto h-8 w-8 text-success-400" />
         <span className="mt-1 block text-[10px] font-extrabold uppercase tracking-wide">
-          Check-In
+          Joined
         </span>
       </div>
     </div>
     <div className="w-full">
-      <p className="truncate text-xs font-bold text-ink sm:text-sm">Event Check-In</p>
+      <p className="truncate text-xs font-bold text-ink sm:text-sm">Joined Event</p>
       <p className="mt-0.5 truncate text-[11px] text-ink-muted tabular-nums">
         {checkInStamp
           ? new Date(checkInStamp.unlocked_at).toLocaleTimeString('id-ID', {

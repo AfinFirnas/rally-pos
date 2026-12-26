@@ -239,7 +239,52 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\018_phase20_al
 
 It prints `Migration 018 verified: ...`.
 
+#### Email verification codes (migration 019)
+
+Phase 21 adds `users.email_verified_at` and the table `email_otp_codes`. Every account that exists when the migration runs counts as verified, so nobody is locked out. New accounts start unverified and get a session only after entering the 6-digit code from their email.
+
+Update the API first, then run the migration. Until it has run, existing accounts sign in as before and new sign-ups answer `503`. It runs in one transaction and can run again at any time without verifying accounts that are still waiting. Back up first, then:
+
+```powershell
+pg_dump -U postgres -d rallypos -Fc -f rallypos_before_019.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\019_phase21_email_otp_verification.sql
+```
+
+It prints `Migration 019 verified: ...`. Then set up Gmail below.
+
 > **Live updates** (`GET /api/events/{event_id}/stream`) use an in-process pub/sub hub, so run a single uvicorn worker (the default) or add a shared broker before scaling out.
+
+#### Send the codes with Gmail
+
+With `APP_ENV=development` no email is sent: the code appears in the server's log (`EMAIL_DELIVERY_MODE=console`). To send real emails:
+
+1. Sign in to the Gmail account that should send them. A separate account for RallyPOS is safer than a personal one.
+2. Turn on **2-Step Verification** at <https://myaccount.google.com/security>. App Passwords do not exist without it.
+3. Open <https://myaccount.google.com/apppasswords>, name the password `RallyPOS` and press **Create**. Google shows 16 letters once. Google Workspace administrators can forbid App Passwords; then use another account.
+4. Put this in `backend/.env`:
+
+   ```env
+   EMAIL_DELIVERY_MODE=smtp
+   SMTP_HOST=smtp.gmail.com
+   SMTP_PORT=465
+   SMTP_USERNAME=your.account@gmail.com
+   SMTP_APP_PASSWORD=abcd efgh ijkl mnop
+   SMTP_FROM_NAME=RallyPOS
+   SMTP_FROM_EMAIL=your.account@gmail.com
+   ```
+
+   Spaces in the App Password do not matter. If the network blocks port 465, use `SMTP_PORT=587` (STARTTLS).
+5. Restart the API and create an account with an address you can read.
+
+If no email arrives, the server's log says why, without the password:
+
+| Log | What to do |
+| --- | --- |
+| `Email is not set up. Missing in backend/.env: ...` | Fill in the settings it names. |
+| `The SMTP server refused SMTP_USERNAME / SMTP_APP_PASSWORD` | Create a new App Password. The normal Gmail password never works here. |
+| `Verification email not sent: TimeoutError` | The network blocks the port: try the other one. |
+
+A personal Gmail account sends about 500 emails a day, Google Workspace about 2,000. For a larger event use an email provider: any SMTP server works with the same settings. Changing the Google password deletes its App Passwords.
 
 ### 5. Start the Development Server
 
@@ -283,7 +328,9 @@ Interactive OpenAPI docs are available at `http://localhost:8000/docs` (only wit
 
   `--forwarded-allow-ips` is the address of **your proxy**, never `*`: with `*` anybody can invent an address and slip past the limits.
 - [ ] The database user owns only this database (no superuser), and PostgreSQL is not reachable from the internet.
-- [ ] Migrations up to 018 applied.
+- [ ] Migrations up to 019 applied.
+- [ ] `EMAIL_DELIVERY_MODE=smtp` with the `SMTP_*` settings, tried with a real sign-up. Without them nobody new can sign up. The sender's daily limit covers the visitors you expect.
+- [ ] `ENABLE_GOOGLE_SSO` unset or `false`.
 - [ ] No event still has the old default Void PIN, which every booth could read on its own void screen. New events get a random one; for older events:
 
   ```sql
@@ -393,6 +440,7 @@ python -m unittest discover -s tests -v
 - **Photo Packs (Phase 17b):** `/api/collection/*` needs an active entitlement for that album (or owning its booth); unpaid, revoked and unknown packs all answer the same `403`. Entitlements are written in the sale's or claim's own transaction and revoked by a void. Album titles, photo counts and previews never appear on public or visitor endpoints, and organizers see storage sizes only.
 - **Role-Based Access (Phase 2):** Every guard reads `user_role_assignments`: organizer endpoints need the global `organizer` role, booth endpoints `merchant` or `organizer`. A deferred constraint trigger keeps `active_view_mode = 'merchant'` limited to users holding the global `merchant` role.
 - **Single-Claim Tickets:** `POST /api/events/{event_id}/check-in` locks ticket codes (`TKT-DEMO-BYR`, `TKT-DEMO-SLR`, and organizer-generated batches) with `FOR UPDATE` and mints unique `EV-XXXXXX` Event Pass IDs. Wrong codes are limited per account and per address.
+- **Email Codes (Phase 21):** a new account has no session until its 6-digit code is entered. Codes are stored as an HMAC, last 10 minutes, work once and lock after 5 wrong tries; a new one ends the earlier ones. 60 seconds between codes, 5 in 15 minutes per address. A KYUUCON sign-in skips the code only if KYUUCON verified the address. Google sign-in is off (`404`).
 - **Rate Limits (Phase 18):** sign-in, registration, password changes, SSO, ticket codes, Void PINs, claims, pass lookups and meetup posts are limited in `app/limits.py`. The `Retry-After` header says how long to wait.
 - **Who Sees What (Phase 18):** signed-out callers get the basic details of active events only; booths see their own sales and the visitors they served, without pass codes; people who chose Anonymous appear under a different random id per event. A booth menu needs a check-in.
 - **Outgoing Requests (Phase 18):** ticketing endpoints must be public `https://` addresses. The address is checked and then used for that very connection, redirects are not followed, and answers over 256 KB are refused.

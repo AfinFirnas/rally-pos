@@ -13,8 +13,8 @@ _EMAIL_RE = re.compile(
     r"[^\s@\"(),:;<>\[\]\\\x00-\x1f\x7f]{1,64}@"
     r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}"
 )
-# ".invalid" can never receive mail. RallyPOS stores such addresses for KYUUCON
-# accounts without an email, so nobody may register one first.
+# ".invalid" can never receive mail. Older KYUUCON accounts without an email have
+# such an address, so nobody may register one.
 _RESERVED_SUFFIX = ".invalid"
 
 

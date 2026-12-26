@@ -80,6 +80,11 @@ export interface UserRecord {
    * never returns it; it sends `kyuucon_linked` instead.
    */
   kyuucon_sub?: string | null;
+  /**
+   * Phase 21 (Demo Mode dataset only): null while the account waits for the
+   * code sent to its email. Missing = verified (older saves, seeded accounts).
+   */
+  email_verified_at?: string | null;
   created_at: string;
   updated_at: string;
 }

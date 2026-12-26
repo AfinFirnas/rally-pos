@@ -75,7 +75,7 @@ export function eventTicketCta(input: {
     message:
       input.ticketCount === 0
         ? 'No Event Ticket Codes yet. Visitors and booths need one to check in.'
-        : 'Ready for check-in? Generate more Event Ticket Codes.',
+        : 'Need more Event Ticket Codes? Generate them here.',
     buttonLabel: 'Generate Ticket Codes',
   };
 }

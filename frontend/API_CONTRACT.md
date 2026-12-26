@@ -85,8 +85,10 @@ Authenticate a user with email and password.
 }
 ```
 
+**Unverified email (`403`, Phase 21):** the password was right, but the account still has to enter its code. The body has `"code": "EMAIL_NOT_VERIFIED"` and the fields of the register answer below, so the app can open the code screen. A code is sent if none is waiting.
+
 ### `POST /api/auth/register`
-Create a new Attendee account (defaults to `active_view_mode: "buyer"`). Passwords need at least 8 characters (`422`).
+Create a new Attendee account (defaults to `active_view_mode: "buyer"`) and email it a 6-digit code. There is no session yet. Passwords need at least 8 characters (`422`).
 
 **Request Body:**
 ```json
@@ -97,13 +99,31 @@ Create a new Attendee account (defaults to `active_view_mode: "buyer"`). Passwor
 }
 ```
 
-**Response (`201 Created` / `200 OK`):**
+**Response (`201 Created`):**
 ```json
 {
-  "token": "eyJhbGciOiJIUzI1NiIs...",
-  "user": { "...User" }
+  "verification_required": true,
+  "email": "new.attendee@example.com",
+  "verification_token": "eyJhbGciOiJIUzI1NiIs...",
+  "code_sent": true,
+  "expires_in_seconds": 600,
+  "resend_available_in_seconds": 60
 }
 ```
+`verification_token` names this sign-up for 24 hours. It is not a session: send it with the two calls below. `code_sent` is `false` when the email could not be sent; offer *Resend*.
+
+### `POST /api/auth/verify-email-otp`
+Body: `{ "email": "...", "otp": "012345", "verification_token": "..." }`. Verifies the email and answers like login (`{ token, user }`).
+
+Errors have a `code`: `400 OTP_INVALID` (with `attempts_left`), `400 OTP_EXPIRED`, `400 OTP_LOCKED` (5 wrong codes), `409 SIGN_UP_ENDED` (register again), `409 EMAIL_ALREADY_VERIFIED` (sign in).
+
+### `POST /api/auth/resend-email-otp`
+Body: `{ "email": "...", "verification_token": "...", "new_email": "optional corrected address" }`. Sends a new code; earlier ones stop working. Response: `{ "ok": true, "email": "...", "expires_in_seconds": 600, "resend_available_in_seconds": 60 }`.
+
+Errors: `429 OTP_COOLDOWN` / `429 OTP_RATE_LIMITED` with `retry_after_seconds`, `409 EMAIL_TAKEN`, `503 EMAIL_SEND_FAILED` / `503 EMAIL_UNAVAILABLE`.
+
+### `/api/auth/google`, `/api/auth/google/start`, `/api/auth/google/callback`
+`404 GOOGLE_SSO_DISABLED` while `ENABLE_GOOGLE_SSO=false`, the default. The app hides its button unless `VITE_ENABLE_GOOGLE_SSO=true`.
 
 ### `POST /api/auth/demo`
 Launch an interactive demo account session (optional server support; handled locally if absent).
@@ -293,7 +313,7 @@ Totals are kept in `event_user_standings` and recomputed from the visitor's own 
 
 Every account has a permanent **User QR**, `user.user_qr_code` (`RP-` and 12 hex digits). Only its owner ever receives it. Booths can scan it at every event.
 
-A ticket stays optional at open events: checking in with one sets `participant.is_verified_attendee`, the **Verified Attendee** badge. Turning on external ticket verification (6b) switches the event to `ticket_required`. Passes created while an event was open stay valid after a switch.
+A ticket stays optional at open events: checking in with one sets `participant.is_verified_attendee`, the **Verified Attendee** badge. External ticket verification (6b) does not change the mode: at an open event it only checks the tickets people add. Choose `ticket_required` yourself to require them. Passes created while an event was open stay valid after a switch.
 
 ### `POST /api/events/:eventId/check-in`
 Claim an Event Ticket Code (`TKT-...`), mint a cryptographic `EV-XXXXXX` QR pass and unlock Stamp #1 (`stamp_type: "checkin"`). A **merchant** ticket also registers this event's booth (`TenantEvent`) for the caller's brand:
@@ -1070,6 +1090,7 @@ Over a limit the API answers `429` with `Retry-After` (seconds) and a message to
 | --- | --- | --- |
 | Failed sign-ins | 10 in 5 minutes from one address, 50 in 30 minutes from anywhere | 300 in 5 minutes |
 | New accounts | - | 120 in 10 minutes |
+| Verification codes sent | 1 in 60 seconds, 5 in 15 minutes and 20 in 24 hours per email address | 60 in 15 minutes |
 | Wrong ticket codes | 10 in 10 minutes | 200 in 10 minutes |
 | Wrong Void PINs | 5 in a minute, 20 in an hour | - |
 | Check-ins / receipt claims | 30 in 10 minutes / 30 in 5 minutes | - |

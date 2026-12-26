@@ -140,6 +140,14 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
   const openEnlargedQr = useCallback(() => setEnlargedQrOpen(true), []);
   const openScanReceipt = useCallback(() => setScanReceiptOpen(true), []);
 
+  if (!qrCode && open && event.status === 'active') {
+    // Only an API from before the User QR (migration 017) leaves it out.
+    return (
+      <p role="status" className="rounded-2xl border border-line bg-surface/95 p-8 text-center text-sm text-ink-muted">
+        Your QR is not available right now. No check-in is needed: ask the booth for a Claim QR when you pay.
+      </p>
+    );
+  }
   if (!qrCode || (!participant && event.status !== 'active')) {
     return (
       <div className="rounded-2xl border border-line bg-surface/95 p-8 text-center">
@@ -147,7 +155,7 @@ export const BuyerDashboardPanel: React.FC<BuyerDashboardPanelProps> = ({
         <h2 className="mt-3 text-lg font-bold text-ink">Event Pass Inactive</h2>
         <p className="mx-auto mt-1 max-w-sm text-xs text-ink-muted">
           {event.status === 'active'
-            ? 'Complete Event Check-In with your Event Ticket Code to receive your Visitor Checkout QR and Stamp #1.'
+            ? 'This event needs a ticket. Check in with your Event Ticket Code to receive your Visitor Checkout QR and Stamp #1.'
             : 'You did not take part in this event. Join a live one to start collecting stamps.'}
         </p>
         <Link

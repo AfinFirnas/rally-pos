@@ -1,8 +1,9 @@
 import React, { useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Calendar, HeartHandshake, Loader2, Lock, SearchX, Users } from 'lucide-react';
+import { ArrowLeft, Calendar, HeartHandshake, Loader2, Lock, SearchX, Trophy, Users } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { resolveBoothStampImage } from '../../../lib/stampBadge';
+import { publicLeaderboardPath } from '../../landing/landingRoutes';
 import type { SupporterScope } from '../../sales/supporterContracts';
 import { authPathFor } from '../../sales/walkUp';
 import { FanmeetPodium } from '../components/FanmeetPodium';
@@ -190,6 +191,14 @@ export const FanmeetView: React.FC<FanmeetViewProps> = ({
           to see your own standing.
         </p>
       )}
+
+      <Link
+        to={publicLeaderboardPath(booth.event_id)}
+        className="tm-btn-ghost min-h-[44px] w-full gap-2 px-4 text-xs"
+      >
+        <Trophy className="h-4 w-4" aria-hidden="true" />
+        Event leaderboard, all booths
+      </Link>
 
       {board && standing && (
         <YourStandingBar standing={standing} tiers={board.tiers} ended={!live && scope === 'event'} />

@@ -119,8 +119,8 @@ class Phase9HardeningDbTests(unittest.TestCase):
         suffix = uuid.uuid4().hex[:8]
         self.run_sql(
             """
-            INSERT INTO public.users (id, email, username, password_hash)
-            VALUES (%s, %s, %s, 'DEMO_HASH_test')
+            INSERT INTO public.users (id, email, username, password_hash, email_verified_at)
+            VALUES (%s, %s, %s, 'DEMO_HASH_test', NOW())
             """,
             (user_id, f"visitor-{suffix}@test.local", f"Visitor{suffix}"),
         )

@@ -11,6 +11,7 @@ userinfo, account resolution) runs through the real routes.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import os
 import sys
@@ -25,6 +26,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+from app.api_error import ApiError  # noqa: E402
 from helpers import fake_request  # noqa: E402
 
 TEST_DB_URL = os.getenv("RALLYPOS_TEST_DATABASE_URL", "").strip()
@@ -149,16 +151,16 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
     def redeem(self, ticket: str, browser: str = BROWSER) -> Any:
         from app.schemas import KyuuconSessionRequest
 
-        with self.request_conn() as conn:
-            return self.auth.kyuucon_session(KyuuconSessionRequest(login_ticket=ticket, browser_secret=browser), conn=conn)
+        payload = KyuuconSessionRequest(login_ticket=ticket, browser_secret=browser)
+        return asyncio.run(self.auth.kyuucon_session(payload, fake_request(), self.request_conn))
 
-    def complete(self, token: str, name: str, browser: str = BROWSER) -> Any:
+    def complete(self, token: str, name: str, browser: str = BROWSER, email: str | None = None) -> Any:
         from app.schemas import KyuuconCompleteRequest
 
-        with self.request_conn() as conn:
-            return self.auth.kyuucon_complete(
-                KyuuconCompleteRequest(onboarding_token=token, display_name=name, browser_secret=browser), conn=conn
-            )
+        payload = KyuuconCompleteRequest(
+            onboarding_token=token, display_name=name, browser_secret=browser, email=email
+        )
+        return asyncio.run(self.auth.kyuucon_complete(payload, fake_request(), self.request_conn))
 
     def assert_http(self, status: int, fn, *args: Any, **kwargs: Any) -> str:
         from fastapi import HTTPException
@@ -292,24 +294,57 @@ class Phase15KyuuconSsoDbTests(unittest.TestCase):
         self.assertNotIn("login_ticket", out)
         row = self.query_one("SELECT kyuucon_sub FROM public.users WHERE id = %s", (NADIA_ID,))
         self.assertIsNone(row["kyuucon_sub"])
-        created = self.complete(out["onboarding_token"], "NadiaKyuucon")
-        self.assertNotEqual(created.user.id, NADIA_ID)
-        # The unverified address is not stored either.
-        self.assertTrue(created.user.email.endswith("@sso.kyuucon.invalid"), created.user.email)
+        # Somebody else's address cannot be used for the new account either.
+        self.assertIn("already exists", self.assert_http(409, self.complete, out["onboarding_token"], "NadiaKyuucon"))
+
+        # An address of their own works, once its emailed code is entered.
+        waiting = self.complete(out["onboarding_token"], "NadiaKyuucon", email="Nadia.Own@test.id")
+        self.assertTrue(waiting.verification_required)
+        self.assertFalse(hasattr(waiting, "token"))
+        self.assertEqual(waiting.email, "nadia.own@test.id")
+        again = self.sign_in(nadia)
+        with self.assertRaises(ApiError) as caught:
+            self.redeem(again["login_ticket"])
+        self.assertEqual((caught.exception.status_code, caught.exception.code), (403, "EMAIL_NOT_VERIFIED"))
+
+        # KYUUCON verifying that same address later is as good as the code.
+        verified = self.account("ks_t_nadia", "Nadia", "nadia.own@test.id", verified=True)
+        session = self.redeem(self.sign_in(verified)["login_ticket"])
+        self.assertEqual(session.user.email, "nadia.own@test.id")
+        self.assertNotEqual(session.user.id, NADIA_ID)
+
+    def test_an_address_kyuucon_did_not_verify_gets_a_code(self) -> None:
+        nobody = self.account("ks_t_plain", "Plain", "plain@kyuucon.example", verified=False)
+        waiting = self.complete(self.sign_in(nobody)["onboarding_token"], "PlainOne")
+        self.assertEqual((waiting.verification_required, waiting.email), (True, "plain@kyuucon.example"))
+        row = self.query_one("SELECT email_verified_at FROM public.users WHERE kyuucon_sub = 'ks_t_plain'")
+        self.assertIsNone(row["email_verified_at"])
+
+        blank = self.account("ks_t_blank", "Blank", "not an address", verified=False)
+        token = self.sign_in(blank)["onboarding_token"]
+        with self.assertRaises(ApiError) as caught:
+            self.complete(token, "BlankOne")
+        self.assertEqual((caught.exception.status_code, caught.exception.code), (422, "EMAIL_REQUIRED"))
+        self.assertTrue(self.complete(token, "BlankOne", email="blank@test.id").verification_required)
+
+    def test_linking_confirms_an_unverified_sign_up(self) -> None:
+        self.run_sql(
+            """INSERT INTO public.users (email, username, password_hash)
+               VALUES ('waiting@kyuucon.example', 'WaitingOne', 'x')"""
+        )
+        out = self.sign_in(self.account("ks_t_waiting", "Waiting", "waiting@kyuucon.example"))
+        self.assertEqual(out.get("linked"), "1")
+        self.assertEqual(self.redeem(out["login_ticket"]).user.username, "WaitingOne")
 
     def test_sso_account_cannot_password_login(self) -> None:
         from app.schemas import LoginRequest
 
         acct = self.account("ks_t_nopw", "No Password", "nopw@kyuucon.example")
         self.complete(self.sign_in(acct)["onboarding_token"], "NoPasswordUser")
-        with self.request_conn() as conn:
-            self.assert_http(
-                401,
-                self.session_routes.login,
-                LoginRequest(email="nopw@kyuucon.example", password="OAUTH_KYUUCON"),
-                fake_request(),
-                conn,
-            )
+        payload = LoginRequest(email="nopw@kyuucon.example", password="OAUTH_KYUUCON")
+        self.assert_http(
+            401, lambda: asyncio.run(self.session_routes.login(payload, fake_request(), self.request_conn))
+        )
 
     def test_live_mode_exchange_sends_secret_and_verifier(self) -> None:
         """Live code path against an httpx.MockTransport KYUUCON."""

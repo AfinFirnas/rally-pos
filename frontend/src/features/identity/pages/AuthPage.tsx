@@ -20,8 +20,16 @@ import {
   displayNameCheckMessage,
   useDisplayNameAvailability,
 } from '../useDisplayNameAvailability';
-import { DemoKyuuconModal, KyuuconButton } from '../components/KyuuconSignIn';
+import { AlternativeSignIns } from '../components/AlternativeSignIns';
+import { DemoKyuuconModal } from '../components/KyuuconSignIn';
 import { DemoPresetPicker, DemoTicketHint } from '../components/DemoPresetPicker';
+import { EmailOtpStep } from '../components/EmailOtpStep';
+import {
+  loadPendingVerification,
+  savePendingVerification,
+  type PendingVerification,
+} from '../emailVerification';
+import { isGoogleSsoEnabled } from '../googleSso';
 import { authModeFromSearch, LANDING_PATH } from '../../landing/landingRoutes';
 import { identityApi } from '../identityApi';
 import {
@@ -61,6 +69,12 @@ export const AuthPage: React.FC = () => {
   const [demoOpen, setDemoOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  // Phase 21: the account waits for its emailed code (kept across a reload).
+  const [pending, setPendingState] = useState<PendingVerification | null>(loadPendingVerification);
+  const setPending = (next: PendingVerification | null) => {
+    savePendingVerification(next);
+    setPendingState(next);
+  };
   // Phase 14: live "already taken" check (Demo Mode checks the local users).
   const nameCheck = useDisplayNameAvailability(username, mode === 'register');
   const nameNotice = displayNameCheckMessage(nameCheck);
@@ -119,12 +133,12 @@ export const AuthPage: React.FC = () => {
     setSubmitting(true);
     try {
       await soundFeedback.unlockAudioContext();
-      if (mode === 'register') {
-        await registerWithEmail({ email, username, password });
-      } else {
-        await loginWithEmail({ email, password });
-      }
-      navigate(afterAuthPath, { replace: true });
+      const result =
+        mode === 'register'
+          ? await registerWithEmail({ email, username, password })
+          : await loginWithEmail({ email, password });
+      if (result.kind === 'verify') setPending(result.pending);
+      else navigate(afterAuthPath, { replace: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Sign-in failed.');
     } finally {
@@ -169,6 +183,8 @@ export const AuthPage: React.FC = () => {
       setDemoKyuuconOpen(false);
       if (outcome.kind === 'session') {
         navigate(afterAuthPath, { replace: true });
+      } else if (outcome.kind === 'verify') {
+        setPending(outcome.pending);
       } else {
         const fragment = new URLSearchParams({ onboarding_token: outcome.onboardingToken, next: afterAuthPath });
         navigate(`${KYUUCON_COMPLETE_PATH}#${fragment.toString()}`);
@@ -201,270 +217,260 @@ export const AuthPage: React.FC = () => {
         Back to Home
       </Link>
 
-      <div className="rounded-2xl border border-line-strong bg-surface p-5 shadow-2xl shadow-black/20 sm:px-8 sm:py-6">
-        <div className="tm-seg grid w-full grid-cols-2">
-          <button
-            type="button"
-            onClick={() => {
+      {pending ? (
+        <div className="rounded-2xl border border-line-strong bg-surface p-5 shadow-2xl shadow-black/20 sm:px-8 sm:py-6">
+          <EmailOtpStep
+            pending={pending}
+            onPending={setPending}
+            onVerified={() => {
+              savePendingVerification(null);
+              navigate(afterAuthPath, { replace: true });
+            }}
+            onBack={() => {
+              setPending(null);
+              setPassword('');
               setMode('login');
-              setError(null);
             }}
-            className={`tm-seg-btn min-h-[40px] py-2 text-sm ${mode === 'login' ? 'tm-seg-btn-active' : ''}`}
-          >
-            Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setMode('register');
-              setError(null);
-            }}
-            className={`tm-seg-btn min-h-[40px] py-2 text-sm ${mode === 'register' ? 'tm-seg-btn-active' : ''}`}
-          >
-            Create Account
-          </button>
+          />
         </div>
-
-        <h1 className="mt-5 text-xl font-semibold text-ink">
-          {mode === 'login' ? 'Welcome back' : 'Create your convention pass'}
-        </h1>
-        <p className="mt-1 text-xs text-ink-muted">
-          {mode === 'login'
-            ? 'Sign in with your email and password to open your Event Hubs.'
-            : 'Your Display Name appears on event leaderboards and the meetup board.'}
-        </p>
-
-        {afterAuthPath.startsWith('/claim/') && (
-          <p className="mt-3 rounded-xl bg-accent-soft px-3.5 py-2 text-xs font-semibold text-accent-strong">
-            Sign in or create an account to claim your receipt. You&apos;ll go straight back to it.
-          </p>
-        )}
-
-        {error && (
-          <div
-            role="alert"
-            className="mt-4 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs font-medium text-ink"
-          >
-            {error}
-          </div>
-        )}
-
-        <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-3.5">
-          {mode === 'register' && (
-            <div>
-              <label
-                htmlFor="auth-username"
-                className="mb-1.5 block text-xs font-semibold text-ink-muted"
-              >
-                Display Name
-              </label>
-              <input
-                id="auth-username"
-                type="text"
-                value={username}
-                maxLength={64}
-                autoComplete="nickname"
-                onChange={(e) => {
-                  setUsername(e.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder="e.g. AkiraCosplay"
-                aria-invalid={nameBlocked || undefined}
-                aria-describedby={nameNotice ? 'auth-username-status' : undefined}
-                className={`tm-input min-h-[44px] w-full px-3.5 py-2.5 text-sm ${
-                  nameBlocked ? '!border-danger focus:!border-danger' : ''
-                }`}
-              />
-              {nameNotice && (
-                <p
-                  id="auth-username-status"
-                  role="status"
-                  aria-live="polite"
-                  data-state={nameCheck.status}
-                  className={`mt-1.5 flex items-start gap-1.5 text-xs ${
-                    nameBlocked
-                      ? 'font-semibold text-danger-300'
-                      : nameCheck.status === 'available'
-                        ? 'font-medium text-success-300'
-                        : 'text-ink-dim'
-                  }`}
-                >
-                  {nameBlocked ? (
-                    <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  ) : nameCheck.status === 'available' ? (
-                    <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  ) : (
-                    <Loader2 className="mt-px h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
-                  )}
-                  <span>{nameNotice}</span>
-                </p>
-              )}
-            </div>
-          )}
-
-          <div>
-            <label
-              htmlFor="auth-email"
-              className="mb-1.5 block text-xs font-semibold text-ink-muted"
-            >
-              Email Address
-            </label>
-            <input
-              id="auth-email"
-              type="email"
-              value={email}
-              onChange={(e) => {
-                setEmail(e.target.value);
-                if (error) setError(null);
-              }}
-              placeholder="you@example.com"
-              className="tm-input min-h-[44px] w-full px-3.5 py-2.5 text-sm"
-            />
-          </div>
-
-          <div>
-            <label
-              htmlFor="auth-password"
-              className="mb-1.5 block text-xs font-semibold text-ink-muted"
-            >
-              Password
-            </label>
-            <div className="relative">
-              <input
-                id="auth-password"
-                type={showPassword ? 'text' : 'password'}
-                value={password}
-                onChange={(e) => {
-                  setPassword(e.target.value);
-                  if (error) setError(null);
-                }}
-                placeholder={mode === 'register' ? `Minimum ${NEW_PASSWORD_MIN_LENGTH} characters` : 'Your password'}
-                autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-                className="tm-input min-h-[44px] w-full px-3.5 py-2.5 pr-11 text-sm"
-              />
+      ) : (
+        <>
+          <div className="rounded-2xl border border-line-strong bg-surface p-5 shadow-2xl shadow-black/20 sm:px-8 sm:py-6">
+            <div className="tm-seg grid w-full grid-cols-2">
               <button
                 type="button"
-                onClick={() => setShowPassword((p) => !p)}
-                className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-ink-dim hover:text-ink"
-                aria-label={showPassword ? 'Hide password' : 'Show password'}
+                onClick={() => {
+                  setMode('login');
+                  setError(null);
+                }}
+                className={`tm-seg-btn min-h-[40px] py-2 text-sm ${mode === 'login' ? 'tm-seg-btn-active' : ''}`}
               >
-                {showPassword ? (
-                  <EyeOff className="h-4 w-4" />
-                ) : (
-                  <Eye className="h-4 w-4" />
-                )}
+                Sign In
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('register');
+                  setError(null);
+                }}
+                className={`tm-seg-btn min-h-[40px] py-2 text-sm ${mode === 'register' ? 'tm-seg-btn-active' : ''}`}
+              >
+                Create Account
               </button>
             </div>
-          </div>
 
-          {mode === 'register' && (
-            <div className="flex items-center gap-2 rounded-xl border border-line bg-raised px-3 py-2 text-xs text-ink-muted">
-              <CheckCircle2 className="h-4 w-4 shrink-0 text-ink-muted" />
-              <span>
-                Starts as a <strong>Visitor Pass</strong>. Register as a Tenant anytime from your account
-                menu, then join events as a booth.
-              </span>
-            </div>
-          )}
-
-          <button
-            type="submit"
-            disabled={submitting || nameBlocked}
-            className="tm-disabled tm-btn-primary min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
-          >
-            <span>
-              {submitting
-                ? 'Please wait...'
-                : mode === 'login'
-                  ? 'Sign In'
-                  : 'Create Account'}
-            </span>
-            <ArrowRight className="h-4 w-4" />
-          </button>
-        </form>
-
-        <div className="my-4 flex items-center gap-3">
-          <div className="h-px flex-1 bg-line" />
-          <span className="text-[11px] font-medium text-ink-dim">Or</span>
-          <div className="h-px flex-1 bg-line" />
-        </div>
-
-        <button
-          type="button"
-          onClick={() => void handleGoogleLogin()}
-          className="tm-btn-ghost min-h-[44px] w-full gap-2 px-4 py-2.5 text-xs"
-        >
-          <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              fill="#EA4335"
-              d="M12 5c1.6 0 3 .6 4.1 1.6l3.1-3.1C17.3 1.7 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"
-            />
-            <path
-              fill="#4285F4"
-              d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"
-            />
-            <path
-              fill="#FBBC05"
-              d="M5.3 14.8c-.2-.8-.4-1.6-.4-2.5s.2-1.7.4-2.5L1.6 7C.6 8.9 0 10.9 0 13s.6 4.1 1.6 6l3.7-2.9z"
-            />
-            <path
-              fill="#34A853"
-              d="M12 24c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5l-3.7 2.9C3.5 21.4 7.4 24 12 24z"
-            />
-          </svg>
-          <span>Continue with Google</span>
-        </button>
-
-        {kyuucon?.enabled && (
-          <div className="mt-2.5">
-            <KyuuconButton onClick={() => void handleKyuuconLogin()} busy={kyuuconBusy} />
-          </div>
-        )}
-        <DemoKyuuconModal
-          isOpen={demoKyuuconOpen}
-          onClose={() => setDemoKyuuconOpen(false)}
-          onChoose={(account) => void handleDemoKyuuconChoice(account)}
-          busy={kyuuconBusy}
-        />
-      </div>
-
-      {/* Compact, collapsed demo entry under the card (quieter than Sign In). */}
-      <div className="mt-4 rounded-2xl border border-line/60 bg-surface/80 px-4 py-1">
-        <button
-          type="button"
-          onClick={() => setDemoOpen((open) => !open)}
-          aria-expanded={demoOpen}
-          aria-controls="auth-demo-preview"
-          className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left"
-        >
-          <span className="flex items-center gap-2 text-sm font-semibold text-ink">
-            <Zap className="h-4 w-4 text-ink-muted" aria-hidden="true" />
-            Try Interactive Demo
-          </span>
-          <span className="flex items-center gap-2">
-            <span className="text-[11px] font-medium text-ink-muted">
-              {isDemoMode ? 'Offline-Ready' : 'Quick Preview'}
-            </span>
-            <ChevronDown
-              className={`h-4 w-4 shrink-0 text-ink-muted transition ${demoOpen ? 'rotate-180' : ''}`}
-              aria-hidden="true"
-            />
-          </span>
-        </button>
-        {demoOpen && (
-          <div id="auth-demo-preview" className="pb-4">
-            <p className="text-xs text-ink-muted">
-              <DemoTicketHint />
+            <h1 className="mt-5 text-xl font-semibold text-ink">
+              {mode === 'login' ? 'Welcome back' : 'Create your convention pass'}
+            </h1>
+            <p className="mt-1 text-xs text-ink-muted">
+              {mode === 'login'
+                ? 'Sign in with your email and password to open your Event Hubs.'
+                : 'Your Display Name appears on event leaderboards and the meetup board.'}
             </p>
-            <DemoPresetPicker
-              value={demoPreset}
-              onChange={setDemoPreset}
-              onLaunch={() => void handleDemoContinue(demoPreset)}
-              busy={submitting}
+
+            {afterAuthPath.startsWith('/claim/') && (
+              <p className="mt-3 rounded-xl bg-accent-soft px-3.5 py-2 text-xs font-semibold text-accent-strong">
+                Sign in or create an account to claim your receipt. You&apos;ll go straight back to it.
+              </p>
+            )}
+
+            {error && (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl border border-danger/40 bg-danger/10 px-3.5 py-2.5 text-xs font-medium text-ink"
+              >
+                {error}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} noValidate className="mt-4 space-y-3.5">
+              {mode === 'register' && (
+                <div>
+                  <label
+                    htmlFor="auth-username"
+                    className="mb-1.5 block text-xs font-semibold text-ink-muted"
+                  >
+                    Display Name
+                  </label>
+                  <input
+                    id="auth-username"
+                    type="text"
+                    value={username}
+                    maxLength={64}
+                    autoComplete="nickname"
+                    onChange={(e) => {
+                      setUsername(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder="e.g. AkiraCosplay"
+                    aria-invalid={nameBlocked || undefined}
+                    aria-describedby={nameNotice ? 'auth-username-status' : undefined}
+                    className={`tm-input min-h-[44px] w-full px-3.5 py-2.5 text-sm ${
+                      nameBlocked ? '!border-danger focus:!border-danger' : ''
+                    }`}
+                  />
+                  {nameNotice && (
+                    <p
+                      id="auth-username-status"
+                      role="status"
+                      aria-live="polite"
+                      data-state={nameCheck.status}
+                      className={`mt-1.5 flex items-start gap-1.5 text-xs ${
+                        nameBlocked
+                          ? 'font-semibold text-danger-300'
+                          : nameCheck.status === 'available'
+                            ? 'font-medium text-success-300'
+                            : 'text-ink-dim'
+                      }`}
+                    >
+                      {nameBlocked ? (
+                        <AlertCircle className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : nameCheck.status === 'available' ? (
+                        <CheckCircle2 className="mt-px h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      ) : (
+                        <Loader2 className="mt-px h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                      )}
+                      <span>{nameNotice}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+
+              <div>
+                <label
+                  htmlFor="auth-email"
+                  className="mb-1.5 block text-xs font-semibold text-ink-muted"
+                >
+                  Email Address
+                </label>
+                <input
+                  id="auth-email"
+                  type="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (error) setError(null);
+                  }}
+                  placeholder="you@example.com"
+                  className="tm-input min-h-[44px] w-full px-3.5 py-2.5 text-sm"
+                />
+              </div>
+
+              <div>
+                <label
+                  htmlFor="auth-password"
+                  className="mb-1.5 block text-xs font-semibold text-ink-muted"
+                >
+                  Password
+                </label>
+                <div className="relative">
+                  <input
+                    id="auth-password"
+                    type={showPassword ? 'text' : 'password'}
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (error) setError(null);
+                    }}
+                    placeholder={mode === 'register' ? `Minimum ${NEW_PASSWORD_MIN_LENGTH} characters` : 'Your password'}
+                    autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+                    className="tm-input min-h-[44px] w-full px-3.5 py-2.5 pr-11 text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((p) => !p)}
+                    className="absolute right-1.5 top-1/2 flex h-9 w-9 -translate-y-1/2 items-center justify-center rounded-lg text-ink-dim hover:text-ink"
+                    aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  >
+                    {showPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {mode === 'register' && (
+                <div className="flex items-center gap-2 rounded-xl border border-line bg-raised px-3 py-2 text-xs text-ink-muted">
+                  <CheckCircle2 className="h-4 w-4 shrink-0 text-ink-muted" />
+                  <span>
+                    Starts as a <strong>Visitor Pass</strong>. Register as a Tenant anytime from your account
+                    menu, then join events as a booth.
+                  </span>
+                </div>
+              )}
+
+              <button
+                type="submit"
+                disabled={submitting || nameBlocked}
+                className="tm-disabled tm-btn-primary min-h-[44px] w-full gap-2 px-4 py-2.5 text-sm"
+              >
+                <span>
+                  {submitting
+                    ? 'Please wait...'
+                    : mode === 'login'
+                      ? 'Sign In'
+                      : 'Create Account'}
+                </span>
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </form>
+
+            <AlternativeSignIns
+              google={isGoogleSsoEnabled()}
+              kyuucon={Boolean(kyuucon?.enabled)}
+              kyuuconBusy={kyuuconBusy}
+              onGoogle={() => void handleGoogleLogin()}
+              onKyuucon={() => void handleKyuuconLogin()}
+            />
+            <DemoKyuuconModal
+              isOpen={demoKyuuconOpen}
+              onClose={() => setDemoKyuuconOpen(false)}
+              onChoose={(account) => void handleDemoKyuuconChoice(account)}
+              busy={kyuuconBusy}
             />
           </div>
-        )}
-      </div>
+
+          {/* Compact, collapsed demo entry under the card (quieter than Sign In). */}
+          <div className="mt-4 rounded-2xl border border-line/60 bg-surface/80 px-4 py-1">
+            <button
+              type="button"
+              onClick={() => setDemoOpen((open) => !open)}
+              aria-expanded={demoOpen}
+              aria-controls="auth-demo-preview"
+              className="flex min-h-[44px] w-full items-center justify-between gap-2 text-left"
+            >
+              <span className="flex items-center gap-2 text-sm font-semibold text-ink">
+                <Zap className="h-4 w-4 text-ink-muted" aria-hidden="true" />
+                Try Interactive Demo
+              </span>
+              <span className="flex items-center gap-2">
+                <span className="text-[11px] font-medium text-ink-muted">
+                  {isDemoMode ? 'Offline-Ready' : 'Quick Preview'}
+                </span>
+                <ChevronDown
+                  className={`h-4 w-4 shrink-0 text-ink-muted transition ${demoOpen ? 'rotate-180' : ''}`}
+                  aria-hidden="true"
+                />
+              </span>
+            </button>
+            {demoOpen && (
+              <div id="auth-demo-preview" className="pb-4">
+                <p className="text-xs text-ink-muted">
+                  <DemoTicketHint />
+                </p>
+                <DemoPresetPicker
+                  value={demoPreset}
+                  onChange={setDemoPreset}
+                  onLaunch={() => void handleDemoContinue(demoPreset)}
+                  busy={submitting}
+                />
+              </div>
+            )}
+          </div>
+        </>
+      )}
     </div>
   );
 };

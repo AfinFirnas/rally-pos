@@ -94,7 +94,7 @@ export type CreateEventRequest = {
   hidden_bounty_bonus_idr?: number;
   venue_zones?: string[];
   meetup_locations?: string[];
-  /** Omitted: ticket_required when ticket verification is on, else open. */
+  /** Omitted: open. */
   check_in_mode?: CheckInMode;
   /** Phase 15: optional 3rd-party ticketing API, saved with the event. */
   ticketing_verification?: TicketingConfigInput | null;

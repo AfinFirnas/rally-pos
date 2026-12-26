@@ -88,7 +88,9 @@ export function demoDeductStock(
 ): { menu: TenantItem[]; touched: TenantItem[] } {
   const res = deductStock(menu, lines);
   if (!res.ok) {
-    throw new ApiHttpError(outOfStockMessage(res.error.item_name, res.error.available_qty), 409, res.error);
+    throw new ApiHttpError(outOfStockMessage(res.error.item_name, res.error.available_qty), 409, {
+      stock: res.error,
+    });
   }
   return res;
 }

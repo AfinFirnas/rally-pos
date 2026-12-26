@@ -10,6 +10,7 @@ loads sql/schema.sql + sql/seed.sql. Never point it at a database you care about
 
 from __future__ import annotations
 
+import asyncio
 import os
 import sys
 import unittest
@@ -21,7 +22,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
-from helpers import fake_request  # noqa: E402
+from helpers import fake_request, register_verified  # noqa: E402
 
 TEST_DB_URL = os.getenv("RALLYPOS_TEST_DATABASE_URL", "").strip()
 SQL_DIR = BACKEND_DIR / "sql"
@@ -76,12 +77,7 @@ class Phase5AccountDbTests(unittest.TestCase):
         return user
 
     def register(self, email: str, username: str, password: str = "pw123456") -> dict[str, Any]:
-        from app.identity.routes.session import register
-        from app.schemas import RegisterRequest
-
-        with self.request_conn() as conn:
-            res = register(RegisterRequest(email=email, username=username, password=password), fake_request(), conn)
-        return self.load_user(res.user.id)
+        return self.load_user(register_verified(self.request_conn, email, username, password))
 
     def patch_me(self, user_id: str, **fields: Any):
         from app.identity.routes.profile import update_me
@@ -164,10 +160,14 @@ class Phase5AccountDbTests(unittest.TestCase):
             )
 
         with self.request_conn() as conn:
-            res = login(LoginRequest(email="change.pw@test.id", password="new-pass-456"), fake_request(), conn)
+            res = asyncio.run(
+                login(LoginRequest(email="change.pw@test.id", password="new-pass-456"), fake_request(), self.request_conn)
+            )
         self.assertEqual(res.user.id, str(user["id"]))
         with self.request_conn() as conn, self.assertRaises(HTTPException) as ctx:
-            login(LoginRequest(email="change.pw@test.id", password="old-pass-123"), fake_request(), conn)
+            asyncio.run(
+                login(LoginRequest(email="change.pw@test.id", password="old-pass-123"), fake_request(), self.request_conn)
+            )
         self.assertEqual(ctx.exception.status_code, 401)
 
     def test_password_change_and_logout_end_sessions_in_the_database(self) -> None:

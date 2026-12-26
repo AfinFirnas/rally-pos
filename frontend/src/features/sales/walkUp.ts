@@ -2,7 +2,7 @@
 // WALK-UP SALES & CLAIM RECEIPTS (Phase 10)
 //
 // A POS sale without a visitor is a "walk-up" sale. It gets a single-use
-// Claim Receipt QR (/claim/<token>, valid 3 minutes) that a visitor scans to
+// Claim Receipt QR (/claim/<token>, valid 15 minutes) that a visitor scans to
 // bind the sale to their pass: Dual-IDR credit + booth stamp.
 // ============================================================================
 
@@ -11,7 +11,8 @@ import type { Transaction } from '../../types/types';
 
 export const WALK_UP_LABEL = 'Walk-Up';
 export const UNCLAIMED_LABEL = 'Unclaimed';
-export const CLAIM_TTL_SECONDS = 180;
+/** Long enough to sign up and enter the emailed code at the booth. */
+export const CLAIM_TTL_SECONDS = 15 * 60;
 export const CLAIM_PATH_PREFIX = '/claim/';
 
 /** Backend detail prefix for 428: the claimant has no pass for that event yet. */

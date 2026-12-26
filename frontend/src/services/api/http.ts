@@ -20,11 +20,23 @@ export class ApiHttpError extends Error {
   /** Phase 13: set on a 409 out-of-stock checkout (which item, how many left). */
   public readonly stock?: OutOfStockInfo;
 
-  constructor(message: string, status: number, stock?: OutOfStockInfo) {
+  /** Phase 21: a name the app can act on, e.g. EMAIL_NOT_VERIFIED. */
+  public readonly code?: string;
+
+  /** The whole answer, for the fields that come with a `code`. */
+  public readonly details?: Record<string, unknown>;
+
+  constructor(
+    message: string,
+    status: number,
+    extra: { stock?: OutOfStockInfo; code?: string; details?: Record<string, unknown> } = {}
+  ) {
     super(message);
     this.name = 'ApiHttpError';
     this.status = status;
-    if (stock) this.stock = stock;
+    if (extra.stock) this.stock = extra.stock;
+    if (extra.code) this.code = extra.code;
+    if (extra.details) this.details = extra.details;
   }
 }
 
@@ -108,17 +120,22 @@ export async function requestWithFallback<T>(
   return (await response.json()) as T;
 }
 
-async function toApiHttpError(path: string, response: Response): Promise<ApiHttpError> {
+export async function toApiHttpError(path: string, response: Response): Promise<ApiHttpError> {
   let message = `Request failed (${response.status})`;
-  let stockInfo: OutOfStockInfo | undefined;
+  const extra: { stock?: OutOfStockInfo; code?: string; details?: Record<string, unknown> } = {};
   try {
     const body = (await response.json()) as {
       error?: string;
       message?: string;
+      code?: string;
       stock?: OutOfStockInfo;
     };
     message = body.error || body.message || message;
-    if (body.stock?.code === OUT_OF_STOCK_CODE) stockInfo = body.stock;
+    if (body.stock?.code === OUT_OF_STOCK_CODE) extra.stock = body.stock;
+    if (typeof body.code === 'string') {
+      extra.code = body.code;
+      extra.details = body;
+    }
   } catch {
     // Response body wasn't JSON
   }
@@ -127,5 +144,5 @@ async function toApiHttpError(path: string, response: Response): Promise<ApiHttp
     console.warn(`[RallyPOS apiClient] ${path} -> ${response.status}: ${message}`);
     message = toUserFacingMessage(message);
   }
-  return new ApiHttpError(message, response.status, stockInfo);
+  return new ApiHttpError(message, response.status, extra);
 }

@@ -11,10 +11,8 @@ from psycopg import Connection, Cursor, errors as pg_errors
 
 from ...database import get_db
 from ...identity.dependencies import require_organizer
-from ...repositories.standings_repository import standings_present
 from ...sales.rules import format_idr
 from ...services.standings_service import MIGRATION_017_MISSING
-from ..attendance import TICKET_REQUIRED
 from ..codes import generate_ticket_code
 from ...schemas import (
     CreateEventRequest,
@@ -107,10 +105,10 @@ def create_event(
         # or neither does.
         with conn.transaction():
             with conn.cursor() as cur:
+                # Open unless the organizer asks for tickets. Ticket verification
+                # alone adds the Verified Attendee badge, not a gate.
                 if payload.check_in_mode is not None:
                     row["check_in_mode"] = payload.check_in_mode
-                elif ticketing_columns is not None and ticketing_columns.get("enabled") and standings_present(cur):
-                    row["check_in_mode"] = TICKET_REQUIRED
                 cur.execute(
                     f"INSERT INTO public.events ({', '.join(row)}) "
                     f"VALUES ({', '.join(['%s'] * len(row))}) RETURNING *",

@@ -15,10 +15,12 @@ from urllib.parse import urlencode
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.responses import RedirectResponse
 from psycopg import Connection, errors as pg_errors
+from starlette.concurrency import run_in_threadpool
 
 from ... import limits, rate_limit
+from ...api_error import ApiError
 from ...config import settings
-from ...database import get_db
+from ...database import DbScope, get_db, get_db_scope
 from ...schemas import (
     AuthResponse,
     KyuuconCompleteRequest,
@@ -26,9 +28,11 @@ from ...schemas import (
     KyuuconSsoConfigResponse,
     KyuuconStartRequest,
     KyuuconStartResponse,
+    VerificationRequiredResponse,
 )
 from .. import users_repo
 from ..display_names import DISPLAY_NAME_TAKEN
+from ..emails import normalize_new_email
 from ..kyuucon import service as sso_service
 from ..kyuucon.errors import (
     ALREADY_REGISTERED_MESSAGE,
@@ -40,7 +44,16 @@ from ..kyuucon.errors import (
     TICKET_INVALID_MESSAGE,
     SsoError,
 )
-from .common import conflict, conflict_from_unique_violation, session_response
+from .common import EMAIL_TAKEN, conflict, conflict_from_unique_violation, session_response
+from .verification import (
+    OutgoingCode,
+    email_not_verified,
+    migration_019_missing,
+    new_code,
+    require_email_service,
+    send_and_describe,
+    take_send_slot,
+)
 
 router = APIRouter(prefix="/kyuucon")
 
@@ -122,19 +135,28 @@ def kyuucon_callback(
 
 
 @router.post("/session", response_model=AuthResponse)
-def kyuucon_session(
+async def kyuucon_session(
     payload: KyuuconSessionRequest,
-    conn: Connection[dict[str, Any]] = Depends(get_db),
+    request: Request,
+    db: DbScope = Depends(get_db_scope),
 ) -> AuthResponse:
     """Redeem the single-use, 2-minute login ticket from the callback for a
-    normal RallyPOS session token (KYUUCON's own access token is not used)."""
+    normal RallyPOS session token (KYUUCON's own access token is not used).
+    403 EMAIL_NOT_VERIFIED while the account waits for its emailed code."""
     _require_sso_enabled()
+    user = await run_in_threadpool(_redeem_login_ticket, db, payload)
+    if not users_repo.is_email_verified(user):
+        raise await email_not_verified(db, user, rate_limit.client_ip(request))
+    return session_response(user)
+
+
+def _redeem_login_ticket(db: DbScope, payload: KyuuconSessionRequest) -> dict[str, Any]:
     try:
         claims = sso_service.decode_login_ticket(payload.login_ticket)
         sso_service.require_same_browser(claims, payload.browser_secret, TICKET_INVALID_MESSAGE)
     except SsoError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    with conn.transaction():
+    with db() as conn, conn.transaction():
         if not sso_service.claim_single_use(conn, str(claims["jti"]), int(claims["exp"])):
             raise _unauthorized(TICKET_INVALID_MESSAGE)
         with conn.cursor() as cur:
@@ -144,46 +166,95 @@ def kyuucon_session(
                 raise _unauthorized(TICKET_INVALID_MESSAGE) from exc
     if not user:
         raise _unauthorized(TICKET_INVALID_MESSAGE)
-    return session_response(user)
+    return user
 
 
-@router.post("/complete", response_model=AuthResponse, status_code=status.HTTP_201_CREATED)
-def kyuucon_complete(
+@router.post(
+    "/complete",
+    response_model=AuthResponse | VerificationRequiredResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def kyuucon_complete(
     payload: KyuuconCompleteRequest,
-    conn: Connection[dict[str, Any]] = Depends(get_db),
-) -> AuthResponse:
+    request: Request,
+    db: DbScope = Depends(get_db_scope),
+) -> AuthResponse | VerificationRequiredResponse:
     """Finish a first KYUUCON sign-in: pick a unique display name (Phase 14
-    rule, 409 when taken), create the Visitor account bound to the KYUUCON
-    `sub` and return a RallyPOS session. The onboarding token works once."""
+    rule, 409 when taken) and create the Visitor account bound to the KYUUCON
+    `sub`. The onboarding token works once.
+
+    With an address KYUUCON verified, this answers a RallyPOS session. Any
+    other address gets a code first, like a normal sign-up."""
     _require_sso_enabled()
     try:
         claims = sso_service.decode_onboarding_token(payload.onboarding_token)
         sso_service.require_same_browser(claims, payload.browser_secret, ONBOARDING_INVALID_MESSAGE)
     except SsoError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    sub = str(claims["sub"])
-    display_name = payload.display_name
-
     try:
-        with conn.transaction():
-            with conn.cursor() as cur:
-                if users_repo.find_by_kyuucon_sub(cur, sub):
-                    raise conflict(ALREADY_REGISTERED_MESSAGE)
-                if users_repo.display_name_taken(cur, display_name):
-                    raise conflict(DISPLAY_NAME_TAKEN)
-                # Spent only if the account is really created (same transaction).
-                if not sso_service.claim_single_use(conn, str(claims["jti"]), int(claims["exp"])):
-                    raise _unauthorized(ONBOARDING_INVALID_MESSAGE)
-                user = users_repo.insert_visitor(
-                    cur,
-                    email=sso_service.email_for_new_account(cur, claims),
-                    username=display_name,
-                    password_hash=sso_service.KYUUCON_PASSWORD_SENTINEL,
-                    kyuucon_sub=sub,
-                )
+        user, outgoing = await run_in_threadpool(
+            _create_kyuucon_account, db, payload, claims, rate_limit.client_ip(request)
+        )
     except pg_errors.UniqueViolation as exc:
         raise conflict_from_unique_violation(exc, otherwise=ALREADY_REGISTERED_MESSAGE) from exc
+    except pg_errors.UndefinedTable as exc:
+        raise migration_019_missing() from exc
     except pg_errors.UndefinedColumn as exc:
+        if "email_verified_at" in str(exc):
+            raise migration_019_missing() from exc
         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MIGRATION_013_MISSING) from exc
+    if outgoing is None:
+        return session_response(user)
+    return await send_and_describe(db, outgoing)
 
-    return session_response(user)
+
+def _create_kyuucon_account(
+    db: DbScope, payload: KyuuconCompleteRequest, claims: dict[str, Any], address: str
+) -> tuple[dict[str, Any], OutgoingCode | None]:
+    sub, display_name = str(claims["sub"]), payload.display_name
+    with db() as conn:
+        with conn.transaction(), conn.cursor() as cur:
+            verified = sso_service.verified_email(claims)
+            if verified and users_repo.email_taken(cur, verified):
+                verified = None  # another account's address: it stays that account's
+            email = verified or payload.email or _claimed_email(claims)
+            _require_new(cur, sub=sub, display_name=display_name, email=email)
+        if not verified:
+            require_email_service()
+            take_send_slot(conn, email, address)
+
+        with conn.transaction(), conn.cursor() as cur:
+            users_repo.drop_unverified_sign_ups(cur, email)
+            _require_new(cur, sub=sub, display_name=display_name, email=email)
+            # Spent only if the account is really created (same transaction).
+            if not sso_service.claim_single_use(conn, str(claims["jti"]), int(claims["exp"])):
+                raise _unauthorized(ONBOARDING_INVALID_MESSAGE)
+            users_repo.free_abandoned_display_name(cur, display_name)
+            user = users_repo.insert_visitor(
+                cur,
+                email=email,
+                username=display_name,
+                password_hash=sso_service.KYUUCON_PASSWORD_SENTINEL,
+                email_verified=verified is not None,
+                kyuucon_sub=sub,
+            )
+            return user, None if verified else new_code(cur, user)
+
+
+def _claimed_email(claims: dict[str, Any]) -> str:
+    """The address KYUUCON knows but did not verify; 422 asks for one instead."""
+    try:
+        return normalize_new_email(str(claims.get("email") or ""))
+    except ValueError as exc:
+        raise ApiError(
+            status.HTTP_422_UNPROCESSABLE_ENTITY, "EMAIL_REQUIRED", "Enter your email address to continue."
+        ) from exc
+
+
+def _require_new(cur: Any, *, sub: str, display_name: str, email: str) -> None:
+    if users_repo.find_by_kyuucon_sub(cur, sub):
+        raise conflict(ALREADY_REGISTERED_MESSAGE)
+    if users_repo.email_taken(cur, email):
+        raise ApiError(status.HTTP_409_CONFLICT, "EMAIL_TAKEN", EMAIL_TAKEN)
+    if users_repo.display_name_taken(cur, display_name, except_unverified_email=email):
+        raise conflict(DISPLAY_NAME_TAKEN)

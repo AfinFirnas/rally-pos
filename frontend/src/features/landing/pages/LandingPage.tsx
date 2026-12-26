@@ -160,12 +160,12 @@ const VISITOR_STEPS: readonly FeatureCard[] = [
   {
     icon: LogIn,
     title: 'Sign In or Continue with KYUUCON',
-    body: 'Create a free RallyPOS pass with email or Google, or use Continue with KYUUCON to bring your convention account along.',
+    body: 'Create a free RallyPOS pass with your email, or use Continue with KYUUCON to bring your convention account along.',
   },
   {
     icon: Ticket,
-    title: 'Show Your QR, or Check In with a Ticket',
-    body: 'At open events your QR works at every booth right away. Ticketed events ask for your Event Ticket Code (or your KYUUCON 2026 ticket) first.',
+    title: 'Show Your QR When You Buy',
+    body: 'Your QR works at every booth right away, no check-in needed. Only events marked Ticket required ask for your Event Ticket Code (or your KYUUCON 2026 ticket) first.',
   },
   {
     icon: Stamp,

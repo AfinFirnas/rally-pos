@@ -1,18 +1,35 @@
 import React, { useEffect } from 'react';
-import { Navigate, useLocation } from 'react-router-dom';
+import { Navigate, useLocation, useParams, useSearchParams } from 'react-router-dom';
 import { useApp, useSession } from '../../context/AppContext';
 import { isOrganizer } from '../../features/identity/roles';
-import { LANDING_PATH } from '../../features/landing/landingRoutes';
+import { LANDING_PATH, publicLeaderboardPath } from '../../features/landing/landingRoutes';
 import { authPathFor } from '../../features/sales/walkUp';
 
+const LoadingNote: React.FC<{ children: string }> = ({ children }) => (
+  <div className="flex min-h-[60vh] items-center justify-center text-sm text-ink-muted">{children}</div>
+);
+
+/** The hub needs an account; its leaderboard does not. */
+export const EventHubRoute: React.FC<{ children: React.ReactElement }> = ({ children }) => {
+  const { currentUser, isLoading } = useSession();
+  const { eventId = '' } = useParams<{ eventId: string }>();
+  const [params] = useSearchParams();
+  if (!isLoading && !currentUser && params.get('tab') === 'leaderboard') {
+    return <Navigate to={publicLeaderboardPath(eventId)} replace />;
+  }
+  return <RequireAuth>{children}</RequireAuth>;
+};
+
 export const LeaderboardShortcutRedirect: React.FC = () => {
-  const { activeEventId, dataset } = useApp();
+  const { activeEventId, currentUser, dataset, isLoading } = useApp();
   const targetEventId =
     activeEventId ??
     dataset.events.find((e) => e.status === 'active')?.id ??
     dataset.events[0]?.id;
 
-  if (!targetEventId) return <Navigate to="/events" replace />;
+  if (isLoading) return <LoadingNote>Loading leaderboard...</LoadingNote>;
+  if (!targetEventId) return <Navigate to={currentUser ? '/events' : LANDING_PATH} replace />;
+  if (!currentUser) return <Navigate to={publicLeaderboardPath(targetEventId)} replace />;
   return <Navigate to={`/event/${targetEventId}?tab=leaderboard`} replace />;
 };
 
@@ -24,11 +41,7 @@ export const RequireAuth: React.FC<{
   const location = useLocation();
 
   if (isLoading) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center text-sm text-ink-muted">
-        Loading your pass...
-      </div>
-    );
+    return <LoadingNote>Loading your pass...</LoadingNote>;
   }
   if (!currentUser) {
     const target = `${location.pathname}${location.search}`;
@@ -55,11 +68,7 @@ export const ScrollToTop: React.FC = () => {
 export const RootRedirect: React.FC = () => {
   const { currentUser, isLoading } = useSession();
   if (isLoading) {
-    return (
-      <div className="flex min-h-[60vh] items-center justify-center text-sm text-ink-muted">
-        Loading RallyPOS...
-      </div>
-    );
+    return <LoadingNote>Loading RallyPOS...</LoadingNote>;
   }
   return <Navigate to={currentUser ? '/events' : LANDING_PATH} replace />;
 };

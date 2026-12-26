@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AlertCircle, ArrowRight, BadgeCheck, CheckCircle2, Loader2, Mail } from 'lucide-react';
 import { useAppActions } from '../../../context/AppContext';
@@ -16,8 +16,10 @@ import {
   displayNameCheckMessage,
   useDisplayNameAvailability,
 } from '../useDisplayNameAvailability';
-import { safeRedirectPath } from '../../sales/walkUp';
+import { authPathFor, safeRedirectPath } from '../../sales/walkUp';
 import { soundFeedback } from '../../../lib/soundFeedback';
+import { ApiHttpError } from '../../../services/api/http';
+import { savePendingVerification, type PendingVerification } from '../emailVerification';
 
 type Stage =
   | { kind: 'loading' }
@@ -28,7 +30,8 @@ type Stage =
 /**
  * /auth/kyuucon/complete: where the KYUUCON callback (or the Demo Mode modal)
  * lands. A #login_ticket signs a known KYUUCON user straight in; an
- * #onboarding_token shows the 1-step "pick your display name" screen.
+ * #onboarding_token shows the 1-step "pick your display name" screen. An
+ * address KYUUCON has not verified gets a code, entered on /auth.
  */
 export const KyuuconCompletePage: React.FC = () => {
   const { completeKyuuconLoginTicket, finishKyuuconOnboarding } = useAppActions();
@@ -37,6 +40,9 @@ export const KyuuconCompletePage: React.FC = () => {
   const [stage, setStage] = useState<Stage>({ kind: 'loading' });
   const [nextPath, setNextPath] = useState('/events');
   const [displayName, setDisplayName] = useState('');
+  const [email, setEmail] = useState('');
+  /** KYUUCON's own address cannot be used as it is: ask for one. */
+  const [askEmail, setAskEmail] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const handled = useRef(false);
@@ -45,6 +51,14 @@ export const KyuuconCompletePage: React.FC = () => {
   const nameCheck = useDisplayNameAvailability(displayName, onboarding);
   const nameNotice = displayNameCheckMessage(nameCheck);
   const nameBlocked = onboarding && blocksSubmit(nameCheck);
+
+  const enterCode = useCallback(
+    (pending: PendingVerification, next: string) => {
+      savePendingVerification(pending);
+      navigate(authPathFor(next), { replace: true });
+    },
+    [navigate]
+  );
 
   useEffect(() => {
     if (handled.current) return;
@@ -59,18 +73,26 @@ export const KyuuconCompletePage: React.FC = () => {
       setStage({ kind: 'error', message: fragment.error });
     } else if (fragment.loginTicket) {
       completeKyuuconLoginTicket(fragment.loginTicket)
-        .then(() => (fragment.linked ? setStage({ kind: 'linked' }) : navigate(next, { replace: true })))
+        .then((result) => {
+          if (result.kind === 'verify') enterCode(result.pending, next);
+          else if (fragment.linked) setStage({ kind: 'linked' });
+          else navigate(next, { replace: true });
+        })
         .catch((err: unknown) =>
           setStage({ kind: 'error', message: err instanceof Error ? err.message : 'KYUUCON sign-in failed.' })
         );
     } else if (fragment.onboardingToken) {
       const claims = readOnboardingClaims(fragment.onboardingToken);
       setDisplayName(suggestDisplayName(claims?.name));
+      if (!claims?.email || !claims.email_verified) {
+        setAskEmail(true);
+        setEmail(claims?.email ?? '');
+      }
       setStage({ kind: 'onboarding', token: fragment.onboardingToken, claims });
     } else {
       setStage({ kind: 'error', message: 'This KYUUCON sign-in link is incomplete. Please try again.' });
     }
-  }, [location.hash, location.pathname, completeKyuuconLoginTicket, navigate]);
+  }, [location.hash, location.pathname, completeKyuuconLoginTicket, enterCode, navigate]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -81,21 +103,27 @@ export const KyuuconCompletePage: React.FC = () => {
       return;
     }
     if (nameBlocked) return;
+    if (askEmail && !email.includes('@')) {
+      setSubmitError('Please enter a valid email address.');
+      return;
+    }
     setSubmitError(null);
     setSubmitting(true);
     try {
       await soundFeedback.unlockAudioContext();
-      await finishKyuuconOnboarding(stage.token, displayName);
-      navigate(nextPath, { replace: true });
+      const result = await finishKyuuconOnboarding(stage.token, displayName, askEmail ? email : undefined);
+      if (result.kind === 'verify') enterCode(result.pending, nextPath);
+      else navigate(nextPath, { replace: true });
     } catch (err) {
+      if (err instanceof ApiHttpError && (err.code === 'EMAIL_REQUIRED' || err.code === 'EMAIL_TAKEN')) setAskEmail(true);
       setSubmitError(err instanceof Error ? err.message : 'Could not finish KYUUCON sign-in.');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const email = stage.kind === 'onboarding' ? stage.claims?.email ?? null : null;
-  const showEmail = email && !isSyntheticKyuuconEmail(email);
+  const kyuuconEmail = stage.kind === 'onboarding' ? stage.claims?.email ?? null : null;
+  const showEmail = kyuuconEmail && !isSyntheticKyuuconEmail(kyuuconEmail);
 
   return (
     <div className="mx-auto flex min-h-[calc(100vh-4rem)] max-w-md items-start px-4 py-8 sm:items-center">
@@ -167,7 +195,7 @@ export const KyuuconCompletePage: React.FC = () => {
                 <span className="flex min-w-0 items-center gap-1.5 text-xs text-ink">
                   <Mail className="h-3.5 w-3.5 shrink-0 text-ink-muted" aria-hidden="true" />
                   <span className="truncate" aria-label="KYUUCON email (read-only)">
-                    {email}
+                    {kyuuconEmail}
                   </span>
                   {stage.claims && !stage.claims.email_verified && (
                     <span className="text-[11px] text-ink-muted">(unverified)</span>
@@ -230,6 +258,30 @@ export const KyuuconCompletePage: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {askEmail && (
+              <div>
+                <label htmlFor="kyuucon-email" className="mb-1.5 block text-xs font-semibold text-ink-muted">
+                  Email Address
+                </label>
+                <input
+                  id="kyuucon-email"
+                  type="email"
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (submitError) setSubmitError(null);
+                  }}
+                  placeholder="you@example.com"
+                  aria-describedby="kyuucon-email-help"
+                  className="tm-input min-h-[44px] w-full px-3.5 py-2.5 text-sm"
+                />
+                <p id="kyuucon-email-help" className="mt-1.5 text-xs text-ink-dim">
+                  We&rsquo;ll send a 6-digit code to confirm it.
+                </p>
+              </div>
+            )}
 
             {submitError && (
               <div

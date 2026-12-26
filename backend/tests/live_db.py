@@ -22,7 +22,7 @@ from unittest import mock
 import httpx
 from fastapi.testclient import TestClient
 
-from app.database import get_db
+from app.database import get_db, get_db_scope
 from app.identity.tokens import create_access_token
 from app.main import app
 from app.repositories import standings_repository
@@ -79,6 +79,7 @@ class LiveDbCase(unittest.TestCase):
                 yield conn
 
         app.dependency_overrides[get_db] = request_db
+        app.dependency_overrides[get_db_scope] = lambda: self.request_conn
         self.addCleanup(app.dependency_overrides.clear)
         self.client = TestClient(app)
 
@@ -115,8 +116,9 @@ class LiveDbCase(unittest.TestCase):
         """An account that never checked in anywhere."""
         person = SimpleNamespace(id=str(uuid.uuid4()), name=name or f"Fan{uuid.uuid4().hex[:8]}")
         (row,) = self.sql(
-            """INSERT INTO public.users (id, email, username, password_hash, anonymous_leaderboard, avatar_url)
-               VALUES (%s, %s, %s, 'OAUTH_KYUUCON', %s, %s) RETURNING user_qr_code""",
+            """INSERT INTO public.users (id, email, username, password_hash, anonymous_leaderboard, avatar_url,
+                                         email_verified_at)
+               VALUES (%s, %s, %s, 'OAUTH_KYUUCON', %s, %s, NOW()) RETURNING user_qr_code""",
             (person.id, f"{person.name.lower()}@fans.test", person.name, anonymous, avatar),
         )
         person.qr = row["user_qr_code"]
