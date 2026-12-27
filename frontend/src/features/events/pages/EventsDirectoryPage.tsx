@@ -12,10 +12,10 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../../context/AppContext';
 import { listDemoTickets } from '../../../lib/demoTickets';
-import { showsBoothCount, toPublicEvent } from '../../landing/publicEvents';
+import { showsBoothCount, toPublicEvent, type PublicEvent } from '../../landing/publicEvents';
 import { isOpenEvent } from '../attendance';
 import { EventCheckInModal } from '../components/EventCheckInModal';
-import { EventBanner } from '../components/EventBanner';
+import { EventBanner, EventStatusPill, useShownBanner } from '../components/EventBanner';
 import { EventSpotlightCard } from '../components/EventSpotlightCard';
 import { EventScheduleMeta } from '../../../components/EventScheduleMeta';
 import { JoinBoothModal } from '../components/JoinBoothModal';
@@ -23,6 +23,46 @@ import { findUserBrands } from '../../../lib/booths';
 import { formatIdr } from '../../sales/ledgerEngine';
 import { isMerchant } from '../../identity/roles';
 import type { Event } from '../../../types/types';
+
+interface EventGridCardProps {
+  event: Event;
+  /** The same event as its picture needs it. */
+  poster: PublicEvent;
+  badge: React.ReactNode;
+  actions: React.ReactNode;
+  children: React.ReactNode;
+}
+
+const EventGridCard: React.FC<EventGridCardProps> = ({ event: ev, poster, badge, actions, children }) => {
+  const past = ev.status !== 'active';
+  const banner = useShownBanner(poster);
+  return (
+    <article
+      className={`flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-surface transition hover:border-line-strong ${
+        past ? 'opacity-90' : ''
+      }`}
+    >
+      <EventBanner event={poster} banner={banner} past={past} className="aspect-video p-4" />
+      <div className="flex flex-1 flex-col justify-between p-5 sm:p-6">
+        <div>
+          {(banner.url || badge) && (
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              {banner.url && <EventStatusPill event={poster} past={past} />}
+              {badge}
+            </div>
+          )}
+          <h2 className="text-xl font-semibold text-ink">{ev.name}</h2>
+          <EventScheduleMeta event={ev} className="mt-1.5" />
+          <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{ev.description}</p>
+
+          <div className="mt-4">{children}</div>
+        </div>
+
+        <div className="mt-5">{actions}</div>
+      </div>
+    </article>
+  );
+};
 
 export const EventsDirectoryPage: React.FC = () => {
   const {
@@ -218,26 +258,9 @@ export const EventsDirectoryPage: React.FC = () => {
     }
 
     return (
-      <article
-        key={ev.id}
-        className={`flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-surface transition hover:border-line-strong ${
-          ev.status === 'active' ? '' : 'opacity-90'
-        }`}
-      >
-        <EventBanner event={poster} past={ev.status !== 'active'} className="aspect-video p-4" />
-        <div className="flex flex-1 flex-col justify-between p-5 sm:p-6">
-          <div>
-            {badge && <div className="mb-2 flex">{badge}</div>}
-            <h2 className="text-xl font-semibold text-ink">{ev.name}</h2>
-            <EventScheduleMeta event={ev} className="mt-1.5" />
-            <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{ev.description}</p>
-
-            <div className="mt-4">{details}</div>
-          </div>
-
-          <div className="mt-5">{actions}</div>
-        </div>
-      </article>
+      <EventGridCard key={ev.id} event={ev} poster={poster} badge={badge} actions={actions}>
+        {details}
+      </EventGridCard>
     );
   };
 

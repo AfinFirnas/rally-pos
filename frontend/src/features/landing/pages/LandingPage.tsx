@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { useAppActions, useSession, type DemoPresetRole } from '../../../context/AppContext';
 import { soundFeedback } from '../../../lib/soundFeedback';
-import { EventBanner } from '../../events/components/EventBanner';
+import { EventBanner, EventStatusPill, useShownBanner } from '../../events/components/EventBanner';
 import { EventSpotlightCard } from '../../events/components/EventSpotlightCard';
 import { formatEventDateRange } from '../../events/eventSchedule';
 import { DemoPresetPicker, DemoTicketHint } from '../../identity/components/DemoPresetPicker';
@@ -289,19 +289,25 @@ const ForBooths: React.FC = () => (
 
 const EventCard: React.FC<{ event: PublicEvent; signedIn: boolean }> = ({ event, signedIn }) => {
   const dateLabel = formatEventDateRange(event.date, event.end_date);
+  const banner = useShownBanner(event);
   return (
     <li>
       <Link
         to={publicEventDestination(event.id, signedIn)}
         className="sky-glass group flex h-full flex-col overflow-hidden transition hover:border-line-strong"
       >
-        <EventBanner event={event} className="aspect-video p-4" />
+        <EventBanner event={event} banner={banner} className="aspect-video p-4" />
         <div className="flex flex-1 flex-col gap-3 p-5">
-          {event.ticketing_label && (
-            <span className="landing-eyebrow inline-flex items-center gap-1 self-start rounded-full px-2.5 py-0.5 text-xs font-semibold">
-              <Ticket className="h-3 w-3" aria-hidden="true" />
-              {event.ticketing_label}
-            </span>
+          {(banner.url || event.ticketing_label) && (
+            <div className="flex flex-wrap items-center gap-2">
+              {banner.url && <EventStatusPill event={event} />}
+              {event.ticketing_label && (
+                <span className="landing-eyebrow inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold">
+                  <Ticket className="h-3 w-3" aria-hidden="true" />
+                  {event.ticketing_label}
+                </span>
+              )}
+            </div>
           )}
           <h3 className="text-lg font-semibold text-ink">{event.name}</h3>
           {event.description && <p className="line-clamp-2 text-sm text-ink-muted">{event.description}</p>}

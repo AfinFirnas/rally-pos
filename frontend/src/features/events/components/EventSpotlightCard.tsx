@@ -4,11 +4,11 @@ import { useNow } from '../../../lib/useNow';
 import { showsBoothCount, type PublicEvent } from '../../landing/publicEvents';
 import { countdownParts } from '../eventCountdown';
 import { formatEventDateRange } from '../eventSchedule';
-import { EventBanner } from './EventBanner';
+import { EventBanner, EventStatusPill, useEventStatus, useShownBanner } from './EventBanner';
 
 // The only event on the list gets the full width, with a countdown until it starts.
 
-const Countdown: React.FC<{ startMs: number }> = ({ startMs }) => {
+const Countdown: React.FC<{ startMs: number; onArtwork: boolean }> = ({ startMs, onArtwork }) => {
   const parts = countdownParts(startMs, useNow());
   const cells: ReadonlyArray<[number, string]> = [
     [parts.days, 'days'],
@@ -16,17 +16,15 @@ const Countdown: React.FC<{ startMs: number }> = ({ startMs }) => {
     [parts.minutes, 'min'],
     [parts.seconds, 'sec'],
   ];
+  const chip = onArtwork ? 'event-spotlight-chip' : 'border border-line bg-raised text-ink';
   return (
     <div role="timer" aria-label={`Starts in ${parts.days} days, ${parts.hours} hours and ${parts.minutes} minutes`}>
-      <p
-        className="event-spotlight-chip inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold"
-        aria-hidden="true"
-      >
+      <p className={`${chip} inline-block rounded-full px-2.5 py-0.5 text-xs font-semibold`} aria-hidden="true">
         Starts in
       </p>
       <div className="mt-1.5 flex gap-1.5" aria-hidden="true">
         {cells.map(([value, unit]) => (
-          <span key={unit} className="event-spotlight-chip min-w-[3.25rem] rounded-xl px-2 py-1.5 text-center">
+          <span key={unit} className={`${chip} min-w-[3.25rem] rounded-xl px-2 py-1.5 text-center`}>
             <span className="block text-xl font-semibold leading-tight tabular-nums">
               {String(value).padStart(2, '0')}
             </span>
@@ -63,17 +61,26 @@ export const EventSpotlightCard: React.FC<EventSpotlightCardProps> = ({
     ['Venue', MapPin, event.location],
     ['Booths', Store, !children && showsBoothCount(event.booth_count) ? `${event.booth_count} booths` : null],
   ];
+  const banner = useShownBanner(event);
+  const { startMs } = useEventStatus(event);
+  const countdown = startMs !== null && <Countdown startMs={startMs} onArtwork={!banner.url} />;
   return (
-    <article className="sky-glass grid w-full overflow-hidden lg:grid-cols-2" data-event-spotlight="">
+    <article
+      className={`sky-glass grid w-full overflow-hidden ${banner.url ? 'lg:grid-cols-[1.2fr_1fr]' : 'lg:grid-cols-2'}`}
+      data-event-spotlight=""
+    >
       <EventBanner
         event={event}
+        banner={banner}
         eager
-        countdown={(startMs) => <Countdown startMs={startMs} />}
-        className="min-h-[196px] p-5 sm:p-6 lg:min-h-[280px]"
-      />
+        className={banner.url ? 'aspect-video w-full self-stretch' : 'min-h-[196px] p-5 sm:p-6 lg:min-h-[280px]'}
+      >
+        {countdown}
+      </EventBanner>
       <div className="flex min-w-0 flex-col gap-4 p-5 sm:p-6 lg:p-8">
-        {(badges || event.ticketing_label) && (
+        {(banner.url || badges || event.ticketing_label) && (
           <div className="flex flex-wrap items-center gap-2">
+            {banner.url && <EventStatusPill event={event} />}
             {badges}
             {event.ticketing_label && (
               <span className="landing-eyebrow inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold">
@@ -103,6 +110,7 @@ export const EventSpotlightCard: React.FC<EventSpotlightCardProps> = ({
               )
           )}
         </dl>
+        {banner.url && countdown}
         {children}
         <div className="mt-auto pt-1">{actions}</div>
       </div>

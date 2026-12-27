@@ -3,8 +3,6 @@
 // Twin of backend/tests/test_phase26_event_banner_db.py.
 import test, { beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
-import path from 'node:path';
 import { createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router-dom';
@@ -13,7 +11,7 @@ import { EVENT_IDS, USER_IDS } from '../db/seed';
 import { digitalApi } from '../features/digital/digitalApi';
 import { StorageOverviewView } from '../features/digital/organizer/OrganizerStoragePanel';
 import { EditEventForm } from '../features/events/components/EditEventModal';
-import { BannerPicture, EventBannerPreview } from '../features/events/components/EventBanner';
+import { BannerPicture, EventBannerPreview, shownBannerUrl } from '../features/events/components/EventBanner';
 import { EventBannerField } from '../features/events/components/EventBannerField';
 import {
   BANNER_HINT,
@@ -52,7 +50,10 @@ const render = (element: ReactElement, at = '/') =>
   renderToStaticMarkup(
     createElement(MemoryRouter, { initialEntries: [at] }, createElement(AppProvider, null, element))
   );
-const images = (html: string) => html.match(/<img[^>]*>/g) ?? [];
+const allImages = (html: string) => html.match(/<img[^>]*>/g) ?? [];
+const isBackdrop = (img: string) => img.includes('aria-hidden="true"');
+/** The banners themselves, without the blurred copies behind them. */
+const images = (html: string) => allImages(html).filter((img) => !isBackdrop(img));
 const stamps = (html: string) => html.match(/event-spotlight-stamp/g)?.length ?? 0;
 const storedEvent = (): Event => loadLocalDataset().events.find((e) => e.id === EVENT)!;
 
@@ -70,6 +71,12 @@ const publicEvent = (id: string, changes: Partial<PublicEvent> = {}): PublicEven
   banner_url: null,
   ...changes,
 });
+const FIELD: Parameters<typeof EventBannerField>[0] = {
+  event: { name: 'A', banner_url: null },
+  onPick: () => {},
+  onRemove: () => {},
+  note: 'Saved right away.',
+};
 const liveEvents = (...events: PublicEvent[]) => render(createElement(LiveEventsList, { events, signedIn: false }));
 
 /** A canvas and an image decoder: `encoded` is what the canvas gives back. */
@@ -120,25 +127,60 @@ test('the spotlight shows the banner instead of the drawn artwork, at once', () 
   assert.ok(img.includes(`src="${BANNER}"`));
   assert.match(img, /alt="Convention a"/);
   assert.match(img, /loading="eager"/);
-  for (const name of ['h-full', 'w-full', 'object-cover', 'object-center']) assert.ok(img.includes(name), name);
 });
 
-test('LIVE NOW stands on a dark shade, and every word over a banner on a dark chip', () => {
-  const live = liveEvents(publicEvent('a', { banner_url: BANNER }));
-  assert.match(live, /<img[^>]*><span class="event-banner-shade[^"]*top-0[^>]*><\/span><span class="event-spotlight-chip.*LIVE NOW/);
-  assert.equal(live.match(/event-banner-shade/g)?.length, 1);
-  assert.doesNotMatch(liveEvents(publicEvent('a')), /event-banner-shade/);
+test('a banner is never cropped: a blurred copy fills the room around it', () => {
+  const places = {
+    spotlight: liveEvents(publicEvent('a', { banner_url: BANNER })),
+    grid: liveEvents(publicEvent('a', { banner_url: BANNER }), publicEvent('b')),
+    preview: renderToStaticMarkup(createElement(EventBannerField, { ...FIELD, event: { name: 'A', banner_url: BANNER } })),
+  };
+  for (const [place, html] of Object.entries(places)) {
+    const [backdrop, banner, ...others] = allImages(html);
+    assert.equal(others.length, 0, place);
+    // The copy comes first, so it is painted behind.
+    assert.ok(isBackdrop(backdrop) && !isBackdrop(banner), place);
+    assert.match(backdrop, /alt=""/);
+    for (const img of [backdrop, banner]) assert.ok(img.includes(`src="${BANNER}"`), place);
+    for (const name of ['h-full', 'w-full', 'object-cover', 'scale-110', 'blur-2xl', 'brightness-75']) {
+      assert.ok(backdrop.includes(name), `${place} backdrop ${name}`);
+    }
+    for (const name of ['h-full', 'w-full', 'object-contain']) assert.ok(banner.includes(name), `${place} ${name}`);
+    assert.doesNotMatch(banner, /object-cover|blur|scale/);
+  }
+});
+
+test('the spotlight gives a banner the wider column', () => {
+  assert.match(liveEvents(publicEvent('a', { banner_url: BANNER })), /<article class="[^"]*lg:grid-cols-\[1\.2fr_1fr\]/);
+  assert.match(liveEvents(publicEvent('a')), /<article class="[^"]*lg:grid-cols-2/);
+});
+
+test('nothing lies on a banner: its status and countdown move into the card', () => {
+  // Inside the picture area right behind the banner, or after it closed.
+  const onBanner = /<img[^>]*><img[^>]*><(?!\/div>)/;
+  const withLabel = { banner_url: BANNER, ticketing_label: 'Ticket required' };
+  const spotlight = liveEvents(publicEvent('a', withLabel));
+  const grid = liveEvents(publicEvent('a', withLabel), publicEvent('b', withLabel));
+  for (const [html, cards] of [[spotlight, 1], [grid, 2]] as const) {
+    assert.doesNotMatch(html, onBanner);
+    assert.doesNotMatch(html, /event-spotlight-chip/);
+    assert.equal(html.match(/LIVE NOW<\/span><span class="landing-eyebrow[^>]*>(?:(?!<\/span>).)*Ticket required/g)?.length, cards);
+  }
 
   const soon = liveEvents(publicEvent('a', { banner_url: BANNER, date: '2099-05-01' }));
-  assert.match(soon, /role="timer"/);
-  assert.match(soon, /class="event-spotlight-chip[^>]*>Starts in</);
-  assert.equal(soon.match(/event-spotlight-chip/g)?.length, 6);
+  assert.doesNotMatch(soon, onBanner);
+  assert.doesNotMatch(soon, /event-spotlight-chip/);
+  assert.equal(soon.match(/role="timer"/g)?.length, 1);
+  assert.match(soon, /Upcoming.*<h3.*role="timer"/);
+});
 
-  // White text on the chip alone, over a white poster: at least 4.5:1.
-  const css = readFileSync(path.join(process.cwd(), 'src/index.css'), 'utf8');
-  const alpha = Number(/event-banner-shade ~ \* \.event-spotlight-chip \{\s*background-color: rgb\(0 0 0 \/ ([\d.]+)\)/.exec(css)?.[1]);
-  const luminance = (((1 - alpha) + 0.055) / 1.055) ** 2.4;
-  assert.ok(1.05 / (luminance + 0.05) >= 4.5, `chip opacity ${alpha}`);
+test('the drawn artwork keeps its status and countdown on top', () => {
+  const live = liveEvents(publicEvent('a'));
+  assert.match(live, /event-spotlight-stamp.*event-spotlight-chip[^>]*>(?:(?!<h3).)*LIVE NOW.*<h3/);
+  assert.equal(live.match(/LIVE NOW/g)?.length, 1);
+  const soon = liveEvents(publicEvent('a', { date: '2099-05-01' }));
+  assert.match(soon, /Upcoming.*role="timer".*<h3/);
+  assert.equal(soon.match(/event-spotlight-chip/g)?.length, 6);
 });
 
 test('grid cards show each event its own banner or the drawn artwork', () => {
@@ -163,31 +205,31 @@ test('the events directory shows banners on live and past events', async () => {
   delete (globalThis as Record<string, unknown>).document;
   const html = render(createElement(EventsDirectoryPage), '/events');
   assert.equal(images(html).filter((img) => img.includes(BANNER)).length, 2);
-  assert.match(html, /Past Event/);
+  assert.equal(html.match(/Past Event</g)?.length, 1);
 });
 
 test('a banner that does not load gives way to the drawn artwork', () => {
   const event = { name: 'Convention a', banner_url: '/api/events/a/banner/1.webp' };
   const failed: string[] = [];
-  const fallback = createElement('i', null, 'drawn');
-  const picture = (failedUrl: string | null, banner = event) =>
-    BannerPicture({ event: banner, failedUrl, onFail: (url) => failed.push(url), fallback, shade: 'shade' }) as ReactElement;
-
-  const shown = picture(null);
-  const img = [(shown.props as { children: ReactNode[] }).children].flat().find((c) => isValidElement(c) && c.type === 'img');
-  (img as ReactElement<{ onError: () => void }>).props.onError();
+  const picture = BannerPicture({ name: event.name, url: event.banner_url, onFail: (url) => failed.push(url) }) as ReactElement;
+  const banner = [(picture.props as { children: ReactNode[] }).children]
+    .flat()
+    .find((c) => isValidElement<{ alt?: string }>(c) && c.props.alt === event.name);
+  (banner as ReactElement<{ onError: () => void }>).props.onError();
   assert.deepEqual(failed, [event.banner_url]);
 
-  assert.match(renderToStaticMarkup(shown), /<img.*shade/);
-  assert.equal(renderToStaticMarkup(picture(failed[0])), '<i>drawn</i>');
+  assert.equal(shownBannerUrl(event, null), event.banner_url);
+  assert.equal(shownBannerUrl(event, failed[0]), null);
+  assert.equal(shownBannerUrl({ ...event, banner_url: null }, null), null);
   // A new upload gets a new address and another try.
-  assert.match(renderToStaticMarkup(picture(failed[0], { ...event, banner_url: '/api/events/a/banner/2.webp' })), /<img/);
+  const replaced = { ...event, banner_url: '/api/events/a/banner/2.webp' };
+  assert.equal(shownBannerUrl(replaced, failed[0]), replaced.banner_url);
 });
 
 test('the organizer list has a thumbnail in either case', () => {
   const thumbnail = (banner_url: string | null) =>
     renderToStaticMarkup(createElement(EventBannerPreview, { event: { name: 'A', banner_url }, thumbnail: true, className: 'w-28' }));
-  assert.match(thumbnail(null), /^<div class="event-spotlight-banner[^>]*><\/div>$/);
+  assert.match(thumbnail(null), /^<div class="[^"]*event-spotlight-banner[^>]*><\/div>$/);
   assert.match(thumbnail(BANNER), /<img/);
 });
 
@@ -195,13 +237,7 @@ test('the organizer list has a thumbnail in either case', () => {
 // 2. The Event Banner section
 // ---------------------------------------------------------------------------
 const field = (props: Partial<Parameters<typeof EventBannerField>[0]> = {}) =>
-  createElement(EventBannerField, {
-    event: { name: 'A', banner_url: null },
-    onPick: () => {},
-    onRemove: () => {},
-    note: 'Saved right away.',
-    ...props,
-  });
+  createElement(EventBannerField, { ...FIELD, ...props });
 const withBanner = { event: { name: 'A', banner_url: BANNER } };
 
 test('Edit Event offers to upload, then to replace or remove', () => {

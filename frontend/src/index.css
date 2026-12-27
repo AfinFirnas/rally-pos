@@ -690,9 +690,7 @@
 /* ==========================================================================
  * Phase 24: the drawn banner of an event card. The 700 shades are the ones
  * that stay deep in every sky, so white text reads on all of them. Phase 26:
- * an uploaded banner covers it, and may be white: .event-banner-shade darkens
- * its top edge, and the chips get dark enough to read without it. All text on
- * a banner stands on a chip.
+ * an uploaded banner covers it, and has nothing on top of it.
  * ======================================================================== */
 .event-spotlight-banner {
   color: rgb(255 255 255);
@@ -706,21 +704,17 @@
   border: 1px solid rgb(255 255 255 / 0.28);
   background-color: rgb(0 0 0 / 0.38);
 }
-.event-banner-shade {
-  background-image: linear-gradient(rgb(0 0 0 / 0.45), transparent);
-}
-.event-banner-shade ~ .event-spotlight-chip,
-.event-banner-shade ~ * .event-spotlight-chip {
-  background-color: rgb(0 0 0 / 0.62);
-}
 .event-spotlight-stamp {
   border: 2px dashed rgb(255 255 255 / 0.32);
   color: rgb(255 255 255 / 0.42);
 }
 .event-spotlight-pulse {
-  /* The chip is dark in every sky, so its light is not a theme color. */
-  background-color: rgb(52 211 153);
+  background-color: rgb(var(--tm-money));
   animation: event-spotlight-pulse 1.8s ease-in-out infinite;
+}
+/* The chip is dark in every sky, so its light is not a theme color. */
+.event-spotlight-chip .event-spotlight-pulse {
+  background-color: rgb(52 211 153);
 }
 @keyframes event-spotlight-pulse {
   50% {
