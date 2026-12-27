@@ -7,8 +7,7 @@ import { claimedPhotoType, fitWithin, sniffPhotoType } from '../digital/photoRul
 
 export const BANNER_ACCEPT = 'image/jpeg,image/png,image/webp';
 export const MAX_BANNER_BYTES = 8 * 1024 * 1024;
-export const BANNER_HINT =
-  'Recommended 16:9 (e.g. 1600×900px) · Center key artwork for desktop & mobile · Max 8 MB';
+export const BANNER_HINT = 'Recommended 16:9 (e.g. 1600×900px) · Shown whole, never cropped · Max 8 MB';
 
 export const BANNER_TYPE_MESSAGE = 'Choose a JPG, PNG or WebP image to upload.';
 export const BANNER_TOO_LARGE_MESSAGE = 'Banner images can be up to 8 MB.';

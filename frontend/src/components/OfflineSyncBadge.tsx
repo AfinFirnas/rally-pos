@@ -8,7 +8,7 @@ import { useOfflineStatus } from '../features/sales/useOfflineStatus';
 // ============================================================================
 
 interface OfflineSyncBadgeProps {
-  /** Landing navbar: show the idle / syncing states as a bordered pill. */
+  /** Landing navbar: idle / syncing as a bordered pill, and only icon + number for waiting sales below `labelFrom`. */
   pill?: boolean;
   /** Breakpoint from which the "Synced" / "Syncing" text shows (dot / icon only below). */
   labelFrom?: 'sm' | 'lg';
@@ -27,6 +27,7 @@ export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false
   // Full class strings so Tailwind's scanner keeps both variants.
   const label = labelFrom === 'lg' ? 'hidden lg:inline' : 'hidden sm:inline';
   const srLabel = labelFrom === 'lg' ? 'sr-only lg:hidden' : 'sr-only sm:hidden';
+  const alertWords = pill ? (labelFrom === 'lg' ? 'max-lg:sr-only' : 'max-sm:sr-only') : undefined;
   const quiet = pill
     ? `landing-nav-control inline-flex min-h-[28px] items-center gap-1.5 rounded-full border border-line bg-surface/70 px-2 text-xs font-medium text-ink-muted whitespace-nowrap shrink-0 ${
         labelFrom === 'lg' ? 'lg:px-2.5' : 'sm:px-2.5'
@@ -36,7 +37,8 @@ export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false
   if (badgeState === 'syncing') {
     return (
       <span className={quiet}>
-        <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+        {/* In the pill as wide as the idle dot, so the header does not shift on every sync. */}
+        <RefreshCw className={`h-3.5 w-3.5 animate-spin ${pill ? 'max-sm:-mx-[3px]' : ''}`} />
         <span className={label}>Syncing</span>
       </span>
     );
@@ -51,7 +53,10 @@ export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false
         title="Tap to retry offline sync"
       >
         <AlertTriangle className="h-3.5 w-3.5 text-danger" />
-        <span className="tabular-nums">{offlineStatus.failedCount} Sync Error</span>
+        <span className="tabular-nums">
+          {offlineStatus.failedCount}
+          <span className={alertWords}> Sync Error</span>
+        </span>
       </button>
     );
   }
@@ -65,7 +70,11 @@ export const OfflineSyncBadge: React.FC<OfflineSyncBadgeProps> = ({ pill = false
         title="Saved offline and waiting to sync"
       >
         <WifiOff className="h-3.5 w-3.5 text-ink-muted" />
-        <span className="tabular-nums">Offline · {offlineStatus.pendingCount} queued</span>
+        <span className="tabular-nums">
+          <span className={alertWords}>Offline · </span>
+          {offlineStatus.pendingCount}
+          <span className={alertWords}> queued</span>
+        </span>
       </button>
     );
   }

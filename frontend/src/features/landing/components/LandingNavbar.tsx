@@ -44,7 +44,13 @@ export const LandingNavbar: React.FC = () => {
       {/* 3-column grid on md+: the section links stay dead-center whatever the
           side columns hold (sync state, signed-in CTA). */}
       <div className="mx-auto grid h-14 max-w-7xl grid-cols-[1fr_auto] items-center gap-2 px-3 sm:gap-3 sm:px-4 md:grid-cols-[1fr_auto_1fr]">
-        <Link to="/" className="flex min-w-0 items-center gap-2 justify-self-start text-ink" aria-label="RallyPOS home">
+        {/* One line high: a name that does not fit beside the controls wraps out
+            of sight as a whole, so nothing ever covers half of it. */}
+        <Link
+          to="/"
+          className="flex h-7 min-w-0 flex-wrap items-center gap-x-2 justify-self-start overflow-hidden text-ink"
+          aria-label="RallyPOS home"
+        >
           <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-brand">
             <QrCode className="h-4 w-4 text-on-brand" aria-hidden="true" />
           </span>
@@ -76,11 +82,11 @@ export const LandingNavbar: React.FC = () => {
           {currentUser ? (
             <Link
               to={cta.to}
-              className="inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap rounded-full border border-brand-highlight/60 bg-brand/15 px-3 text-xs font-semibold tracking-wide text-ink transition hover:bg-brand/25"
+              className="inline-flex min-h-[32px] items-center gap-1 whitespace-nowrap rounded-full border border-brand-highlight/60 bg-brand/15 px-3 text-xs font-semibold tracking-wide text-ink transition hover:bg-brand/25 max-[389px]:px-2.5"
             >
               <span className="hidden md:inline">{cta.label}</span>
               <span className="md:hidden">{cta.shortLabel}</span>
-              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+              <ArrowRight className="h-3.5 w-3.5 max-[389px]:hidden" aria-hidden="true" />
             </Link>
           ) : (
             <>

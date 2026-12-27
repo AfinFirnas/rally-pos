@@ -22,6 +22,7 @@ import { AuthPage } from '../features/identity/pages/AuthPage';
 import { LandingPage, LiveEventsList } from '../features/landing/pages/LandingPage';
 import { showsBoothCount, type PublicEvent } from '../features/landing/publicEvents';
 import { catalogGridClass, PosCatalogCard } from '../features/sales/components/PosCatalogCard';
+import { offlineQueue } from '../features/sales/offlineQueue';
 import { buildEventBooths } from '../lib/booths';
 import { isBountiesEnabled } from '../lib/bounties';
 import { TrophyBadgesSection } from '../pages/profile/ProfileSections';
@@ -81,6 +82,39 @@ test('the Synced badge is for signed-in people only', () => {
 
   setLocalSessionUserId(USER_IDS.BUYER_01);
   assert.match(render(badge), /Synced/);
+});
+
+test('waiting sales take little room in the landing header, but are still announced in full', async () => {
+  // The queue publishes its state only while a badge listens.
+  const stopListening = offlineQueue.subscribe(() => {});
+  const queued = await offlineQueue.enqueueTransaction({
+    eventId: EVENT,
+    tenantEventId: BOOTH,
+    participantId: null,
+    buyerQrCode: 'CF-0001',
+    actualAmountIdr: 50000,
+    leaderboardAmountIdr: 50000,
+    multiplierApplied: 1,
+    hitHiddenBounty: false,
+    hiddenBountyBonusIdr: 0,
+    isFlagged: false,
+    flagReason: null,
+    items: [],
+  });
+  try {
+    const landing = render(createElement(OfflineSyncBadge, { pill: true }));
+    assert.equal(landing.replace(/<[^>]*>/g, ''), 'Offline · 1 queued');
+    assert.equal(landing.replace(/<span class="max-sm:sr-only">[^<]*<\/span>/g, '').replace(/<[^>]*>/g, ''), '1');
+    assert.doesNotMatch(render(createElement(OfflineSyncBadge)), /max-sm:sr-only/, 'the app header has room');
+  } finally {
+    await offlineQueue.removeQueuedTransaction(queued.clientTxId);
+    stopListening();
+  }
+});
+
+test('the landing header drops the whole name before a control can cover it', () => {
+  const home = render(createElement(LandingPage)).match(/<a [^>]*aria-label="RallyPOS home"[^>]*>/)![0];
+  for (const cls of ['h-7', 'min-w-0', 'flex-wrap', 'overflow-hidden']) assert.match(home, new RegExp(`[" ]${cls}[" ]`));
 });
 
 test('the landing page sells what RallyPOS does and lets visitors browse first', () => {
