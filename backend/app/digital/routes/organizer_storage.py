@@ -39,8 +39,11 @@ def get_storage_overview(
         albums.require_digital_tables(cur)
         brands = quota.storage_by_brand(cur)
         used_bytes = quota.total_used_bytes(cur)
+        banner_count, banner_bytes = quota.banner_usage(cur)
     return StorageOverviewResponse(
         used_bytes=used_bytes,
+        event_banner_count=banner_count,
+        event_banner_bytes=banner_bytes,
         max_bytes=limits.max_storage_bytes,
         default_quota_mb=limits.default_booth_quota_mb,
         brands=[

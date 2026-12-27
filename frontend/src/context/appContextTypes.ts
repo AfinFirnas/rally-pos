@@ -136,6 +136,8 @@ export interface AppActions {
   updateEventDetails: (eventId: string, changes: EventChanges) => Promise<Event>;
   updateEventMeetupLocations: (eventId: string, locations: string[]) => Promise<Event>;
   updateEventCheckInMode: (eventId: string, mode: CheckInMode) => Promise<Event>;
+  uploadEventBanner: (eventId: string, file: File) => Promise<void>;
+  removeEventBanner: (eventId: string) => Promise<void>;
   createTenantProfile: (payload: CreateTenantProfilePayload) => Promise<{ user: User; tenant: Tenant }>;
   joinEventAsBooth: (
     payload: JoinEventAsBoothPayload

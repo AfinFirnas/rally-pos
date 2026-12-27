@@ -7,6 +7,8 @@ Plain ASGI middleware on purpose: the live event stream must not be buffered.
 from __future__ import annotations
 
 import logging
+import re
+from dataclasses import dataclass
 
 from fastapi import HTTPException, status
 from starlette.datastructures import Headers, MutableHeaders
@@ -60,27 +62,53 @@ class SecurityHeadersMiddleware:
         await self.app(scope, receive, send_with_headers)
 
 
+@dataclass(frozen=True)
+class BodyLimit:
+    """The limit of one route that takes more than MAX_BODY_BYTES."""
+
+    method: str
+    path: re.Pattern[str]
+    max_bytes: int
+    message: str
+
+
 class BodyLimitMiddleware:
     """413 for a body over MAX_BODY_BYTES, announced or not.
 
     `exempt_prefix` is the local photo upload, which checks the exact size its
-    signed link was made for.
+    signed link was made for. `larger` are the routes with a limit of their own.
     """
 
-    def __init__(self, app: ASGIApp, *, exempt_prefix: str, max_bytes: int = MAX_BODY_BYTES) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        exempt_prefix: str,
+        larger: tuple[BodyLimit, ...] = (),
+        max_bytes: int = MAX_BODY_BYTES,
+    ) -> None:
         self.app = app
         self.exempt_prefix = exempt_prefix
+        self.larger = larger
         self.max_bytes = max_bytes
+
+    def _limit(self, scope: Scope) -> tuple[int, str]:
+        """(most bytes this request may have, what to answer above that)"""
+        for limit in self.larger:
+            if scope["method"] == limit.method and limit.path.fullmatch(scope["path"]):
+                return limit.max_bytes, limit.message
+        return self.max_bytes, BODY_TOO_LARGE_MESSAGE
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or scope["path"].startswith(self.exempt_prefix):
             await self.app(scope, receive, send)
             return
 
+        max_bytes, too_large = self._limit(scope)
         announced = Headers(scope=scope).get("content-length", "")
-        if announced.isdigit() and int(announced) > self.max_bytes:
+        if announced.isdigit() and int(announced) > max_bytes:
             response = JSONResponse(
-                {"error": BODY_TOO_LARGE_MESSAGE, "message": BODY_TOO_LARGE_MESSAGE, "detail": BODY_TOO_LARGE_MESSAGE},
+                {"error": too_large, "message": too_large, "detail": too_large},
                 status_code=status.HTTP_413_CONTENT_TOO_LARGE,
             )
             await response(scope, receive, send)
@@ -93,8 +121,8 @@ class BodyLimitMiddleware:
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_bytes:
-                    raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail=BODY_TOO_LARGE_MESSAGE)
+                if received > max_bytes:
+                    raise HTTPException(status.HTTP_413_CONTENT_TOO_LARGE, detail=too_large)
             return message
 
         await self.app(scope, limited_receive, send)

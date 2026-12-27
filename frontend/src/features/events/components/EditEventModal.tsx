@@ -17,6 +17,7 @@ import {
 } from '../eventEdit';
 import { EVENT_TIME_MAX_LENGTH, VENUE_LOCATION_MAX_LENGTH } from '../eventSchedule';
 import { CheckInModeField } from './CheckInModeField';
+import { EventBannerField } from './EventBannerField';
 
 const LABEL = 'mb-1 block text-xs font-semibold text-ink-soft';
 const HINT = 'mt-1 text-[11px] leading-snug text-ink-muted';
@@ -124,6 +125,8 @@ export interface EditEventFormProps {
   formId: string;
   onSubmit: (e: React.FormEvent) => void;
   disabled?: boolean;
+  /** The Event Banner section. It saves on its own, not with the form. */
+  banner?: React.ReactNode;
 }
 
 /** Every setting an organizer may change on an existing event. */
@@ -134,6 +137,7 @@ export const EditEventForm: React.FC<EditEventFormProps> = ({
   formId,
   onSubmit,
   disabled = false,
+  banner,
 }) => {
   const set = (changes: Partial<EventDraft>) => onChange({ ...draft, ...changes });
   const field = (name: string) => `${formId}-${name}`;
@@ -168,6 +172,8 @@ export const EditEventForm: React.FC<EditEventFormProps> = ({
             className={FIELD}
           />
         </div>
+
+        {banner}
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="min-w-0">
@@ -255,25 +261,48 @@ export const EditEventForm: React.FC<EditEventFormProps> = ({
 };
 
 interface EditEventModalProps {
-  /** The event as it was when the form opened. */
+  /** Up to date, so a new banner shows. The other fields keep what the form opened with. */
   event: Event;
   onClose: () => void;
   /** Saves the changed fields; rejects with the message to show. */
   onSave: (changes: EventChanges) => Promise<void>;
+  /** Both save right away and reject with the message to show. */
+  onUploadBanner: (file: File) => Promise<void>;
+  onRemoveBanner: () => Promise<void>;
 }
 
 /** Mounted while an event is being edited. */
-export const EditEventModal: React.FC<EditEventModalProps> = ({ event, onClose, onSave }) => {
+export const EditEventModal: React.FC<EditEventModalProps> = ({
+  event,
+  onClose,
+  onSave,
+  onUploadBanner,
+  onRemoveBanner,
+}) => {
   const formId = useId();
   // A live update of the event must not overwrite a half-typed form.
   const [opened] = useState(event);
   const [draft, setDraft] = useState(() => eventDraft(event));
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [bannerBusy, setBannerBusy] = useState<'uploading' | 'removing' | null>(null);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+
+  const changeBanner = async (busy: 'uploading' | 'removing', change: () => Promise<void>) => {
+    setBannerError(null);
+    setBannerBusy(busy);
+    try {
+      await change();
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : 'The banner could not be saved.');
+    } finally {
+      setBannerBusy(null);
+    }
+  };
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (saving) return;
+    if (saving || bannerBusy) return;
     setError(null);
     setSaving(true);
     try {
@@ -311,7 +340,7 @@ export const EditEventModal: React.FC<EditEventModalProps> = ({ event, onClose, 
             <button
               type="submit"
               form={formId}
-              disabled={saving}
+              disabled={saving || bannerBusy !== null}
               className="tm-btn-primary min-h-[44px] flex-1 px-5 text-sm sm:flex-none"
             >
               {saving ? 'Saving…' : 'Save Changes'}
@@ -327,6 +356,16 @@ export const EditEventModal: React.FC<EditEventModalProps> = ({ event, onClose, 
         formId={formId}
         onSubmit={(e) => void submit(e)}
         disabled={saving}
+        banner={
+          <EventBannerField
+            event={event}
+            onPick={(file) => void changeBanner('uploading', () => onUploadBanner(file))}
+            onRemove={() => void changeBanner('removing', onRemoveBanner)}
+            busy={bannerBusy}
+            error={bannerError}
+            note="Saved right away, without Save Changes."
+          />
+        }
       />
     </ModalShell>
   );

@@ -19,6 +19,7 @@ from .database import check_database_health, close_pool, init_pool, pool
 from .digital.router import router as digital_router
 from .digital.storage import LOCAL_STORAGE_PATH
 from .events.router import router as events_router
+from .events.routes.banner import UPLOAD_LIMIT as BANNER_UPLOAD_LIMIT
 from .idempotency import IDEMPOTENCY_HEADER
 from .http_security import BodyLimitMiddleware, SecurityHeadersMiddleware, UnexpectedErrorMiddleware
 from .identity.router import router as auth_router
@@ -98,7 +99,9 @@ app = FastAPI(
 
 # The last one added runs first.
 app.add_middleware(UnexpectedErrorMiddleware)
-app.add_middleware(BodyLimitMiddleware, exempt_prefix=f"{LOCAL_STORAGE_PATH}/")
+app.add_middleware(
+    BodyLimitMiddleware, exempt_prefix=f"{LOCAL_STORAGE_PATH}/", larger=(BANNER_UPLOAD_LIMIT,)
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins,

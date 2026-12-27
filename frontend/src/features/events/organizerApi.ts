@@ -7,7 +7,7 @@ import { buildBoothMap, isOrganizerOwnedBooth, upsertById } from '../../lib/boot
 import { BOUNTIES_DISABLED_MESSAGE, isBountiesEnabled } from '../../lib/bounties';
 import { formatIdr } from '../sales/ledgerEngine';
 import { getLocalSessionUserId } from '../../services/api/authStorage';
-import { ApiHttpError, requestWithFallback } from '../../services/api/http';
+import { ApiHttpError, refuseDemoInLiveSession, requestWithFallback } from '../../services/api/http';
 import {
   createUuid,
   hydrateUser,
@@ -27,6 +27,7 @@ import {
   type EventStatusResponse,
   type FloorTrafficResponse,
 } from './eventContracts';
+import { checkBannerFile, demoBannerDataUrl } from './eventBanner';
 import { checkEventChanges, type EventChanges } from './eventEdit';
 import { normalizeEventSchedule, type EventSchedule } from './eventSchedule';
 import { computeFloorTraffic } from './floorTraffic';
@@ -189,6 +190,20 @@ async function patchEvent(eventId: string, changes: EventChanges): Promise<{ eve
   return { event: normalizeEventMeetupLocations(response.event) };
 }
 
+const bannerPath = (eventId: string) => `/api/events/${encodeURIComponent(eventId)}/banner`;
+
+/** Demo Mode: the banner is stored in the event itself. */
+function setDemoBanner(eventId: string, bannerUrl: string | null): { event: Event } {
+  return mutateLocalDataset((prev) => {
+    const { events, updated } = updateEvent(prev, eventId, (event) => ({
+      ...event,
+      banner_url: bannerUrl,
+      updated_at: new Date().toISOString(),
+    }));
+    return { next: { ...prev, events }, result: { event: updated } };
+  });
+}
+
 // ---------------------------------------------------------------------------
 // API
 // ---------------------------------------------------------------------------
@@ -268,6 +283,30 @@ export const organizerApi = {
   /** open: anyone may buy and rank. ticket_required: a ticket check-in comes first. */
   async updateEventCheckInMode(eventId: string, mode: CheckInMode): Promise<{ event: Event }> {
     return patchEvent(eventId, { check_in_mode: mode });
+  },
+
+  /** Upload the event's banner, replacing the current one. Resolves to its address. */
+  async uploadEventBanner(eventId: string, file: File): Promise<string | null> {
+    await checkBannerFile(file);
+    const body = new FormData();
+    body.append('file', file);
+    const { event } = await requestWithFallback<{ event: Event }>(
+      bannerPath(eventId),
+      { method: 'POST', body },
+      async () => {
+        refuseDemoInLiveSession();
+        return setDemoBanner(eventId, await demoBannerDataUrl(file));
+      }
+    );
+    return event.banner_url ?? null;
+  },
+
+  /** Back to the drawn artwork. */
+  async removeEventBanner(eventId: string): Promise<void> {
+    await requestWithFallback<{ event: Event }>(bannerPath(eventId), { method: 'DELETE' }, () => {
+      refuseDemoInLiveSession();
+      return setDemoBanner(eventId, null);
+    });
   },
 
   /** Open (active) or close (archived) an event; the first opening posts a welcome. */

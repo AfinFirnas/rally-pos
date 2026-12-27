@@ -35,6 +35,7 @@ PUBLIC_FIELDS = {
     "status",
     "booth_count",
     "ticketing_label",
+    "banner_url",
 }
 # Strings that must never appear anywhere in the public payload.
 SECRET_MARKERS = ("admin_void_pin", "void_pin", "tenant_items", "stock", "ticket_uids", "qr_code", "price")

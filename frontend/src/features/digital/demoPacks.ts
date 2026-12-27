@@ -3,6 +3,7 @@
  * Collection against the local dataset. Pure functions; the files themselves
  * live in demoPhotoFiles.ts, so callers pass in how to turn a photo into a link.
  */
+import { dataUrlByteLength } from '../../lib/squareImage';
 import { ApiHttpError } from '../../services/api/http';
 import { createUuid, hydrateUser } from '../../services/api/localStore';
 import type { DemoSeedDataset, DigitalAlbum, DigitalAlbumPhoto, ItemType, TenantItem } from '../../types/types';
@@ -442,8 +443,12 @@ function requireOrganizer(ds: DemoSeedDataset, userId: string): void {
 export function demoStorageOverview(ds: DemoSeedDataset, userId: string): StorageOverview {
   requireOrganizer(ds, userId);
   const activeEvents = new Set(ds.events.filter((e) => e.status === 'active').map((e) => e.id));
+  const banners = ds.events.flatMap((e) => (e.banner_url ? [dataUrlByteLength(e.banner_url)] : []));
+  const bannerBytes = banners.reduce((sum, bytes) => sum + bytes, 0);
   return {
-    used_bytes: bytesOf(ds.digital_album_photos),
+    used_bytes: bytesOf(ds.digital_album_photos) + bannerBytes,
+    event_banner_count: banners.length,
+    event_banner_bytes: bannerBytes,
     max_bytes: DEMO_LIMITS.maxStorageBytes,
     default_quota_mb: DEMO_LIMITS.defaultQuotaMb,
     brands: ds.tenants

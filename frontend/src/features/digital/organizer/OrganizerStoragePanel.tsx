@@ -91,6 +91,12 @@ export const StorageOverviewView: React.FC<StorageOverviewViewProps> = ({ overvi
     </div>
     <div className="mt-4 rounded-xl border border-line bg-recess px-3.5 py-3">
       <StorageMeter label="All booths together" usedBytes={overview.used_bytes} limitBytes={overview.max_bytes} />
+      {Boolean(overview.event_banner_count) && (
+        <p className="mt-2 text-[11px] text-ink-muted" data-testid="storage-event-banners">
+          Includes {overview.event_banner_count} {overview.event_banner_count === 1 ? 'event banner' : 'event banners'} (
+          {formatBytes(overview.event_banner_bytes ?? 0)}), not part of any booth&rsquo;s quota.
+        </p>
+      )}
     </div>
 
     <h3 className="mt-6 text-sm font-semibold text-ink">Quota per booth</h3>

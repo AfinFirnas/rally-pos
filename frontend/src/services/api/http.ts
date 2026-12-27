@@ -14,6 +14,22 @@ const RAW_API_BASE_URL = (import.meta.env?.VITE_API_BASE_URL as string | undefin
 export const API_BASE_URL = RAW_API_BASE_URL.trim().replace(/\/+$/, '');
 export const isRemoteApiConfigured = Boolean(API_BASE_URL);
 
+/** The API names its own files by path ("/api/..."); other links are complete. */
+export const absoluteApiUrl = (url: string): string => (url.startsWith('/') ? `${API_BASE_URL}${url}` : url);
+
+export const OFFLINE_MESSAGE = 'No connection to RallyPOS. Check your internet and try again.';
+
+/**
+ * For calls that must not reach Demo Mode when the connection drops: someone
+ * signed in to the real backend would believe their upload was saved.
+ */
+export function refuseDemoInLiveSession(): void {
+  const token = getAuthToken();
+  if (isRemoteApiConfigured && token !== null && !token.startsWith('local-jwt-')) {
+    throw new ApiHttpError(OFFLINE_MESSAGE, 503);
+  }
+}
+
 export class ApiHttpError extends Error {
   public readonly status: number;
 
@@ -77,7 +93,8 @@ export async function requestWithFallback<T>(
 
   const token = getAuthToken();
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
+    // The browser names the type of a form itself, with the boundary it chose.
+    ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }),
     ...(options.headers as Record<string, string> | undefined),
   };
   if (token) {

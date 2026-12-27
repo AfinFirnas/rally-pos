@@ -22,12 +22,13 @@ import {
 } from 'lucide-react';
 import { useAppActions, useSession, type DemoPresetRole } from '../../../context/AppContext';
 import { soundFeedback } from '../../../lib/soundFeedback';
+import { EventBanner } from '../../events/components/EventBanner';
 import { EventSpotlightCard } from '../../events/components/EventSpotlightCard';
 import { formatEventDateRange } from '../../events/eventSchedule';
 import { DemoPresetPicker, DemoTicketHint } from '../../identity/components/DemoPresetPicker';
 import { SHOW_DEMO_PREVIEW } from '../../identity/demoPreview';
 import { AUTH_REGISTER_PATH, EVENT_HUB_PATH, LANDING_SECTIONS, publicEventDestination } from '../landingRoutes';
-import { eventGridClass, publicEventPhase, publicEventsApi, showsBoothCount, type PublicEvent } from '../publicEvents';
+import { eventGridClass, publicEventsApi, showsBoothCount, type PublicEvent } from '../publicEvents';
 import { LandingNavbar, scrollToSection } from '../components/LandingNavbar';
 import { MiniStampStrip, PassportShowcase } from '../components/PassportShowcase';
 
@@ -287,69 +288,58 @@ const ForBooths: React.FC = () => (
 );
 
 const EventCard: React.FC<{ event: PublicEvent; signedIn: boolean }> = ({ event, signedIn }) => {
-  const phase = publicEventPhase(event);
   const dateLabel = formatEventDateRange(event.date, event.end_date);
   return (
     <li>
       <Link
         to={publicEventDestination(event.id, signedIn)}
-        className="sky-glass group flex h-full flex-col gap-3 p-5 transition hover:border-line-strong"
+        className="sky-glass group flex h-full flex-col overflow-hidden transition hover:border-line-strong"
       >
-        <div className="flex flex-wrap items-center gap-2">
-          {phase === 'live' ? (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-money/40 bg-money/10 px-2.5 py-0.5 text-xs font-semibold text-success-300">
-              <span className="h-1.5 w-1.5 rounded-full bg-money" aria-hidden="true" />
-              Live
-            </span>
-          ) : (
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-raised px-2.5 py-0.5 text-xs font-semibold text-ink-soft">
-              <CalendarDays className="h-3 w-3" aria-hidden="true" />
-              {phase === 'upcoming' ? 'Upcoming' : 'Still Open'}
-            </span>
-          )}
+        <EventBanner event={event} className="aspect-video p-4" />
+        <div className="flex flex-1 flex-col gap-3 p-5">
           {event.ticketing_label && (
-            <span className="landing-eyebrow inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold">
+            <span className="landing-eyebrow inline-flex items-center gap-1 self-start rounded-full px-2.5 py-0.5 text-xs font-semibold">
               <Ticket className="h-3 w-3" aria-hidden="true" />
               {event.ticketing_label}
             </span>
           )}
+          <h3 className="text-lg font-semibold text-ink">{event.name}</h3>
+          {event.description && <p className="line-clamp-2 text-sm text-ink-muted">{event.description}</p>}
+          <dl className="mt-auto space-y-1.5 text-sm text-ink-soft">
+            {dateLabel && (
+              <div className="flex items-center gap-2">
+                <dt className="sr-only">Date</dt>
+                <CalendarDays className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+                <dd>{dateLabel}</dd>
+              </div>
+            )}
+            {event.time && (
+              <div className="flex items-center gap-2">
+                <dt className="sr-only">Time</dt>
+                <Clock className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+                <dd>{event.time}</dd>
+              </div>
+            )}
+            {event.location && (
+              <div className="flex items-center gap-2">
+                <dt className="sr-only">Location</dt>
+                <MapPin className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+                <dd>{event.location}</dd>
+              </div>
+            )}
+            {showsBoothCount(event.booth_count) && (
+              <div className="flex items-center gap-2">
+                <dt className="sr-only">Booths</dt>
+                <Store className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
+                <dd className="tabular-nums">{event.booth_count} booths</dd>
+              </div>
+            )}
+          </dl>
+          <span className="inline-flex items-center gap-1 text-sm font-semibold text-brand-highlight">
+            {signedIn ? 'Open Event Hub' : 'Sign in to join'}
+            <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden="true" />
+          </span>
         </div>
-        <h3 className="text-lg font-semibold text-ink">{event.name}</h3>
-        {event.description && <p className="line-clamp-2 text-sm text-ink-muted">{event.description}</p>}
-        <dl className="mt-auto space-y-1.5 text-sm text-ink-soft">
-          {dateLabel && (
-            <div className="flex items-center gap-2">
-              <dt className="sr-only">Date</dt>
-              <CalendarDays className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
-              <dd>{dateLabel}</dd>
-            </div>
-          )}
-          {event.time && (
-            <div className="flex items-center gap-2">
-              <dt className="sr-only">Time</dt>
-              <Clock className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
-              <dd>{event.time}</dd>
-            </div>
-          )}
-          {event.location && (
-            <div className="flex items-center gap-2">
-              <dt className="sr-only">Location</dt>
-              <MapPin className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
-              <dd>{event.location}</dd>
-            </div>
-          )}
-          {showsBoothCount(event.booth_count) && (
-            <div className="flex items-center gap-2">
-              <dt className="sr-only">Booths</dt>
-              <Store className="h-4 w-4 shrink-0 text-ink-dim" aria-hidden="true" />
-              <dd className="tabular-nums">{event.booth_count} booths</dd>
-            </div>
-          )}
-        </dl>
-        <span className="inline-flex items-center gap-1 text-sm font-semibold text-brand-highlight">
-          {signedIn ? 'Open Event Hub' : 'Sign in to join'}
-          <ArrowRight className="h-4 w-4 transition group-hover:translate-x-0.5" aria-hidden="true" />
-        </span>
       </Link>
     </li>
   );

@@ -178,6 +178,11 @@ CREATE TABLE IF NOT EXISTS public.events (
     venue_location TEXT
         CONSTRAINT chk_events_venue_location
         CHECK (venue_location IS NULL OR char_length(btrim(venue_location)) BETWEEN 1 AND 160),
+    -- Migration 022: the uploaded poster (app/events/banner.py), a file in the
+    -- photo storage. NULL = none, the app draws one. Every upload is a new key.
+    banner_storage_key TEXT,
+    banner_size_bytes BIGINT,
+    banner_updated_at TIMESTAMPTZ,
     started_at TIMESTAMPTZ,
     ended_at TIMESTAMPTZ,
     created_by UUID REFERENCES public.users (id) ON DELETE SET NULL,
@@ -185,6 +190,10 @@ CREATE TABLE IF NOT EXISTS public.events (
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     CONSTRAINT chk_events_date_range
         CHECK (end_date IS NULL OR (start_date IS NOT NULL AND end_date >= start_date)),
+    CONSTRAINT chk_events_banner CHECK (
+        num_nonnulls(banner_storage_key, banner_size_bytes, banner_updated_at) IN (0, 3)
+        AND (banner_size_bytes IS NULL OR banner_size_bytes > 0)
+    ),
     CONSTRAINT chk_events_scoring_rules CHECK (
         stamp_bonus_points >= 0
         AND spend_point_step > 0

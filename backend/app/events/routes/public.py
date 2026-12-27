@@ -1,7 +1,7 @@
 """Phase 16: anonymous, read-only event list for the public landing page.
 
 GET /api/events/public returns only what a poster would show: name, blurb,
-schedule, venue, booth count and the ticketing provider's public label. It
+schedule, venue, booth count, banner and the ticketing provider's public label. It
 selects explicit columns (never ``SELECT *``) so Void PINs, menus, stock,
 ticket codes, sales and participants cannot leak even if the events table
 grows new private columns. Drafts and archived events are never listed.
@@ -17,6 +17,7 @@ from psycopg import Connection
 
 from ...database import get_db
 from ...schemas import PublicEventOut, PublicEventsResponse
+from ..banner import banner_url
 from ..ticketing_config import PROVIDER_LABELS, ticketing_badges
 
 router = APIRouter(prefix="/api/events", tags=["events"])
@@ -29,9 +30,11 @@ PUBLIC_EVENTS_LIMIT = 24
 # Providers whose label is worth showing to the public (mock is internal QA).
 PUBLIC_PROVIDER_LABELS = {k: v for k, v in PROVIDER_LABELS.items() if k != "mock"}
 
+# The banner via to_jsonb(e): databases without migration 022 have no such column.
 PUBLIC_EVENTS_SQL = """
     SELECT e.id, e.name, e.description, e.status,
            e.start_date, e.end_date, e.event_time, e.venue_location,
+           to_jsonb(e) ->> 'banner_storage_key' AS banner_storage_key,
            (SELECT COUNT(*)::INT FROM public.tenant_events te WHERE te.event_id = e.id) AS booth_count
     FROM public.events e
     WHERE e.status = ANY(%s)
@@ -74,6 +77,7 @@ def to_public_event(row: Row, badges: dict[str, tuple[str, bool]]) -> PublicEven
         status=row["status"],
         booth_count=int(row.get("booth_count") or 0),
         ticketing_label=ticketing_label(badges.get(event_id)),
+        banner_url=banner_url(row),
     )
 
 

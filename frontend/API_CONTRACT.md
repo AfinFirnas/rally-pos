@@ -318,7 +318,7 @@ People with `anonymous_leaderboard` appear as `"Anonymous"` to everyone but them
 
 Optional `?event_id=<uuid>` scopes the response to one event (its rows, the brands/menus of its booths, and the users they reference); the Event Hub uses it for live refreshes. Unknown ids return `404`.
 
-Each `Event` includes `meetup_locations`; each `TenantEvent` includes server-computed `total_buyers`; each visible `Transaction` includes its receipt `items` (see *Shared Model Fields*). Non-organizers only receive their own transactions (as buyer or as booth owner), so clients must not derive `total_buyers` from `transactions`.
+Each `Event` includes `meetup_locations` and `banner_url` (`null` without a banner, see *Event banner* in section 6); each `TenantEvent` includes server-computed `total_buyers`; each visible `Transaction` includes its receipt `items` (see *Shared Model Fields*). Non-organizers only receive their own transactions (as buyer or as booth owner), so clients must not derive `total_buyers` from `transactions`.
 
 **Response (`200 OK`):**
 ```json
@@ -951,6 +951,21 @@ Rules:
 }
 ```
 
+### Event banner (Phase 26, migration 022)
+Every event in a list or detail response, `GET /api/events/public` included, has `banner_url`: a path on the API such as `/api/events/<eventId>/banner/<file>.webp`, or `null` when the drawn artwork is shown.
+
+| Method | Path | Who | Notes |
+| --- | --- | --- | --- |
+| `POST` | `/api/events/{event_id}/banner` | organizer | `multipart/form-data` with one `file`. Replaces an earlier banner and deletes its file |
+| `DELETE` | `/api/events/{event_id}/banner` | organizer | Back to the drawn artwork; fine without a banner too |
+| `GET` | `/api/events/{event_id}/banner/{file}` | everybody | `image/webp`, `Cache-Control: public, max-age=31536000, immutable` |
+
+`POST` and `DELETE` answer `{ "event": { "...Event" } }`. JPG, PNG and WebP up to 8 MB; the bytes decide, not the name or type sent. The API turns the image upright, strips its metadata, fits it into 1600×1200 without cropping and stores WebP. Each upload gets a new address, so an address never changes its picture.
+
+Errors: `400` not a readable JPG / PNG / WebP, or over 50 megapixels; `401` signed out; `403` not an organizer (`CASHIER_MODE_LOCKED` on a locked device); `404` unknown event or replaced banner; `413` over 8 MB; `503` migration 022 has not run; `507` storage full.
+
+`GET /api/events/public` may be cached for up to 60 seconds, so the landing page can show an earlier banner for that long.
+
 ### `PATCH /api/organizer/events/:eventId/status`
 Transition an event between `active` and `archived`. Starting an event may return an initial pinned welcome announcement.
 
@@ -1171,7 +1186,7 @@ Sellers manage packs by brand, with or without an event. `/api/booths/{booth_id}
 | `GET` | `/api/collection/albums/{album_id}` | pack owner, booth owner | `{ pack, photos }` with preview links |
 | `GET` | `/api/collection/photos/{photo_id}/preview-url` | pack owner, booth owner | `{ url, filename, expires_at }` |
 | `GET` | `/api/collection/photos/{photo_id}/download-url` | pack owner, booth owner | Same shape; the untouched master file as an attachment |
-| `GET` | `/api/organizer/storage` | organizer | `{ used_bytes, max_bytes, default_quota_mb, brands }` |
+| `GET` | `/api/organizer/storage` | organizer | `{ used_bytes, max_bytes, default_quota_mb, event_banner_count, event_banner_bytes, brands }`; `used_bytes` includes the banners |
 | `PATCH` | `/api/organizer/storage/brands/{tenant_id}` | organizer | `{ storage_quota_mb }`; `null` goes back to `DEFAULT_BOOTH_QUOTA_MB` |
 
 `/api/collection` answers `403` alike for a pack that is unknown, unpaid or revoked. Organizers have no access to photos. A photo in a pack that somebody bought, or can still claim, cannot be deleted (`409`).
@@ -1216,7 +1231,7 @@ Over a limit the API answers `429` with `Retry-After` (seconds) and a message to
 | Meetup posts | 10 in 10 minutes | - |
 | Fanmeet page / own standing | 120 standings in a minute | 3000 pages in a minute |
 
-Request bodies over 2 MB answer `413`; photos go to the upload links above.
+Request bodies over 2 MB answer `413`, except an event banner (8 MB); photos go to the upload links above.
 
 ---
 

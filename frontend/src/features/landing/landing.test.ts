@@ -33,6 +33,7 @@ const SRC = path.join(process.cwd(), 'src');
 const read = (rel: string) => readFileSync(path.join(SRC, rel), 'utf8');
 
 const PUBLIC_KEYS = [
+  'banner_url',
   'booth_count',
   'date',
   'description',

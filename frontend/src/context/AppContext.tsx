@@ -558,6 +558,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     [updateDataset]
   );
 
+  /** Only the banner: the rest of the event may have been edited meanwhile. */
+  const showEventBanner = useCallback(
+    (eventId: string, bannerUrl: string | null) => {
+      setIsFallbackMode(apiClient.isFallbackActive());
+      updateDataset((prev) => ({
+        ...prev,
+        events: prev.events.map((item) => (item.id === eventId ? { ...item, banner_url: bannerUrl } : item)),
+      }));
+    },
+    [updateDataset]
+  );
+
+  const uploadEventBanner = useCallback(
+    async (eventId: string, file: File): Promise<void> => {
+      showEventBanner(eventId, await organizerApi.uploadEventBanner(eventId, file));
+    },
+    [showEventBanner]
+  );
+
+  const removeEventBanner = useCallback(
+    async (eventId: string): Promise<void> => {
+      await organizerApi.removeEventBanner(eventId);
+      showEventBanner(eventId, null);
+    },
+    [showEventBanner]
+  );
+
   const syncAfterMutation = useCallback(async () => {
     setIsFallbackMode(apiClient.isFallbackActive());
     if (apiClient.isFallbackActive()) showDemoStore();
@@ -768,6 +795,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateEventDetails,
       updateEventMeetupLocations,
       updateEventCheckInMode,
+      uploadEventBanner,
+      removeEventBanner,
       createTenantProfile,
       joinEventAsBooth,
       setActiveEventId,
@@ -799,6 +828,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       updateEventDetails,
       updateEventMeetupLocations,
       updateEventCheckInMode,
+      uploadEventBanner,
+      removeEventBanner,
       createTenantProfile,
       joinEventAsBooth,
       setActiveEventId,

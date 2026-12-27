@@ -23,6 +23,8 @@ export interface PublicEvent {
   booth_count: number;
   /** e.g. "KYUUCON 2026 Ticket Supported"; null for RallyPOS codes only. */
   ticketing_label: string | null;
+  /** The uploaded banner; null (or missing on older APIs) = drawn artwork. */
+  banner_url?: string | null;
 }
 
 export interface PublicEventsResponse {
@@ -55,6 +57,7 @@ export function toPublicEvent(ev: Event, boothCount: number): PublicEvent {
     status: 'active',
     booth_count: boothCount,
     ticketing_label: publicTicketingLabel(ev),
+    banner_url: ev.banner_url ?? null,
   };
 }
 

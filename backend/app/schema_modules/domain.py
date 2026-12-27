@@ -107,6 +107,7 @@ class PublicEventOut(ApiBaseModel):
     status: EventStatus
     booth_count: int = 0
     ticketing_label: str | None = None
+    banner_url: str | None = None
 
 
 class PublicEventsResponse(ApiBaseModel):
@@ -133,6 +134,8 @@ class EventOut(ApiBaseModel):
     end_date: OptionalPlainDate = None
     event_time: str | None = None
     venue_location: str | None = None
+    # A path of this API that works without a session; None = no banner uploaded.
+    banner_url: str | None = None
     started_at: OptionalIsoDatetime = None
     ended_at: OptionalIsoDatetime = None
     created_by: OptionalStrUUID = None

@@ -1,7 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Archive,
   ArrowRight,
   Calendar,
   CheckCircle2,
@@ -16,6 +15,7 @@ import { listDemoTickets } from '../../../lib/demoTickets';
 import { showsBoothCount, toPublicEvent } from '../../landing/publicEvents';
 import { isOpenEvent } from '../attendance';
 import { EventCheckInModal } from '../components/EventCheckInModal';
+import { EventBanner } from '../components/EventBanner';
 import { EventSpotlightCard } from '../components/EventSpotlightCard';
 import { EventScheduleMeta } from '../../../components/EventScheduleMeta';
 import { JoinBoothModal } from '../components/JoinBoothModal';
@@ -202,12 +202,13 @@ export const EventsDirectoryPage: React.FC = () => {
       </div>
     );
 
+    const poster = toPublicEvent(ev, eventBooths.length);
     if (spotlight) {
       return (
         <EventSpotlightCard
           key={ev.id}
           heading="h3"
-          event={toPublicEvent(ev, eventBooths.length)}
+          event={poster}
           badges={badge}
           actions={actions}
         >
@@ -219,41 +220,23 @@ export const EventsDirectoryPage: React.FC = () => {
     return (
       <article
         key={ev.id}
-        className={`flex h-full flex-col justify-between rounded-2xl border border-line bg-surface p-5 transition hover:border-line-strong sm:p-6 ${
+        className={`flex h-full flex-col overflow-hidden rounded-2xl border border-line bg-surface transition hover:border-line-strong ${
           ev.status === 'active' ? '' : 'opacity-90'
         }`}
       >
-        <div>
-          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-            <span
-              className={`font-semibold ${
-                ev.status === 'active' ? 'inline-flex items-center gap-1.5 text-money' : 'text-ink-muted'
-              }`}
-            >
-              {ev.status === 'active' ? (
-                <>
-                  <span className="h-1.5 w-1.5 rounded-full bg-money" aria-hidden="true" />
-                  Live Event
-                </>
-              ) : (
-                <span className="inline-flex items-center gap-1">
-                  <Archive className="h-3.5 w-3.5" />
-                  Past Event
-                </span>
-              )}
-            </span>
+        <EventBanner event={poster} past={ev.status !== 'active'} className="aspect-video p-4" />
+        <div className="flex flex-1 flex-col justify-between p-5 sm:p-6">
+          <div>
+            {badge && <div className="mb-2 flex">{badge}</div>}
+            <h2 className="text-xl font-semibold text-ink">{ev.name}</h2>
+            <EventScheduleMeta event={ev} className="mt-1.5" />
+            <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{ev.description}</p>
 
-            {badge}
+            <div className="mt-4">{details}</div>
           </div>
 
-          <h2 className="mt-2 text-xl font-semibold text-ink">{ev.name}</h2>
-          <EventScheduleMeta event={ev} className="mt-1.5" />
-          <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">{ev.description}</p>
-
-          <div className="mt-4">{details}</div>
+          <div className="mt-5">{actions}</div>
         </div>
-
-        <div className="mt-5">{actions}</div>
       </article>
     );
   };

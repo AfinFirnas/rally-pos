@@ -68,17 +68,59 @@ export interface CropSquareOptions {
   maxLength?: number;
 }
 
-function loadImage(file: File): Promise<{ img: HTMLImageElement; release: () => void }> {
+/** Decode a picked file, upright. `release` frees it once it is drawn. */
+export function loadImageFile(
+  file: File,
+  unreadableMessage = 'Could not read that image. Try a JPG, PNG or WebP photo.'
+): Promise<{ img: HTMLImageElement; release: () => void }> {
   const objectUrl = URL.createObjectURL(file);
   return new Promise((resolve, reject) => {
     const image = new Image();
     image.onload = () => resolve({ img: image, release: () => URL.revokeObjectURL(objectUrl) });
     image.onerror = () => {
       URL.revokeObjectURL(objectUrl);
-      reject(new Error('Could not read that image. Try a JPG, PNG or WebP photo.'));
+      reject(new Error(unreadableMessage));
     };
     image.src = objectUrl;
   });
+}
+
+/**
+ * Draws on a width x height canvas and returns it as a data URL of at most
+ * `maxLength` characters (WebP, or JPEG where WebP encoding is unsupported).
+ * Throws a user-facing Error when even the lowest quality is too long.
+ */
+export function encodeSmallDataUrl(
+  width: number,
+  height: number,
+  draw: (ctx: CanvasRenderingContext2D) => void,
+  maxLength: number
+): string {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context is unavailable.');
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  draw(ctx);
+
+  // Browsers that cannot encode WebP silently return a PNG instead.
+  const supportsWebp = canvas.toDataURL('image/webp', 0.8).startsWith('data:image/webp');
+  if (!supportsWebp) {
+    // Flatten onto an opaque background before encoding JPEG.
+    ctx.globalCompositeOperation = 'destination-over';
+    ctx.fillStyle = JPEG_BACKGROUND;
+    ctx.fillRect(0, 0, width, height);
+    ctx.globalCompositeOperation = 'source-over';
+  }
+  const mime = supportsWebp ? 'image/webp' : 'image/jpeg';
+
+  for (const quality of QUALITY_STEPS) {
+    const dataUrl = canvas.toDataURL(mime, quality);
+    if (dataUrl.length <= maxLength) return dataUrl;
+  }
+  throw new Error('Could not compress that photo enough. Try a simpler or smaller image.');
 }
 
 /**
@@ -101,36 +143,16 @@ export async function cropImageToSquareDataUrl(
     throw new Error('That photo is over 20 MB. Please choose a smaller image.');
   }
 
-  const { img, release } = await loadImage(file);
+  const { img, release } = await loadImageFile(file);
   try {
     const { sx, sy, side } = centerSquareCrop(img.naturalWidth, img.naturalHeight);
     if (side === 0) throw new Error('That image is empty.');
-
-    const canvas = document.createElement('canvas');
-    canvas.width = size;
-    canvas.height = size;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) throw new Error('Canvas 2D context is unavailable.');
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
-
-    // Browsers that cannot encode WebP silently return a PNG instead.
-    const supportsWebp = canvas.toDataURL('image/webp', 0.8).startsWith('data:image/webp');
-    if (!supportsWebp) {
-      // Flatten onto an opaque background before encoding JPEG.
-      ctx.globalCompositeOperation = 'destination-over';
-      ctx.fillStyle = JPEG_BACKGROUND;
-      ctx.fillRect(0, 0, size, size);
-      ctx.globalCompositeOperation = 'source-over';
-    }
-    const mime = supportsWebp ? 'image/webp' : 'image/jpeg';
-
-    for (const quality of QUALITY_STEPS) {
-      const dataUrl = canvas.toDataURL(mime, quality);
-      if (dataUrl.length <= maxLength) return dataUrl;
-    }
-    throw new Error('Could not compress that photo enough. Try a simpler or smaller image.');
+    return encodeSmallDataUrl(
+      size,
+      size,
+      (ctx) => ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size),
+      maxLength
+    );
   } finally {
     release();
   }

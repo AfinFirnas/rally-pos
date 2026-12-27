@@ -1,6 +1,12 @@
 /** Photo packs: seller albums and uploads, the buyer's My Collection, organizer quotas. */
-import { getAuthToken, resolveCurrentLocalUserId } from '../../services/api/authStorage';
-import { API_BASE_URL, ApiHttpError, isRemoteApiConfigured, requestWithFallback } from '../../services/api/http';
+import { resolveCurrentLocalUserId } from '../../services/api/authStorage';
+import {
+  absoluteApiUrl as absolute,
+  ApiHttpError,
+  OFFLINE_MESSAGE,
+  refuseDemoInLiveSession,
+  requestWithFallback,
+} from '../../services/api/http';
 import { loadLocalDataset, mutateLocalDataset } from '../../services/api/localStore';
 import type { DemoSeedDataset } from '../../types/types';
 import {
@@ -22,7 +28,6 @@ import {
 } from './demoPacks';
 import { deleteDemoFiles, demoFileUrl, demoPreviewUrls, storeDemoFile, type PhotoVariant } from './demoPhotoFiles';
 import {
-  OFFLINE_MESSAGE,
   type Album,
   type AlbumDetail,
   type AlbumFields,
@@ -51,17 +56,13 @@ const photoPath = (tenantId: string, albumId: string, photoId: string) =>
  * never gets Demo Mode packs (or uploads into them) when the connection drops.
  */
 function request<T>(path: string, options: RequestInit, demo: () => T | Promise<T>): Promise<T> {
-  const token = getAuthToken();
-  const isLiveSession = isRemoteApiConfigured && token !== null && !token.startsWith('local-jwt-');
   return requestWithFallback(path, options, () => {
-    if (isLiveSession) throw new ApiHttpError(OFFLINE_MESSAGE, 503);
+    refuseDemoInLiveSession();
     return demo();
   });
 }
 
-/** Local storage links are relative to the API; R2 links are absolute. */
-const absolute = (url: string) => (url.startsWith('/') ? `${API_BASE_URL}${url}` : url);
-
+// Local storage links are relative to the API; R2 links are absolute.
 const withPhotoLink = (photo: AlbumPhoto): AlbumPhoto => ({ ...photo, preview_url: absolute(photo.preview_url) });
 const withCoverLink = <T extends Album | PhotoPack>(row: T): T => ({
   ...row,

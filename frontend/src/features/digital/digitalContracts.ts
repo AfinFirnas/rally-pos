@@ -159,6 +159,9 @@ export interface BrandStorage {
 
 export interface StorageOverview {
   used_bytes: number;
+  /** Part of used_bytes, but of no booth's quota. Missing on older APIs. */
+  event_banner_count?: number;
+  event_banner_bytes?: number;
   max_bytes: number;
   default_quota_mb: number;
   brands: BrandStorage[];
@@ -182,7 +185,6 @@ export const ALBUM_CLAIM_PENDING_MESSAGE =
   'A buyer can still claim this photo pack with a Claim QR. Try again in a few minutes.';
 export const GLOBAL_FULL_MESSAGE =
   'RallyPOS photo storage is full right now, so no new photos can be uploaded. Ask the event organizer.';
-export const OFFLINE_MESSAGE = 'No connection to RallyPOS. Check your internet and try again.';
 
 const formatMb = (bytes: number) =>
   `${(bytes / BYTES_PER_MB).toLocaleString('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 })} MB`;

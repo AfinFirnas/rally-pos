@@ -7,7 +7,8 @@
 
 Usage is the sum of master + preview bytes in digital_album_photos, including
 uploads that are still running, so parallel uploads cannot overshoot a limit.
-Deleted photos whose upload link still works count as well (uploads.py).
+Deleted photos whose upload link still works count as well (uploads.py), and
+event banners count toward the global limit, but toward no booth's.
 """
 
 from __future__ import annotations
@@ -86,9 +87,24 @@ def brand_used_bytes(cur: Cursor[Row], tenant_id: Any) -> int:
     return int(cur.fetchone()["used"]) + _deleted_bytes(cur, tenant_id)
 
 
+def banner_usage(cur: Cursor[Row]) -> tuple[int, int]:
+    """(how many events have a banner, bytes of all of them).
+
+    Read via to_jsonb(e): databases without migration 022 have no such column.
+    """
+    cur.execute(
+        """
+        SELECT COUNT(size)::INT AS banners, COALESCE(SUM(size), 0)::BIGINT AS used
+        FROM (SELECT (to_jsonb(e) ->> 'banner_size_bytes')::BIGINT AS size FROM public.events e) sizes
+        """
+    )
+    row = cur.fetchone()
+    return int(row["banners"]), int(row["used"])
+
+
 def total_used_bytes(cur: Cursor[Row]) -> int:
     cur.execute(f"SELECT {_BYTES_SUM} AS used FROM public.digital_album_photos p")
-    return int(cur.fetchone()["used"]) + _deleted_bytes(cur)
+    return int(cur.fetchone()["used"]) + _deleted_bytes(cur) + banner_usage(cur)[1]
 
 
 def lock_reservations(cur: Cursor[Row]) -> None:

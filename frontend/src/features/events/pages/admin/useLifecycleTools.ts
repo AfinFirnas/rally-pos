@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useAppActions, useSession } from '../../../../context/AppContext';
 import { soundFeedback } from '../../../../lib/soundFeedback';
 import {
@@ -11,6 +11,7 @@ import { randomVoidPin } from '../../../../lib/voidPin';
 import { DEFAULT_MEETUP_LOCATIONS } from '../../../../types/types';
 import type { CheckInMode, ClientDataset, Event } from '../../../../types/types';
 import { parseIdrInput } from '../../../sales/ledgerEngine';
+import { checkBannerFile } from '../../eventBanner';
 import type { EventChanges } from '../../eventEdit';
 import { organizerApi } from '../../organizerApi';
 import type { TicketingConfigInput } from '../../ticketVerification';
@@ -35,6 +36,8 @@ export function useLifecycleTools({
     updateEventDetails,
     updateEventMeetupLocations,
     updateEventCheckInMode,
+    uploadEventBanner,
+    removeEventBanner,
   } = useAppActions();
   const setErrorMsg = feedback.error;
   const showToast = feedback.toast;
@@ -54,6 +57,13 @@ export function useLifecycleTools({
   const [newEventTicketing, setNewEventTicketing] = useState<CreateEventTicketingDraft>(EMPTY_CREATE_EVENT_TICKETING);
   // Tickets are the organizer's own choice, whatever the ticketing API.
   const [newEventCheckInMode, setNewEventCheckInMode] = useState<CheckInMode>('open');
+  // Optional banner, uploaded right after the event exists. `url` is its preview.
+  const [newEventBanner, setNewEventBanner] = useState<{ file: File; url: string } | null>(null);
+  const [newEventBannerError, setNewEventBannerError] = useState<string | null>(null);
+  const [uploadingNewBanner, setUploadingNewBanner] = useState(false);
+  useEffect(() => {
+    if (newEventBanner) return () => URL.revokeObjectURL(newEventBanner.url);
+  }, [newEventBanner]);
   const [newMeetupLocations, setNewMeetupLocations] = useState<string[]>([
     ...DEFAULT_MEETUP_LOCATIONS,
   ]);
@@ -81,6 +91,35 @@ export function useLifecycleTools({
     const updated = await updateEventDetails(event.id, changes);
     if (changes.admin_void_pin) setSavedVoidPin({ eventId: event.id, pin: changes.admin_void_pin });
     return updated;
+  };
+
+  const pickNewEventBanner = async (file: File) => {
+    setNewEventBannerError(null);
+    try {
+      await checkBannerFile(file);
+      setNewEventBanner({ file, url: URL.createObjectURL(file) });
+    } catch (err) {
+      setNewEventBannerError(err instanceof Error ? err.message : 'Could not use that image.');
+    }
+  };
+
+  const clearNewEventBanner = () => {
+    setNewEventBanner(null);
+    setNewEventBannerError(null);
+  };
+
+  /** Why the new event has no banner, or null when all went well. */
+  const uploadNewEventBanner = async (eventId: string): Promise<string | null> => {
+    if (!newEventBanner) return null;
+    setUploadingNewBanner(true);
+    try {
+      await uploadEventBanner(eventId, newEventBanner.file);
+      return null;
+    } catch (err) {
+      return err instanceof Error ? err.message : 'The banner could not be saved.';
+    } finally {
+      setUploadingNewBanner(false);
+    }
   };
 
   const togglePinReveal = (eventId: string) => {
@@ -149,8 +188,10 @@ export function useLifecycleTools({
         venue_location: newEventVenue.trim() || undefined,
         ticketing_verification: ticketingInput,
       });
+      const bannerProblem = await uploadNewEventBanner(newEvent.id);
       onEventCreated(newEvent.id);
       setTicketCtaEventId(newEvent.id);
+      clearNewEventBanner();
       setNewEventName('');
       setNewEventPin(randomVoidPin());
       setNewEventDesc('');
@@ -168,6 +209,9 @@ export function useLifecycleTools({
           ? `Created draft event "${newEvent.name}" with ${TICKETING_BADGE_LABELS[newEvent.ticketing_provider_type]} ticket verification. Edit it anytime in the Ticketing API tab.`
           : `Created draft event "${newEvent.name}". Generate its ticket codes, then Start Event to go live.`
       );
+      if (bannerProblem) {
+        setErrorMsg(`"${newEvent.name}" was created without its banner: ${bannerProblem} Add it with Edit Event.`);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : 'Unable to create event.');
     } finally {
@@ -276,6 +320,8 @@ export function useLifecycleTools({
     newEventStartDate, setNewEventStartDate, newEventEndDate, setNewEventEndDate,
     newEventTime, setNewEventTime, newEventVenue, setNewEventVenue,
     newEventTicketing, setNewEventTicketing,
+    newEventBanner, newEventBannerError, uploadingNewBanner, pickNewEventBanner, clearNewEventBanner,
+    uploadEventBanner, removeEventBanner,
     newEventCheckInMode, setNewEventCheckInMode, editingCheckInEventId, savingCheckInMode,
     toggleCheckInEditor, handleSetCheckInMode,
     newMeetupLocations, setNewMeetupLocations, newMeetupLocationInput, setNewMeetupLocationInput,

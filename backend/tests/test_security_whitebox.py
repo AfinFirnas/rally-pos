@@ -77,6 +77,7 @@ PUBLIC_ROUTES = {
     "GET /api/events",  # active events only, tested below
     "GET /api/events/public",
     "GET /api/events/{event_id}",
+    "GET /api/events/{event_id}/banner/{file_name}",  # the poster on the landing page
     "GET /api/events/{event_id}/leaderboard",
     "GET /api/events/{event_id}/booths/{booth_id}/fanmeet",  # what the seller made public
     "GET /api/events/{event_id}/ticketing",
@@ -726,7 +727,7 @@ class WhiteboxDbTests(unittest.TestCase):
         for event in events:
             self.assertEqual(set(event), {
                 "id", "name", "description", "date", "end_date", "time", "location", "status", "booth_count",
-                "ticketing_label"})
+                "ticketing_label", "banner_url"})
         fan = self.visitor()
         self.sell(fan)
         self.call("PATCH", f"/api/booths/{KITSUNE_BOOTH}/supporters/settings", KITSUNE,

@@ -1,11 +1,16 @@
-"""Where photo pack files live: local disk for development, Cloudflare R2 in production.
+"""Where photo files live: local disk for development, Cloudflare R2 in production.
 
 Both providers hand out the same thing: a short-lived signed URL the browser
 PUTs to or GETs from. The local one points back at this API
 (/api/storage/local/...) and is signed with HMAC; the R2 one is a normal
 SigV4 presigned URL, so production traffic never touches this server.
 
-Object keys are always built by object_key(); nothing else reaches a provider.
+Event banners (Phase 26) are the exception: the API makes the file itself with
+write() and shows it to everybody with read(), because their address has to
+stay the same for as long as the banner is up.
+
+Object keys are always built by object_key() or banner_key(); nothing else
+reaches a provider.
 """
 
 from __future__ import annotations
@@ -88,6 +93,14 @@ class StorageProvider(Protocol):
         """Size and leading bytes of a stored object, or None when it is missing."""
         ...
 
+    def write(self, key: str, data: bytes, *, content_type: str) -> None:
+        """Store a small file made by this server. The key must be new."""
+        ...
+
+    def read(self, key: str) -> bytes | None:
+        """A whole small file, or None when it is missing."""
+        ...
+
     def delete(self, keys: Iterable[str]) -> None:
         """Remove objects. Missing ones are fine; raises StorageUnavailable otherwise."""
         ...
@@ -104,6 +117,11 @@ class StorageUnavailable(HTTPException):
 def object_key(*, tenant_id: Any, album_id: Any, photo_id: Any, variant: str, mime_type: str) -> str:
     parts = [str(uuid.UUID(str(value))) for value in (tenant_id, album_id, photo_id)]
     return f"brands/{parts[0]}/albums/{parts[1]}/{parts[2]}/{variant}.{EXTENSION_BY_MIME[mime_type]}"
+
+
+def banner_key(event_id: Any, banner_id: Any) -> str:
+    """The file of one event banner. Always a WebP (events/banner_image.py)."""
+    return f"events/{uuid.UUID(str(event_id))}/banner/{uuid.UUID(str(banner_id))}.webp"
 
 
 def is_valid_key(key: str) -> bool:
@@ -215,6 +233,26 @@ class LocalStorageProvider:
         except OSError as exc:
             raise StorageUnavailable() from exc
 
+    def write(self, key: str, data: bytes, *, content_type: str) -> None:
+        path = self.path_for(key)
+        partial = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            partial.write_bytes(data)
+            _move_without_replacing(partial, path)
+        except OSError as exc:
+            raise StorageUnavailable() from exc
+        finally:
+            partial.unlink(missing_ok=True)
+
+    def read(self, key: str) -> bytes | None:
+        try:
+            return self.path_for(key).read_bytes()
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            raise StorageUnavailable() from exc
+
     def delete(self, keys: Iterable[str]) -> None:
         for key in keys:
             path = self.path_for(key)
@@ -265,6 +303,11 @@ def _move_without_replacing(source: Path, target: Path) -> None:
 # ----------------------------------------------------------------------------
 # An upload that began just before its link expired still needs time to finish.
 R2_UPLOAD_GRACE = timedelta(minutes=15)
+
+
+def _is_missing(exc: Any) -> bool:
+    """Whether a botocore ClientError only says that the object does not exist."""
+    return exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == status.HTTP_404_NOT_FOUND
 
 
 class R2StorageProvider:
@@ -346,7 +389,7 @@ class R2StorageProvider:
             )
             signature = response["Body"].read()
         except ClientError as exc:
-            if exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == status.HTTP_404_NOT_FOUND:
+            if _is_missing(exc):
                 return None
             raise StorageUnavailable() from exc
         except BotoCoreError as exc:
@@ -355,6 +398,26 @@ class R2StorageProvider:
         total = str(response.get("ContentRange", "")).rpartition("/")[2]
         size_bytes = int(total) if total.isdigit() else int(response["ContentLength"])
         return StoredObject(size_bytes=size_bytes, signature=signature)
+
+    def write(self, key: str, data: bytes, *, content_type: str) -> None:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            self._client.put_object(Bucket=self._bucket, Key=key, Body=data, ContentType=content_type)
+        except (BotoCoreError, ClientError) as exc:
+            raise StorageUnavailable() from exc
+
+    def read(self, key: str) -> bytes | None:
+        from botocore.exceptions import BotoCoreError, ClientError
+
+        try:
+            return self._client.get_object(Bucket=self._bucket, Key=key)["Body"].read()
+        except ClientError as exc:
+            if _is_missing(exc):
+                return None
+            raise StorageUnavailable() from exc
+        except BotoCoreError as exc:
+            raise StorageUnavailable() from exc
 
     def delete(self, keys: Iterable[str]) -> None:
         from botocore.exceptions import BotoCoreError, ClientError

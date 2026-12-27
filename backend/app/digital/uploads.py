@@ -110,7 +110,7 @@ def reserve_photo(
     quota.lock_reservations(cur)
     album = albums.lock_album(cur, tenant_id=brand["id"], album_id=album_id)
     _release_abandoned_uploads(cur, storage)
-    _purge_deleted_files(cur, storage)
+    purge_deleted_files(cur, storage)
     quota.check_new_photo(
         cur,
         brand=brand,
@@ -260,8 +260,11 @@ def reorder_photos(cur: Cursor[Row], *, tenant_id: Any, album_id: str, photo_ids
     return album
 
 
-def _purge_deleted_files(cur: Cursor[Row], storage: StorageProvider) -> None:
-    """Remove files deleted earlier once more, now that no link can bring them back."""
+def purge_deleted_files(cur: Cursor[Row], storage: StorageProvider) -> None:
+    """Remove files deleted earlier once more, now that no link can bring them back.
+
+    Also how a replaced event banner goes away (events/banner.py).
+    """
     if not quota.tracks_deleted_files(cur):
         return
     cur.execute(
@@ -273,7 +276,7 @@ def _purge_deleted_files(cur: Cursor[Row], storage: StorageProvider) -> None:
     try:
         storage.delete(keys)
     except StorageUnavailable:
-        logger.warning("Could not purge %d deleted photo files; trying again at the next upload.", len(keys))
+        logger.warning("Could not purge %d deleted files; trying again at the next upload.", len(keys))
         return
     cur.execute("DELETE FROM public.deleted_photo_files WHERE object_key = ANY(%s)", (keys,))
 

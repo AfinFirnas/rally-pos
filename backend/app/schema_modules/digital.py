@@ -219,6 +219,9 @@ class BrandStorageOut(BaseModel):
 
 class StorageOverviewResponse(BaseModel):
     used_bytes: int
+    # Part of used_bytes. No booth's quota covers them.
+    event_banner_count: int
+    event_banner_bytes: int
     max_bytes: int
     default_quota_mb: int
     brands: list[BrandStorageOut]

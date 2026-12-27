@@ -278,6 +278,25 @@ psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\021_phase25_ca
 
 It prints `Migration 021 verified: ...`.
 
+#### Event banners (migration 022)
+
+Phase 26 lets organizers upload a banner image per event. The migration adds three nullable columns to `events`: `banner_storage_key`, `banner_size_bytes` and `banner_updated_at`. No event, booth, sale or total changes; every event keeps its drawn artwork until somebody uploads a banner.
+
+It works in either order with the API update. Until it has run, everything works as before and an upload answers `503`. It needs migration 021, runs in one transaction and can run again at any time. Back up first, then:
+
+```powershell
+pg_dump -U postgres -d rallypos -Fc -f rallypos_before_022.dump
+psql -U postgres -d rallypos -v ON_ERROR_STOP=1 -f sql\migrations\022_phase26_event_banner.sql
+```
+
+It prints `Migration 022 verified: ...`.
+
+The API update needs two new packages, Pillow and python-multipart. Install them **before** restarting the API, which does not start without them:
+
+```powershell
+pip install -r requirements.txt -c requirements.lock
+```
+
 #### Encrypted Void PINs (one-time script)
 
 Void PINs are stored encrypted, with a key derived from `TICKETING_MASTER_KEY`, so a copy of the database does not give them away. Organizers still see a PIN in the Organizer Console, and booths type the same PIN as before. There is no schema change: `events.admin_void_pin` holds `enc:v1:...` instead of the digits.
@@ -386,9 +405,9 @@ powershell -ExecutionPolicy Bypass -File backend\scripts\setup-production-db.ps1
   uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips "127.0.0.1" --no-server-header
   ```
 
-  `--forwarded-allow-ips` is the address of **your proxy**, never `*`: with `*` anybody can invent an address and slip past the limits.
+  `--forwarded-allow-ips` is the address of **your proxy**, never `*`: with `*` anybody can invent an address and slip past the limits. If the proxy limits request bodies, allow at least 9 MB for `POST /api/events/*/banner`; nginx allows 1 MB unless `client_max_body_size` says otherwise.
 - [ ] The database user owns only this database (no superuser), and PostgreSQL is not reachable from the internet.
-- [ ] Migrations up to 021 applied and `scripts\encrypt_void_pins.py --apply` run (a database made with the script above needs neither).
+- [ ] Migrations up to 022 applied and `scripts\encrypt_void_pins.py --apply` run (a database made with the script above needs neither).
 - [ ] `EMAIL_DELIVERY_MODE=smtp` with the `SMTP_*` settings, tried with a real sign-up. Without them nobody new can sign up. The sender's daily limit covers the visitors you expect.
 - [ ] `ENABLE_GOOGLE_SSO` unset or `false`.
 - [ ] `ENABLE_BOUNTIES` unset or `false`, the same as `VITE_ENABLE_BOUNTIES` in the frontend build. Off means the bounty endpoints answer `404` and no booth shows or pays one. The stored bounty columns are kept.
@@ -429,6 +448,8 @@ Photo files never pass through a JSON endpoint. The API checks the limits and th
 | `SIGNED_URL_TTL_SECONDS` | `300` | Lifetime of upload, preview and download links |
 
 1 MB is 1,000,000 bytes. Usage counts the master and preview size of every photo, including uploads that are still running; an upload that never finishes gives its space back after two hours, when the next upload starts. An upload link creates a file once and never replaces one. R2 links cannot be withdrawn, so a photo deleted within minutes of its upload keeps counting until its link has expired.
+
+**Event banners** are kept in the same storage, under `events/<event id>/banner/`. They are the one upload that passes through the API: it checks the image, strips its metadata and stores it as WebP, at most 1600×1200. Banners are public, so the API also serves them, without a signed link; the bucket stays private. They count toward `MAX_STORAGE_BYTES` but toward no brand's quota.
 
 ### Production: Cloudflare R2
 
@@ -501,4 +522,4 @@ python -m unittest discover -s tests -v
 - **Rate Limits (Phase 18):** sign-in, registration, password changes, SSO, ticket codes, Void PINs, claims, pass lookups and meetup posts are limited in `app/limits.py`. The `Retry-After` header says how long to wait.
 - **Who Sees What (Phase 18):** signed-out callers get the basic details of active events only; booths see their own sales and the visitors they served, without pass codes; people who chose Anonymous appear under a different random id per event. A booth menu needs a check-in.
 - **Outgoing Requests (Phase 18):** ticketing endpoints must be public `https://` addresses. The address is checked and then used for that very connection, redirects are not followed, and answers over 256 KB are refused.
-- **Responses (Phase 18):** security headers on every answer, request bodies up to 2 MB, and errors that never show a query, a path or the value that was sent.
+- **Responses (Phase 18):** security headers on every answer, request bodies up to 2 MB (8 MB for a banner, and only organizers can send one), and errors that never show a query, a path or the value that was sent.

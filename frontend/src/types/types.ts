@@ -139,6 +139,8 @@ export interface Event {
   event_time?: string | null;
   /** Free text, e.g. "ICE BSD City, Hall 5–7". */
   venue_location?: string | null;
+  /** Migration 022: the uploaded banner, null = drawn artwork. Missing on older APIs. */
+  banner_url?: string | null;
   started_at: string | null;
   ended_at: string | null;
   created_by: string | null;

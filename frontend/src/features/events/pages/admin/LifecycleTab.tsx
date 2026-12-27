@@ -8,6 +8,8 @@ import { hasVoidPin } from '../../eventEdit';
 import { CHECK_IN_MODE_LABELS, CheckInModeField } from '../../components/CheckInModeField';
 import { CreateEventTicketingSection } from '../../components/CreateEventTicketingSection';
 import { EditEventModal, NewVoidPinBanner } from '../../components/EditEventModal';
+import { EventBannerPreview } from '../../components/EventBanner';
+import { EventBannerField } from '../../components/EventBannerField';
 import { TICKETING_BADGE_LABELS } from '../../../../lib/createEventTicketing';
 import { eventTicketCta, eventTicketSummary, externalTicketingProviderName } from '../../../../lib/externalTicketingUi';
 import { formatIdr, parseIdrInput } from '../../../sales/ledgerEngine';
@@ -27,6 +29,8 @@ export const LifecycleTab: React.FC<{
     newEventStartDate, setNewEventStartDate, newEventEndDate, setNewEventEndDate,
     newEventTime, setNewEventTime, newEventVenue, setNewEventVenue,
     newEventTicketing, setNewEventTicketing,
+    newEventBanner, newEventBannerError, uploadingNewBanner, pickNewEventBanner, clearNewEventBanner,
+    uploadEventBanner, removeEventBanner,
     newEventCheckInMode, setNewEventCheckInMode, editingCheckInEventId, savingCheckInMode,
     toggleCheckInEditor, handleSetCheckInMode,
     newMeetupLocations, setNewMeetupLocations, newMeetupLocationInput, setNewMeetupLocationInput,
@@ -90,6 +94,15 @@ export const LifecycleTab: React.FC<{
             className="w-full rounded-xl border border-line-strong bg-recess px-3.5 py-2 text-sm text-ink"
           />
         </div>
+        <EventBannerField
+          event={{ name: newEventName.trim() || 'New event', banner_url: newEventBanner?.url }}
+          onPick={(file) => void pickNewEventBanner(file)}
+          onRemove={clearNewEventBanner}
+          busy={uploadingNewBanner ? 'uploading' : null}
+          error={newEventBannerError}
+          disabled={creatingEvent}
+          note="Optional. Uploaded when you create the event."
+        />
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label
@@ -262,7 +275,7 @@ export const LifecycleTab: React.FC<{
           className="tm-disabled flex w-full items-center justify-center gap-2 rounded-xl bg-success-600 px-4 py-2.5 text-xs font-bold text-on-brand hover:bg-success-500"
         >
           <Plus className="h-4 w-4" />
-          {creatingEvent ? 'Creating...' : 'Create Draft Event'}
+          {uploadingNewBanner ? 'Uploading banner...' : creatingEvent ? 'Creating...' : 'Create Draft Event'}
         </button>
       </form>
 
@@ -298,7 +311,8 @@ export const LifecycleTab: React.FC<{
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div>
+                <EventBannerPreview event={ev} thumbnail className="aspect-video w-28 shrink-0 rounded-lg" />
+                <div className="min-w-0 flex-1 basis-56">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-base font-bold text-ink">{ev.name}</span>
                     <span
@@ -533,8 +547,10 @@ export const LifecycleTab: React.FC<{
 
       {editingEvent && (
         <EditEventModal
-          event={editingEvent}
+          event={liveDataset.events.find((ev) => ev.id === editingEvent.id) ?? editingEvent}
           onClose={() => setEditingEvent(null)}
+          onUploadBanner={(file) => uploadEventBanner(editingEvent.id, file)}
+          onRemoveBanner={() => removeEventBanner(editingEvent.id)}
           onSave={async (changes) => {
             const updated = await saveEventChanges(editingEvent, changes);
             showToast(`${updated.name} saved`);
